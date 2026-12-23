@@ -151,3 +151,26 @@ func TestTmuxPaneOf(t *testing.T) {
 		}
 	}
 }
+
+// A registered claude's process start is its entry's startedAt; a background session's entry with
+// none falls back to its procStart (W116); an interactive one with none has no start known.
+func TestProcStarted(t *testing.T) {
+	ms := time.Date(2026, 12, 22, 9, 30, 0, 0, time.UTC)
+	ps := "Tue Dec 22 09:31:00 2026"
+	for _, c := range []struct {
+		name string
+		p    *ledger.ClaudeProc
+		want time.Time
+	}{
+		{"no entry", nil, time.Time{}},
+		{"startedAt", &ledger.ClaudeProc{Kind: "interactive", StartedAt: ms.UnixMilli(), ProcStart: ps}, ms},
+		{"startedAt of a background session", &ledger.ClaudeProc{Kind: "bg", StartedAt: ms.UnixMilli(), ProcStart: ps}, ms},
+		{"a background session with procStart alone", &ledger.ClaudeProc{Kind: "bg", ProcStart: "Tue Dec 22  09:31:00 2026"}, time.Date(2026, 12, 22, 9, 31, 0, 0, time.UTC)},
+		{"an interactive session with procStart alone", &ledger.ClaudeProc{Kind: "interactive", ProcStart: ps}, time.Time{}},
+		{"a background session with neither", &ledger.ClaudeProc{Kind: "bg"}, time.Time{}},
+	} {
+		if got := ProcStarted(c.p); !got.Equal(c.want) {
+			t.Errorf("%s: %v, want %v", c.name, got, c.want)
+		}
+	}
+}

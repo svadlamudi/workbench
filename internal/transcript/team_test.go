@@ -176,10 +176,10 @@ func TestTeamHelpers(t *testing.T) {
 	}
 }
 
-// A conversation as the claude process started at since runs it (bghold-escape): a turn that ended
-// before since left nothing running in it, its process gone (a crash, a restart); a helper that last
-// wrote before since is gone with that process too; a zero since, and a process started before them
-// all, change nothing.
+// A conversation as the claude process started at since runs it (bghold-escape, W116): a helper that
+// last wrote before since is gone with the process before it (a crash, a restart), and one that wrote
+// since is not, whichever process ended the turn; a turn that ended before since takes its counts
+// alone with it; a zero since, and a process started before them all, change nothing.
 func TestSince(t *testing.T) {
 	ti := teamReader(t).Info(teamCopy(t, map[string]int{reviewer: 15}))
 	turnAt := timex.ParseRFC3339(ti.TurnAt)
@@ -199,7 +199,11 @@ func TestSince(t *testing.T) {
 	}{
 		{"no process start", time.Time{}, all, 3},
 		{"a process older than the turn", turnAt.Add(-time.Hour), all, 3},
-		{"restarted after the turn ended", turnAt.Add(time.Second), []string{}, 0},
+		{"restarted after the turn ended and after every helper last wrote", teamNow, []string{}, 0},
+		// one rule (W116): a helper that wrote since the process started is kept though the turn
+		// ended in the process before (a teammate in a tmux pane of its own outlives a lead restart);
+		// the reviewer, quiet since before the restart, is not
+		{"restarted after the turn ended, helpers writing since", teamNow.Add(-10 * time.Minute), []string{"teammate:designer", "teammate:helper", "agent:Watch the build"}, 2},
 	} {
 		got := Since(ti, c.since)
 		if n := names(got); !slices.Equal(n, c.want) || got.PendingTeammates != c.mates {

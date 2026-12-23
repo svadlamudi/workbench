@@ -78,6 +78,8 @@ test('chipOf: other steps keep their tone and a red chip\'s action stays neutral
     [item(2, step('Sign in', 'none', 'fail', 'Sign in again, then resume')), { primary: primary('signin-resume', 'Sign in & resume') }, ['stop', 'fail', 'Signed out', 'during Implement', 'quiet']],
     [item(4, step('Review', 'you', 'you', 'Send round 2'), { ticket: { review: { round: 2, drafts: 3, submitted: 'x' } } }), { primary: primary('send-round', 'Send round 2') }, ['drafts', 'you', '3 comments', 'for round 2', 'primary']],
     [item(4, step('Review', 'you', 'wait', 'Unblock'), { asks: [ask('blocked', 'the hook refused the push')] }), {}, ['turn', 'wait', 'Blocked', 'the hook refused the push', 'primary']],
+    [item(5, step('Decide', 'you', 'you', 'Merge api#41 and web#88'), { asks: [ask('merge', 'Merge api#41 and web#88')] }), {}, ['turn', 'you', 'Decide', 'Merge api#41 and web#88', 'primary']],
+    [item(5, step('Blocked', 'you', 'wait', 'Unblock'), { asks: [ask('blocked', 'Merge stopped: CI failed on api#41 (test)', { id: 'merge:PROJ-412', askedBy: 'merge run' })] }), {}, ['turn', 'wait', 'Blocked', 'Merge stopped: CI failed on api#41 (test)', 'primary']],
     [item(5, step('Done', 'none', 'done', 'All PRs merged or closed'), { kind: 'review' }), { primary: primary('review-cleanup', 'Clean up…') }, ['done', 'done', 'Done', '', 'quiet']],
     [item(5, step('Done', 'none', 'done', 'Approved: clean up when ready'), { kind: 'review' }), { primary: primary('review-cleanup', 'Clean up…') }, ['done', 'done', 'Approved', '', 'quiet']],
     [item(5, step('Done', 'none', 'done', 'Approved: clean up when ready'), { kind: 'review' }), {}, ['done', 'done', 'Approved', '', null]],
@@ -89,6 +91,13 @@ test('chipOf: other steps keep their tone and a red chip\'s action stays neutral
     const c = u.chipOf(it, { now: NOW, ...ctx });
     assert.deepStrictEqual([c.state, c.tone, c.word, c.detail, c.action && c.action.kind], want, want[2]);
   }
+});
+
+test('chipOf: a PR that can merge says its step\'s word; "Merge stopped" only where a merge run stopped', () => {
+  const S = require('../web/steputil.js');
+  const of = asks => { const it = item(5, null, { asks }); it.step = S.stepOf(it, {}); const c = u.chipOf(it, { now: NOW }); return [it.step.word, c.word, c.detail]; };
+  assert.deepStrictEqual(of([ask('merge', 'Merge api#41 and web#88')]), ['Decide', 'Decide', 'Merge api#41 and web#88']);
+  assert.deepStrictEqual(of([ask('blocked', 'Merge stopped: CI failed on api#41 (test)', { id: 'merge:PROJ-412', askedBy: 'merge run' })]), ['Blocked', 'Blocked', 'Merge stopped: CI failed on api#41 (test)']);
 });
 
 test('chipOf: the step\'s primary rides the chip in every state, and wins over an ask', () => {

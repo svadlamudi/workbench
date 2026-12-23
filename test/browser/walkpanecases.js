@@ -116,6 +116,10 @@
       await until(() => !!$1('#wtStatus .pa-err'));
       check('a failed run: what failed, the cause, Try again', [text('#wtStatus .pa-err .l1'), text('#wtStatus .pa-err .why'), $all('#wtStatus .pa-err .tp-btn').map(b => b.textContent.trim()), $1('#rpWalk .wk').hasAttribute('data-busy')],
         ['Could not generate the walkthrough', 'claude ended without an answer', ['Try again', 'What the run did', 'Dismiss'], false]);
+      {
+        const why = getComputedStyle($1('#wtStatus .pa-err .why')), body = getComputedStyle($1('#wtStatus .pa-err .l1'));
+        check('the cause is words in the pane\'s font, not code', [why.fontFamily === body.fontFamily, why.fontFamily === getComputedStyle(document.documentElement).getPropertyValue('--code-font').trim()], [true, false]);
+      }
       $1('#wtStatus [data-pa="log"]').click();
       await sleep(100);
       check('What the run did shows the run\'s lines under it', text('#wtStatus .wk-log'), 'Collecting the changes');
@@ -306,6 +310,24 @@
       CB.walk.draw(true);
       await sleep(100);
 
+      // ---- Delete of a saved walkthrough (notify-core): a hold with no question; it leaves the fold at
+      // once, and its Undo brings it back with nothing deleted
+      const tourHold = notifyutil.LIFE.hold;
+      notifyutil.LIFE.hold = 60000;
+      const t2row = () => $all('#tSteps .pa-fold .pa-row').find(r => (r.querySelector('.tp-tx') || {}).textContent === 'How the dialog closes');
+      t2row().dispatchEvent(new MouseEvent('contextmenu', { bubbles: true, cancelable: true, clientX: 900, clientY: 300 }));
+      await sleep(100);
+      const delItem = $all('#menu .mi, .cb-menu .mi').find(m => /^Delete/.test(m.textContent.trim()));
+      check('a saved walkthrough\'s menu offers Delete, with no ellipsis: it asks nothing', delItem && delItem.textContent.replace(/\s+/g, ' ').trim(), 'Delete');
+      delItem.click();
+      await until(() => !t2row() && !!$1('#toast > .nb:not(.mo-ghost) .nb-undo'), 3000);
+      check('Delete is a hold: no question, the walkthrough off the fold at once, nothing deleted yet',
+        [!!$1('.modal'), !!t2row(), $all('#toast > .nb:not(.mo-ghost)').at(-1).querySelector('.nb-t').textContent, WSRV.deleted], [false, false, 'Deleting the walkthrough “How the dialog closes”', []]);
+      $all('#toast > .nb:not(.mo-ghost)').at(-1).querySelector('.nb-undo').click();
+      await until(() => !!t2row(), 3000);
+      check('its Undo brings it back and deletes nothing', [!!t2row(), WSRV.deleted], [true, []]);
+      notifyutil.LIFE.hold = tourHold;
+
       // ---- the pane's actions are in the slot head's ⋯, Refresh among them; none in the pane
       $1('.pane-head[data-slot="right"] [data-act="menu"]').click();
       await sleep(100);
@@ -324,16 +346,18 @@
       const failToast = () => $all('#toast > .nb:not(.mo-ghost)').find(t => /not written/.test(t.textContent));
       await until(() => !!failToast() || /not written/.test(text('#wtStatus') || ''));
       const ft = failToast() || document.createElement('div');
-      check('A2-69: over a walkthrough that is open the failure is a failure pill with Try again and Copy, its tooltip the failure; nothing above the steps',
-        [(ft.querySelector('.nb-t') || {}).textContent || null, !!ft.querySelector('.mk.fail'), [...ft.querySelectorAll('[data-nb="ta"], [data-nb="copy"]')].map(b => b.textContent), ft.title, text('#wtStatus'), rows().length],
-        ['A new walkthrough was not written', true, ['Try again', 'Copy'], 'claude ended without an answer', '', 4]);
+      check('A2-69: over a walkthrough that is open the failure is a failure pill with Try again and Copy, the raw failure its second line; nothing above the steps',
+        [(ft.querySelector('.nb-t') || {}).textContent || null, ft.dataset.kind || null, [...ft.querySelectorAll('[data-nb="retry"], [data-nb="copy"]')].map(b => b.textContent), (ft.querySelector('.nb-w small') || {}).textContent || '', text('#wtStatus'), rows().length],
+        ['A new walkthrough was not written', 'fail', ['Try again', 'Copy'], 'claude ended without an answer', '', 4]);
       check('nothing past the edge at 380, the error over the steps', spill(), []);
       // a3-43: the error belongs to the walkthrough it failed over; another one rendering clears it
       const other = title => { $1('#tSteps .pa-fold').open = true; return $all('#tSteps .pa-fold .pa-row').find(r => r.textContent.includes(title)).querySelector('.tp-cr'); };
       other('How the dialog closes').click();
       await until(() => rows().length === 1);
       await sleep(200);
-      check('opening another walkthrough clears the failed run\'s error, its toast too', [$all('#wtStatus .pa-err').length, text('#wkHead .tp-key'), !!failToast()], [0, 'How the dialog closes', false]);
+      await until(() => !CB.notify._store().all().some(r => r.kind === 'fail' && r.text === 'A new walkthrough was not written'), 3000);
+      check('opening another walkthrough clears the failed run\'s error, its toast too, and forgets its record (no longer true)',
+        [$all('#wtStatus .pa-err').length, text('#wkHead .tp-key'), !!failToast(), CB.notify._store().all().some(r => r.kind === 'fail' && r.text === 'A new walkthrough was not written')], [0, 'How the dialog closes', false, false]);
       other(WALK.title).click();
       await until(() => rows().length === 4);
       await sleep(200);

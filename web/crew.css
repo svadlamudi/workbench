@@ -66,10 +66,10 @@
 /* Board chips and session badges (default 12): orange where the mark means you act (waiting for you,
    your turn), blue pulsing while the agent works; a round number alone stays neutral. */
 .cb-dot[data-state="waiting"] { background: var(--you); }
-.cb-dot[data-state="turn"] { background: transparent; box-shadow: inset 0 0 0 1.5px var(--you); }
+.cb-dot[data-state="turn"] { background: var(--you); }
 .cb-dot[data-state="working"] { background: var(--work); }
 .bf-sess[data-state="waiting"] { background: var(--you); color: var(--you-ink); }
-.bf-sess[data-state="turn"] { background: color-mix(in srgb, var(--you) 14%, transparent); color: var(--you-text); box-shadow: inset 0 0 0 1.5px var(--you); }
+.bf-sess[data-state="turn"] { background: var(--you); color: var(--you-ink); }
 .bf-sess[data-state="working"] { background: var(--work); color: var(--g-11); }
 .bs-state[data-state="waiting"], .bs-state[data-state="turn"] { color: var(--you-text); }
 
@@ -124,6 +124,11 @@
 #wshead .wh-right > .sc .cl { max-width: var(--chip-cap, 720px); }
 #wshead .wh-right > .wh-tsep { margin: 0 6px 0 auto; }
 #wshead .sc .cseg { min-width: 96px; }
+/* a segment on its short form (fitChip: no room for its whole label) needs no more than its words */
+#wshead .sc .cseg[data-short] { min-width: 44px; }
+/* a chip drawn tight (fitChip: its short form still had no room) halves its segment's padding and its clearances */
+#wshead .wh-right > .sc.sc-tight { margin-right: 8px; }
+#wshead .sc.sc-tight .cseg { padding: 0 8px; }
 #wshead .sc.has-nav .cl { margin-right: 2px; }
 .wh-ib { flex: none; width: 24px; height: 24px; padding: 0; border: 0; border-radius: 5px; background: none; color: var(--g-99); display: grid; place-items: center; cursor: pointer; }
 .wh-ib:hover { background: var(--hover-bg); color: var(--g-e6); }
@@ -167,7 +172,7 @@
 .sc .cd:not(.nosep):not(.lead)::before, .sc .ct::before { content: "·"; margin-right: 7px; opacity: .6; }
 .sc .cd.nosep { margin-left: -3px; }
 /* a detail that cannot show its first word is dropped, never a lone "…" (wsheader.js wordShows) */
-.sc .cd.cd-gone { display: none; }
+.sc .cd.cd-gone, .sc .cw.cw-gone { display: none; }
 .sc .ct { flex: none; font-variant-numeric: tabular-nums; }
 .sc .csp { flex: 1 1 0; min-width: 0; }
 .sc .cnav { flex: none; display: inline-flex; align-items: center; gap: 1px; }
@@ -235,8 +240,8 @@
 .rpv > .ssl { margin-top: -4px; }
 .wp .ssl, .jp .ssl { margin: 0 -8px; }
 
-/* ---- the git tools in the status bar (#sbGit: the branch, the compare base, how far behind + Pull)
-   and the change filter and navigation in the Changes pane (#cvNav); their ids are the header's */
+/* ---- the branch in the status bar (#sbGit), and the change filter and navigation in the Changes pane
+   (#cvNav); their ids are the header's */
 /* the ask's ‹ › are drawn 22 tall and take 24 of clicks all the same (app.css .hit); the area grows
    up and down only, the two being side by side and the chip measuring its own width */
 :where(.sc .cnb) { position: relative; isolation: isolate; }
@@ -244,7 +249,7 @@
 #statusbar { justify-content: flex-start; }
 #statusbar .sb-crumbs { flex: 1 1 0; }
 .sb-git { flex: none; display: flex; align-items: center; gap: 2px; min-width: 0; margin-left: -6px; margin-right: -4px; }
-.sb-git:empty, #app.tabview-on .sb-git { display: none; }
+.sb-git:empty, .sb-git:not(:has(> :not(.hidden))), #app.tabview-on .sb-git { display: none; }
 /* a widget is the bar's 22 (the pill drawn 20 tall inside a clear 1px edge, its words clipping on their
    own); its 24px of clicks is an ::after, as for the bar's keys below */
 .sb-git .tb-widget { height: var(--h-row, 22px); margin-top: -1px; border: solid transparent; border-width: 1px 0; background-clip: padding-box; padding: 0 7px; gap: 5px; border-radius: 6px; font-size: var(--fs-xs, 11.5px); font-weight: 400; color: inherit; overflow: visible; position: relative; isolation: isolate; }
@@ -253,11 +258,6 @@
    top, so nothing hangs below the window (app.css, beside .hit) */
 .sb-git .tb-widget::after { content: ""; position: absolute; z-index: -1; inset: auto 0 -1px; height: var(--hit-min); }
 .sb-git .tb-widget svg { width: 12px; height: 12px; }
-.sb-git[data-nobase] :is(#tbBase, #tbPull) { display: none; }
-.sb-git #tbBase > svg:first-child { display: none; }
-.sb-git #tbPull { color: var(--g-d6); }
-.sb-git #tbPull .cv-pull-label { display: inline; }
-.sb-git #tbPull .cv-pull-n { min-width: 14px; height: 14px; padding: 0 4px; border-radius: 7px; font: 600 var(--fs-2xs, 11px)/14px var(--ui-font); }
 .cv-nav { margin-left: auto; display: inline-flex; align-items: center; flex-wrap: wrap; justify-content: flex-end; gap: 2px; min-width: 0; }
 .cv-nav[data-nobase] { display: none; }
 .cv-nav .tb-widget { height: var(--h-row, 22px); padding: 0 6px; font-size: var(--fs-xs, 11.5px); font-weight: 400; color: var(--text-dim); }

@@ -122,32 +122,36 @@
         check('the header chip\'s number is the number Send round sends; its tooltip ends "· 1 left out"', [it.draftsGoing, chip.word, sends, / · 1 left out$/.test(chip.tip), /left out/.test(chip.detail)],
           [{ all: 4, again: 0, out: 1 }, '4 comments', 4, true, false]); }
 
-      // the chip's send has an Undo window: Undo sends nothing and the drafts stay drafts
+      // the chip's send is a hold (CB.notify): Undo sends nothing and the drafts stay drafts. The
+      // hold's 5 s is the kind's (notifyutil.LIFE), lengthened here so the checks run inside it
+      const lastPill = () => qa('#toast > .nb:not(.mo-ghost)').at(-1), undoBtn = () => q('#toast > .nb:not(.mo-ghost) .nb-undo');
       const undoSubmits = () => POSTS.filter(([k]) => k === 'POST /api/reviews/submit').length, draftsNow = () => (CB.shell.primary.candidatesFor(CB.inventory.get(SPACE)).find(p => p.id === 'send-round') || {}).label;
-      const undoBefore = [undoSubmits(), draftsNow()], undoHold = CB.changes.sendHold.ms;
-      CB.changes.sendHold.ms = 60000;
+      const undoBefore = [undoSubmits(), draftsNow()], undoHold = notifyutil.LIFE.hold;
+      notifyutil.LIFE.hold = 60000;
       const undoSending = CB.changes.sendRound(SPACE);
-      await until(() => !!q('#toast [data-nb="ta"]') && !q('#toast').classList.contains('hidden'), 3000);
-      check('clicking the chip\'s send shows one toast with Undo, and sends nothing yet', [words(q('#toast .nb-t')), words(q('#toast [data-nb="ta"]')), undoSubmits() - undoBefore[0]], ['Sending round 2 to ACME-12\'s agent…', 'Undo', 0]);
+      await until(() => !!undoBtn() && !q('#toast').classList.contains('hidden'), 3000);
+      check('clicking the chip\'s send shows one hold with Undo, and sends nothing yet', [words(lastPill().querySelector('.nb-t')), words(undoBtn().firstChild), undoSubmits() - undoBefore[0]], ['Sending round 2 to ACME-12\'s agent…', 'Undo', 0]);
       check('a second click while it is held is the same send', CB.changes.sendRound(SPACE) === undoSending, true);
       const heldStep = () => { const st = CB.inventory.stepFor({ ...CB.inventory.get(SPACE), agentWorking: false, state: 'idle', crew: {} }, CB.shell.primary.candidatesFor(CB.inventory.get(SPACE))); return [st.word, st.next, st.primary || '']; };
       check('held for Undo: every surface already reads sending, and the header offers no send', [CB.reviews.sending(SPACE), heldStep()], [{ round: 2 }, ['Working', 'Sending round 2', '']]);
       for (let i = 0; i < 5; i++) await CB.dash.refresh();
       check('held for Undo: five board reads leave the click\'s mark', [CB.reviews.sending(SPACE), heldStep()], [{ round: 2 }, ['Working', 'Sending round 2', '']]);
-      q('#toast [data-nb="ta"]').click();
-      check('Undo leaves the drafts as drafts and nothing is sent', [await undoSending, undoSubmits() - undoBefore[0], draftsNow() === undoBefore[1], words(qa('#toast > .nb:not(.mo-ghost) .nb-t').at(-1)), CB.reviews.sending(SPACE)], [null, 0, true, 'Round 2 not sent: its comments are drafts again', null]);
+      undoBtn().click();
+      const undone = await undoSending;
+      await until(() => /^Not sent/.test(words(lastPill() && lastPill().querySelector('.nb-t'))), 3000);
+      check('Undo leaves the drafts as drafts and nothing is sent', [undone, undoSubmits() - undoBefore[0], draftsNow() === undoBefore[1], words(lastPill().querySelector('.nb-t')), CB.reviews.sending(SPACE)], [null, 0, true, 'Not sent · its comments are drafts again', null]);
 
-      // Z7-22: with the Terminals pane's note in sight, its Undo is the one: no toast says it twice
+      // Z7-22: the Terminals pane's note mirrors the same hold: one clock, its Undo the bar's
       const startingWas = CB.term.starting, notes = [];
       CB.term.starting = (path, text, opts) => { notes.push([path, text]); if (text) notes.undo = opts && opts.undo; return !!text; };
-      const toastWas = q('#toast .nb-t') ? words(q('#toast .nb-t')) : '';
       const inPane = CB.changes.sendRound(SPACE);
-      await sleep(100);
-      check('Z7-22: the pane says Sending round 2… and the toast stays silent', [notes[0], q('#toast .nb-t') ? words(q('#toast .nb-t')) : '', !!q('#toast:not(.hidden) [data-nb="ta"]')], [[SPACE, 'Sending round 2…'], toastWas, false]);
+      await until(() => !!undoBtn(), 3000);
+      const held = qa('#toast > .nb:not(.mo-ghost)').filter(p => p.querySelector('.rg')).length;
+      check('Z7-22: the pane says Sending round 2…, and the bar has the one hold', [notes[0], held], [[SPACE, 'Sending round 2…'], 1]);
       notes.undo();
-      check('Z7-22: the pane\'s Undo sends nothing', [await inPane, undoSubmits() - undoBefore[0]], [null, 0]);
+      check('Z7-22: the pane\'s Undo is the hold\'s: nothing sent, and the bar\'s hold goes with it', [await inPane, undoSubmits() - undoBefore[0], qa('#toast > .nb:not(.mo-ghost)').filter(p => p.querySelector('.rg')).length], [null, 0, 0]);
       CB.term.starting = startingWas;
-      CB.changes.sendHold.ms = undoHold;
+      notifyutil.LIFE.hold = undoHold;
 
       // the round line folds in place, and stays as it was left
       fold('d').querySelector('summary').click();
@@ -278,12 +282,24 @@
         ['It is per account so one account cannot use it all. Keep it?', 'Reply…R', ['ResolveX']]);
       key('r');
       await until(() => !!row('s1').querySelector('[data-pa="reply-field"]'));
-      const field = row('s1').querySelector('[data-pa="reply-field"]');
+      let field = row('s1').querySelector('[data-pa="reply-field"]');
       check('R opens the reply box and takes the keys (R is Reply: nothing refreshes)', document.activeElement === field, true);
+      // Esc closes the box and keeps what was typed: R opens it again with the words (Z6-07)
+      field.value = 'Half-typed thought to keep';
+      field.dispatchEvent(new Event('input', { bubbles: true }));
+      field.dispatchEvent(new KeyboardEvent('keydown', { key: 'Escape', bubbles: true, cancelable: true }));
+      await until(() => !row('s1').querySelector('[data-pa="reply-field"]'));
+      key('r');
+      await until(() => !!row('s1').querySelector('[data-pa="reply-field"]'));
+      check('Esc closes the reply box and keeps its words for its next opening', row('s1').querySelector('[data-pa="reply-field"]').value, 'Half-typed thought to keep');
+      field = row('s1').querySelector('[data-pa="reply-field"]');
       field.value = 'Keep it, and say so in the plan.';
       field.dispatchEvent(new KeyboardEvent('keydown', { key: 'Enter', metaKey: true, bubbles: true, cancelable: true }));
       await until(() => tabs()[0][0] === 'Drafts6');
-      check('⌘↵ adds the reply as a draft at the same place', [posted('POST /api/reviews/comments').slice(-1)[0], tabs()[0][0]], [{ workspace: SPACE, file: 'api/store.go', side: 'new', start: 44, end: 44, anchor: '// line 44', body: 'Keep it, and say so in the plan.' }, 'Drafts6']);
+      check('⌘↵ adds the reply as a draft at the same place', [posted('POST /api/reviews/comments').slice(-1)[0], tabs()[0][0]], [{ workspace: SPACE, file: 'api/store.go', side: 'new', start: 44, end: 44, anchor: '// line 44', body: 'Keep it, and say so in the plan.', replyTo: 's1' }, 'Drafts6']);
+      // the reply shows under its thread till it goes, and its row in Drafts says what it answers (Z6-06)
+      await until(() => !!row('s1') && !!row('s1').querySelector('.cm-rep'));
+      check('the reply drafted shows under the thread it answers, saying when it goes', words(row('s1').querySelector('.cm-rep')), 'Keep it, and say so in the plan. draft · goes with the next round');
       const bar = fold('r1').querySelector('.cm-bar');
       check('the round line\'s bar is a picture, not a second button on the line: its counts are its label', [bar.tagName, bar.getAttribute('role'), !!bar.getAttribute('aria-label'), bar.title === bar.getAttribute('aria-label')], ['SPAN', 'img', true, true]);
       row('s1').querySelector('.tp-cr').focus();
@@ -298,13 +314,16 @@
       key('['); key('[');
       await until(() => tabs()[0][1] === 'true');
       const fresh = REVIEW.comments.find(c => c.body === 'Keep it, and say so in the plan.').id;
+      check('in Drafts the reply says what it answers', [words(row(fresh).querySelector('.tp-tx')), row(fresh).querySelector('.tp-cr').title],
+        ['Reply: Keep it, and say so in the plan.', `In reply to: ${paneutil.leadLine(REVIEW.comments.find(c => c.id === 's1').body).text}`]);
       row(fresh).querySelector('.tp-cr').focus();
       key('Backspace');
       await until(() => tabs()[0][0] === 'Drafts5');
-      check('⌫ discards the draft with no question, the toast offering Undo', [posted('POST /api/reviews/comments/delete').slice(-1)[0], !!q('.modal'), words(q('#toast [data-nb="ta"]'))], [{ workspace: SPACE, id: fresh }, false, 'Undo']);
-      q('#toast [data-nb="ta"]').click();
+      await until(() => !!undoBtn(), 3000);
+      check('⌫ discards the draft with no question, offering Undo', [posted('POST /api/reviews/comments/delete').slice(-1)[0], !!q('.modal'), words(undoBtn().firstChild)], [{ workspace: SPACE, id: fresh }, false, 'Undo']);
+      undoBtn().click();
       await until(() => tabs()[0][0] === 'Drafts6');
-      check('Undo writes it again', tabs()[0][0], 'Drafts6');
+      check('Undo writes it again, still a reply to its thread', [tabs()[0][0], posted('POST /api/reviews/comments').slice(-1)[0].replyTo], ['Drafts6', 's1']);
 
       // wide: maximized and docked bottom. No detail column at any size: the editor is the detail
       CB.panes.maximize('right', true);
@@ -375,6 +394,19 @@
 
       CB.commentsPane.tab('open');
       await until(() => !!q('.cm-qa [data-act="unqueue"]'));
+      // Cancel round (notify-core): a hold with no question; the round's line leaves at once, and its
+      // Undo puts it back with nothing sent
+      const cancelHold = notifyutil.LIFE.hold;
+      notifyutil.LIFE.hold = 60000;
+      q('.cm-qa [data-act="cancel"]').click();
+      await until(() => !fold('r1') && !!q('#toast > .nb:not(.mo-ghost) .nb-undo'), 3000);
+      const cancelPill = qa('#toast > .nb:not(.mo-ghost)').at(-1);
+      check('Cancel round asks nothing: a hold, the round\'s line off the list at once, nothing sent yet',
+        [!!q('.modal'), !!fold('r1'), words(cancelPill.querySelector('.nb-t')), posted('POST /api/reviews/rounds/cancel')], [false, false, 'Cancelling round 1', []]);
+      cancelPill.querySelector('.nb-undo').click();
+      await until(() => !!fold('r1') && !!q('.cm-qa [data-act="unqueue"]'), 3000);
+      check('its Undo puts the round\'s line back and sends nothing', [!!fold('r1'), posted('POST /api/reviews/rounds/cancel')], [true, []]);
+      notifyutil.LIFE.hold = cancelHold;
       q('.cm-qa [data-act="unqueue"]').click();
       await until(() => tabs()[0][0] === 'Drafts8');
       check('Edit takes the queued round back: its comments are drafts again', [posted('POST /api/reviews/rounds/unqueue'), tabs().map(t => t[0])], [[{ workspace: SPACE, round: 1 }], ['Drafts8', 'Open0', 'Resolved0']]);
@@ -591,10 +623,11 @@
           await until(() => { dispatchEvent(new Event('resize')); return Math.round(pane().getBoundingClientRect().width) <= w && Math.round(pane().getBoundingClientRect().width) > w - 30; }, 3000);
           const tag = id => row(id).querySelector('.pa-tag'), dot = id => tag(id).querySelector('.pa-tag-dot');
           await CB.pane.tagsSettled();
-          check(`docked at ${w}px with long names each tag shows its words or its kind's dot, never nothing, and is named in full`,
+          // the dot is grey for a disagreement and a question alike: yellow waits, blue is the agent at work (Z6-19)
+          check(`docked at ${w}px with long names each tag shows its words or its dot, grey, never nothing, and is named in full`,
             [['lg1', 'lg2'].map(id => ['words', 'dot'].includes(shown(tag(id)))), ['lg1', 'lg2'].map(id => [tag(id).getAttribute('aria-label'), tag(id).title]),
               getComputedStyle(dot('lg1')).backgroundColor, getComputedStyle(dot('lg2')).backgroundColor, dot('lg1').getBoundingClientRect().width > 0],
-            [[true, true], [['Disagreement · rules', 'Disagreement · rules'], ['Question · architect', 'Question · architect']], 'rgb(255, 213, 79)', 'rgb(79, 195, 247)', true]);
+            [[true, true], [['Disagreement · rules', 'Disagreement · rules'], ['Question · architect', 'Question · architect']], 'rgb(107, 107, 107)', 'rgb(107, 107, 107)', true]);
         }
         want.right = 422; layoutSizes('right');
         pane().style.maxWidth = '422px';
@@ -771,8 +804,9 @@
         row('qd1').querySelector('.tp-cr').click();
         await until(() => row('qd1').hasAttribute('data-open'));
         await sleep(200);
-        check('r21: a click on a document comment\'s row opens it in place: Comments stays shown in its slot, nothing opens the report',
-          [CB.panes.active('right'), row('qd1').hasAttribute('data-open'), calls], ['comments', true, []]);
+        check('Z6-05: a click on a document comment\'s row opens it in place and its passage in an editor tab, as O does: Comments stays shown in its slot',
+          [CB.panes.active('right'), row('qd1').hasAttribute('data-open'), calls], ['comments', true, [['openAt', 'qa-17.md', 12, 13]]]);
+        calls.length = 0;
         row('qd1').querySelector('.tp-cr > .pa-pl').click();
         await sleep(200);
         check('r21: its place goes to the report in the editor area at the comment\'s lines, Comments still shown, the row still open',

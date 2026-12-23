@@ -18,7 +18,6 @@
   const rows = () => qa('#tabview .envs-row:not(.mo-ghost)');
   const cell = (r, c) => words(r.querySelector('.envs-c-' + c));
   const posted = async n => { await until(() => ENVSALL.posts.length >= n, 4000); return ENVSALL.posts.slice(n - 1); };
-  const answer = async ok => { await until(() => !!q('.cf-dialog'), 4000); const said = words(q('.cf-dialog .cf-title')); q(ok ? '.cf-dialog .cf-ok' : '.cf-dialog .cf-cancel').click(); await until(() => !q('.cf-dialog'), 4000); return said; };
 
   // motion (CB.motion): the run asks for reduced motion and draws no frames; motionOn lifts both the
   // helper's reading and the sheets' reduced-motion rules for a case, settle ends what runs, and
@@ -172,8 +171,11 @@
       check('Park on a waiter parks it', await posted(1), [{ path: '/api/devenv/queue/park', body: { key: 'ACME-20' } }]);
       await until(() => !q('.envs-qhost .q-parkedrow[aria-busy]'));
       q('.envs-qhost [data-q="resume"][data-key="ACME-21"]').click();
-      const asked = await answer(true);
-      check('Resume… asks, then resumes at the back', [asked, await posted(2)], ['Resume ACME-21 in the dev queue?', [{ path: '/api/devenv/queue/resume', body: { key: 'ACME-21', to: 'back' } }]]);
+      await until(() => FAKE.records.some(r => r.kind === 'hold' && r.state === 'held'), 4000);
+      const resuming = FAKE.records.find(r => r.kind === 'hold' && r.state === 'held');
+      check('Resume is a hold, asking nothing, sending nothing until it ends', [resuming.text, !!q('.cf-dialog'), ENVSALL.posts.length], ['Resuming ACME-21 at the back', false, 1]);
+      await FAKE.goOutNow(resuming.id);
+      check('once the hold ends, it resumes at the back', await posted(2), [{ path: '/api/devenv/queue/resume', body: { key: 'ACME-21', to: 'back' } }]);
 
       // ---- a new user's page: what it is for, no table of nothing, no command to type
       ENVSALL.none = true;

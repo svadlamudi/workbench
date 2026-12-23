@@ -288,3 +288,24 @@ test('lift: a step raised by background work alone (a turn that left a shell or 
   assert.deepStrictEqual(lifted([bg('background: 2 teammates'), claude('PROJ-1-2', 'working')]), ['Working', 'work', false]);
   assert.deepStrictEqual(lifted([claude('PROJ-1-2', 'working')]), ['Working', 'work', false]);
 });
+
+test('endHold: ending as one hold (End several, a tab\'s ×), its words by the one or how many, what stops, and its one request', () => {
+  const commit = names => ({ method: 'POST', url: '/api/sessions/end', body: { names } });
+  const cases = [
+    { name: 'several idle', picked: [{ name: 'api-sh-1', label: 'sh 1' }, { name: 'api-sh-2', label: 'sh 2' }, { name: 'api-sh-3', label: 'sh 3' }], want: {
+      key: '', place: null, text: 'Ending 3 terminals', done: 'Ended 3 terminals', failed: 'Not all ended', also: 'their programs stop', undone: 'they keep running', commit: commit(['api-sh-1', 'api-sh-2', 'api-sh-3']) } },
+    { name: 'one, by its label', picked: [{ name: 'api-sh-2', label: 'sh 2' }], want: {
+      key: '', place: null, text: 'Ending sh 2', done: 'Ended sh 2', failed: 'Not ended', also: 'its programs stop', undone: 'sh 2 keeps running', commit: commit(['api-sh-2']) } },
+    { name: 'one at work (a tab\'s ×)', picked: [{ name: 'PROJ-5-1', label: 'Agent', busy: true }], want: {
+      key: '', place: null, text: 'Ending Agent', done: 'Ended Agent', failed: 'Not ended', also: 'Agent stops mid-step', undone: 'Agent keeps running', commit: commit(['PROJ-5-1']) } },
+    { name: 'one of several at work, named', picked: [{ name: 'api-sh-1', label: 'sh 1' }, { name: 'PROJ-5-1', label: 'claude', busy: true }], want: {
+      key: '', place: null, text: 'Ending 2 terminals', done: 'Ended 2 terminals', failed: 'Not all ended', also: 'claude stops mid-step', undone: 'they keep running', commit: commit(['api-sh-1', 'PROJ-5-1']) } },
+    { name: 'two at work, counted', picked: [{ name: 'PROJ-5-1', label: 'claude', busy: true }, { name: 'PROJ-5-2', label: 'claude 2', busy: true }], want: {
+      key: '', place: null, text: 'Ending 2 terminals', done: 'Ended 2 terminals', failed: 'Not all ended', also: '2 stop mid-step', undone: 'they keep running', commit: commit(['PROJ-5-1', 'PROJ-5-2']) } },
+    { name: 'in a ticket\'s workspace: its key and place', picked: [{ name: 'api-sh-1', label: 'sh 1' }], where: { key: 'PROJ-5', path: '/spaces/PROJ-5' }, want: {
+      key: 'PROJ-5', place: { view: 'terminal', ref: '/spaces/PROJ-5' }, text: 'Ending sh 1', done: 'Ended sh 1', failed: 'Not ended', also: 'its programs stop', undone: 'sh 1 keeps running', commit: commit(['api-sh-1']) } },
+    { name: 'in a no-ticket workspace: its place alone', picked: [{ name: 'api-sh-1', label: 'sh 1' }], where: { key: null, path: '/spaces/acme' }, want: {
+      key: '', place: { view: 'terminal', ref: '/spaces/acme' }, text: 'Ending sh 1', done: 'Ended sh 1', failed: 'Not ended', also: 'its programs stop', undone: 'sh 1 keeps running', commit: commit(['api-sh-1']) } },
+  ];
+  for (const c of cases) assert.deepStrictEqual(u.endHold(c.picked, c.where), c.want, c.name);
+});

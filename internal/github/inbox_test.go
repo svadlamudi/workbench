@@ -12,6 +12,7 @@ import (
 	"path/filepath"
 	"reflect"
 	"slices"
+	"strconv"
 	"strings"
 	"testing"
 	"time"
@@ -301,6 +302,46 @@ func TestInboxRowSaysApproved(t *testing.T) {
 	}
 }
 
+// A PR of yours with nothing for you to do waits on what holds it: an approved one whose checks still
+// run waits on its CI, not on a review, and is not your turn; one still to be approved waits on its
+// reviewers whatever its checks do.
+func TestInboxRowWaitsOnWhatHoldsIt(t *testing.T) {
+	approval := `{"state": "APPROVED", "submittedAt": "2026-10-18T10:00:00Z", "author": {"login": "ada"}, "commit": {"oid": "abc"}}`
+	for _, tc := range []struct {
+		name, decision, reviews, rollup, merge, draft string
+		want                                          []inboxReason
+		turn                                          string
+	}{
+		{"approved, CI running", "APPROVED", approval, `{"state": "PENDING"}`, "BLOCKED", "false",
+			[]inboxReason{{Code: "checks-running"}}, "them"},
+		{"approved, CI expected", "APPROVED", approval, `{"state": "EXPECTED"}`, "BLOCKED", "false",
+			[]inboxReason{{Code: "checks-running"}}, "them"},
+		{"no review required, approved, CI running", "", approval, `{"state": "PENDING"}`, "BLOCKED", "false",
+			[]inboxReason{{Code: "checks-running"}}, "them"},
+		{"approved draft, CI running", "APPROVED", approval, `{"state": "PENDING"}`, "BLOCKED", "true",
+			[]inboxReason{{Code: "checks-running"}, {Code: "draft"}}, "fyi"},
+		{"a review required, CI running", "REVIEW_REQUIRED", "", `{"state": "PENDING"}`, "BLOCKED", "false",
+			[]inboxReason{{Code: "waiting-review"}}, "them"},
+		{"approved, CI green", "APPROVED", approval, `{"state": "SUCCESS"}`, "CLEAN", "false",
+			[]inboxReason{{Code: "ready-to-merge", At: "2026-10-18T10:00:00Z"}}, "you"},
+		{"approved, no CI", "APPROVED", approval, "null", "CLEAN", "false",
+			[]inboxReason{{Code: "ready-to-merge", At: "2026-10-18T10:00:00Z"}}, "you"},
+		{"approved, CI green, still blocked", "APPROVED", approval, `{"state": "SUCCESS"}`, "BLOCKED", "false",
+			[]inboxReason{{Code: "waiting-review"}}, "them"},
+	} {
+		n, err := httpx.DecodeLoose[inboxNode]([]byte(`{"url": "https://github.com/example/app/pull/7", "number": 7, "state": "OPEN", "headRefOid": "abc",
+			"isDraft": ` + tc.draft + `, "reviewDecision": "` + tc.decision + `", "mergeStateStatus": "` + tc.merge + `",
+			"commits": {"nodes": [{"commit": {"statusCheckRollup": ` + tc.rollup + `}}]}, "latestReviews": {"nodes": [` + tc.reviews + `]}}`))
+		if err != nil {
+			t.Fatal(err)
+		}
+		row := inboxMineRow(&n, "me")
+		if !reflect.DeepEqual(row.Reasons, tc.want) || row.Turn != tc.turn {
+			t.Errorf("%s: reasons %+v turn %q, want %+v turn %q", tc.name, row.Reasons, row.Turn, tc.want, tc.turn)
+		}
+	}
+}
+
 // The gh call is one read-only query whose searches GitHub can answer: no OR or brackets, sorted by
 // update, the orgs and the lookback only ever as typed field values.
 func TestInboxCallIsOneReadOnlyQuery(t *testing.T) {
@@ -556,5 +597,31 @@ func TestInboxWithoutGitHub(t *testing.T) {
 	e.ib.s.Cfg.Tools.GH = true
 	if p := e.get(""); len(p.Mine) != 1 || e.fake.Count() != 1 {
 		t.Errorf("with GitHub on again: %d mine, %d gh calls", len(p.Mine), e.fake.Count())
+	}
+}
+
+// An approved draft with green checks is not ready to merge: its one reason is the draft, and its
+// turn is yours (Ready for review), so neither Home nor the Merge tab offers a merge GitHub refuses.
+func TestInboxApprovedDraftIsNotReady(t *testing.T) {
+	for _, tc := range []struct {
+		name  string
+		draft bool
+		want  []inboxReason
+	}{
+		{"approved and green", false, []inboxReason{{Code: inboxWhyReady, At: "2026-10-18T10:00:00Z"}}},
+		{"approved and green, a draft", true, []inboxReason{{Code: inboxWhyDraft}}},
+	} {
+		n, err := httpx.DecodeLoose[inboxNode]([]byte(`{"url": "https://github.com/example/app/pull/41", "number": 41, "state": "OPEN", "headRefOid": "abc",
+			"isDraft": ` + strconv.FormatBool(tc.draft) + `, "reviewDecision": "APPROVED", "mergeStateStatus": "CLEAN",
+			"commits": {"nodes": [{"commit": {"statusCheckRollup": {"state": "SUCCESS"}}}]},
+			"latestReviews": {"nodes": [{"state": "APPROVED", "submittedAt": "2026-10-18T10:00:00Z", "author": {"login": "ada"}, "commit": {"oid": "abc"}}]}}`))
+		if err != nil {
+			t.Fatal(err)
+		}
+		row := inboxMineRow(&n, "me")
+		inboxCheckReasons(t, row, tc.want...)
+		if row.Turn != inboxTurnYou {
+			t.Errorf("%s: turn %q, want yours", tc.name, row.Turn)
+		}
 	}
 }

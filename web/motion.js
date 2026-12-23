@@ -161,6 +161,20 @@
     return track(el, [el.animate([from, to], { duration: speed('fast'), easing: ease() })]);
   }
 
+  // spot is the arrival cue: a box you were just taken to (a job's Open, landed on the line its tab
+  // draws it in) holds the selection's fill a moment and eases back to its own over seven page
+  // beats, as a review comment jumped to flashes, so the eye finds it. A box drawn anew in its place
+  // takes it on through carry.
+  function spot(el) {
+    if (!el || !el.isConnected || reduced()) return [];
+    const cs = getComputedStyle(el), fill = cs.getPropertyValue('--sel').trim();
+    if (!fill) return [];
+    cancel(el);
+    const a = el.animate([{ backgroundColor: fill }, { backgroundColor: fill, offset: 0.35 }, { backgroundColor: cs.backgroundColor }], { duration: speed('page') * 7, easing: ease() });
+    a.id = 'mo-spot';
+    return track(el, [a]);
+  }
+
   // enter brings a box just put in the page in: opacity 0 and opts.dy px (-4 by default: from above;
   // 6 for a toast from below) to its place over --motion-fast, and its height from 0 over
   // --motion-size so its neighbours slide (opts.grow false for one laid over the page: a sheet, a
@@ -455,5 +469,5 @@
     return anims;
   }
 
-  CB.motion = { resize, tracks, text, count, tint, carry, enter, leave, dismiss, list, move, reveal, glide, seen, reduced, speed, sizedSince, box: el => { const b = box(el); return { w: b.w, h: b.h }; } };
+  CB.motion = { resize, tracks, text, count, tint, spot, carry, enter, leave, dismiss, list, move, reveal, glide, seen, reduced, speed, sizedSince, box: el => { const b = box(el); return { w: b.w, h: b.h }; } };
 })();

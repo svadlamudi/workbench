@@ -250,7 +250,22 @@ const sessutil = (() => {
       + (rest ? `<div class="ssr ssm ssq" role="button" tabindex="0" ${attr}="" title="${esc(parts.quiet.map(r => `${r.short || r.label}: ${r.text}`).join('\n'))}">${rest}</div>` : '') + '</div>';
   }
 
-  return { PRECEDENCE, TONE, WORD, MAX_ROWS, isAgent, nameOf, keyOf, idsOf, isDead, diedMidWork, stateOf, labelOf, tabLabel, NAME_MAX, keptNames, rename, endsAtOnce, shortOf, midClip, split, quietLine, rowsOf, stepState, aggregate, asksOf, summary, flags, lift, html };
+  // endHold is ending sessions as a hold (CB.notify.hold): End several's picked, or one tab's × or End
+  // ({name, label, busy}), in the workspace where ({key, path}): its ticket and place, its words, by the
+  // one's label or how many, what stops, what Undo keeps, the lead of a failure (whose rest is POST
+  // /api/sessions/end's "1 of 3 ended · api-sh-2: <why>", or one's why alone), and its one request.
+  function endHold(picked, where = {}) {
+    const all = list(picked), one = all.length === 1, what = one ? str(all[0].label || all[0].name) : `${all.length} terminals`;
+    const busy = all.filter(p => p.busy).map(p => str(p.label || p.name));
+    const also = busy.length === 1 ? `${busy[0]} stops mid-step` : busy.length ? `${busy.length} stop mid-step` : one ? 'its programs stop' : 'their programs stop';
+    return {
+      key: str(where.key), place: where.path ? { view: 'terminal', ref: str(where.path) } : null,
+      text: `Ending ${what}`, done: `Ended ${what}`, failed: one ? 'Not ended' : 'Not all ended', also, undone: one ? `${what} keeps running` : 'they keep running',
+      commit: { method: 'POST', url: '/api/sessions/end', body: { names: all.map(p => str(p.name)) } },
+    };
+  }
+
+  return { PRECEDENCE, TONE, WORD, MAX_ROWS, isAgent, nameOf, keyOf, idsOf, isDead, diedMidWork, stateOf, labelOf, tabLabel, NAME_MAX, keptNames, rename, endsAtOnce, endHold, shortOf, midClip, split, quietLine, rowsOf, stepState, aggregate, asksOf, summary, flags, lift, html };
 })();
 
 if (typeof module !== 'undefined') module.exports = sessutil;

@@ -26,9 +26,58 @@
   const list = v => (Array.isArray(v) ? v : []);
   const tilde = p => String(p || '').replace(/^\/(Users|home)\/[^/]+/, '~');
   const board = () => (CB.dash && typeof CB.dash.data === 'function' ? CB.dash.data() : null);
-  const lowerFirst = s => String(s || '').charAt(0).toLowerCase() + String(s || '').slice(1);
   // changed tells today's list that a task's work changed, so that it loads again.
   const changed = day => CB.emit('today-changed', { day });
+
+  // A start runs as a job (taskjob.go, the kind task.start): the dialog becomes its view (watchStart),
+  // and today's list loads again once one ends, in every tab.
+  const TASK_JOB = 'task.start';
+  CB.on('activity', d => { if (list(d && d.ended).some(r => r && r.job && r.job.name === TASK_JOB)) changed(); });
+  if (CB.jobs) CB.jobs.kind(TASK_JOB, { dialog: r => showStart(r), land: r => openStart(r) });
+
+  // watchStart makes the dialog m its job's view (CB.jobs.watch, bg-work 3.1): the line and Run in
+  // background, focused; ended, what it made with Open workspace and Done, or why not with Close and
+  // Try again. Open shows the work as a start did (follow); nothing opens by itself.
+  function watchStart(m, record, close, base = 'Work on task') {
+    for (const x of m.querySelectorAll('.form > :not(h2):not(.wm-hd):not(.row-btns)')) x.remove();
+    CB.jobs.watch(m, record, { close: () => close(true), base, open: r => openStart(r) });
+    const b = m.querySelector('.row-btns .btn.ok');
+    if (b) b.focus({ preventScroll: true });
+  }
+
+  // openStart shows what a start's job made, as a start did: the item (and its session) or the task
+  // space, whose agent then gets the instructions the job kept.
+  function openStart(r) {
+    const a = r && r.job && r.job.result;
+    if (!a) return;
+    if (a.error) { showItem(a); return; }
+    follow(a, { title: a.title || '', instructions: a.instructions || '', agent: a.agent, model: a.model, effort: a.effort });
+  }
+
+  // showStart brings a start's dialog back as it stands: from the bell, or Open on its record.
+  function showStart(record) {
+    document.querySelector('.modal.tw-dialog')?.remove();
+    const back = $('#modalBack'), opener = document.activeElement;
+    const m = document.createElement('div');
+    m.className = 'modal dash-new tw-dialog';
+    m.setAttribute('data-own-keys', '');
+    m.setAttribute('role', 'dialog');
+    m.setAttribute('aria-modal', 'true');
+    m.setAttribute('aria-labelledby', 'twHead');
+    m.innerHTML = '<div class="form"><h2 id="twHead">Work on task</h2><div class="row-btns"></div></div>';
+    document.body.appendChild(m);
+    back.classList.remove('hidden');
+    const close = giveBack => {
+      m.remove();
+      if (document.querySelector('.modal')) return;
+      back.classList.add('hidden');
+      back.onclick = null;
+      if (giveBack && opener && opener.isConnected) opener.focus({ preventScroll: true });
+    };
+    back.onclick = () => close(true);
+    m.addEventListener('keydown', e => { if (e.key === 'Escape') { e.preventDefault(); e.stopPropagation(); close(true); } });
+    watchStart(m, record, close);
+  }
 
   // post sends a request as JSON: {ok, status, json, text}, also when the network fails; a 401 goes to
   // the login page as api() does.
@@ -120,17 +169,13 @@
       back.onclick = null;
       if (giveBack && opener && opener.isConnected) opener.focus({ preventScroll: true });
     };
-    // dismiss is a click outside or Esc, which could be a slip: it asks before dropping what was changed.
-    let asking = false;
-    const dismiss = async () => {
-      if (busy || asking) return;
-      if (dirty()) {
-        asking = true;
-        const yes = await CB.confirm({ title: 'Discard this?', text: 'What you changed is lost.', ok: 'Discard changes', danger: true });
-        asking = false;
-        if (!yes || busy || !m.isConnected) return;
-      }
-      close(true);
+    // dismiss is a click outside or Esc, which could be a slip: with something changed the dialog goes
+    // at once, its Undo bringing it back as it was (CB.modal.aside).
+    const dismiss = () => {
+      if (m.dataset.job) { close(true); return; } // its job runs on
+      if (busy) return;
+      if (!dirty()) { close(true); return; }
+      CB.modal.aside(m, { text: 'Closed Work on task: what you changed is dropped', close: () => close(true), open: () => { back.classList.remove('hidden'); back.onclick = dismiss; } });
     };
 
     // shown is the agent the work runs on: a Code task's ticket session runs Claude, whatever was picked.
@@ -182,7 +227,9 @@
       } else {
         const dir = taskworkutil.spacesDir(data), name = taskworkutil.spaceName(t, task.id, table || {});
         const taken = !!dir && S.projects.some(p => p.path === dir + '/' + name);
-        plan.innerHTML = `Makes <code>${esc(dir ? tilde(dir) + '/' : '')}${esc(name)}/</code>${taken ? ' (a number follows: the name is taken)' : ''} `
+        // the path reads as words, breaking after a slash or a hyphen, never inside a word
+        const path = `${dir ? tilde(dir) + '/' : ''}${name}/`.split('/').map(esc).join('/<wbr>');
+        plan.innerHTML = `Makes <span class="tw-path">${path}</span>${taken ? ' (a number follows: the name is taken)' : ''} `
           + 'with TASK.md, the task\'s files in resources/ and notes/ for what the agent finds, then opens it beside its agent and asks it the instructions.';
       }
       const size = taskworkutil.bytes(ins.value.replace(/\r\n?/g, '\n').trim()), max = taskworkutil.LIMITS.instructions;
@@ -215,7 +262,7 @@
     }
 
     async function submit() {
-      if (busy) return;
+      if (busy || m.dataset.job) return;
       err.textContent = '';
       keepPick();
       const a = shown(), typed = model.value.trim();
@@ -232,20 +279,13 @@
       statusText.textContent = kind === CODE ? 'Making the no-ticket item and starting its ticket session…' : 'Making the task space…';
       status.classList.remove('hidden');
       const { cols, rows } = CB.term && typeof CB.term.size === 'function' ? CB.term.size() : { cols: 120, rows: 32 };
-      const r = await post('taskspaces', { ...req.body, day, id: task.id, cols, rows });
+      const r = await post('taskspaces', { ...req.body, day, id: task.id, cols, rows, job: true });
       busy = false;
       ok.disabled = false;
       status.classList.add('hidden');
       const j = r.json || {};
-      if (r.ok) { close(false); changed(day); follow(j, req.body); return; }
+      if (r.ok && j.job && CB.jobs) { CB.jobs.started(j.job); watchStart(m, j.job, close); return; }
       if (r.status === 409 && j.work) { close(false); changed(day); toast('The task has work already: showing it', 5000); openWork(j.work); return; }
-      if (j.key) { // made, but its session did not start or the task did not take it: starting again would make another
-        close(false);
-        changed(day);
-        toast(`Made ${j.key}, but ${lowerFirst(j.error || 'the start failed')}`, 9000);
-        if (j.name) showItem(j);
-        return;
-      }
       err.textContent = wtutil.errorText(r);
     }
 
@@ -342,52 +382,68 @@
 
   // askTitle asks what a scratch space is for, in a small dialog of the one modal system: its first
   // line, '' when cancelled.
-  function askTitle() {
-    return new Promise(resolve => {
-      const back = $('#modalBack'), opener = document.activeElement;
-      const m = document.createElement('div');
-      m.className = 'modal tw-scratch';
-      m.setAttribute('data-own-keys', '');
-      m.innerHTML = '<div class="form"><h2>New scratch space</h2>'
-        + '<label for="twScratchTitle">What is it for?</label>'
-        + '<input id="twScratchTitle" class="tw-scratch-title" spellcheck="false" placeholder="e.g. try the new CSV parser" maxlength="200">'
-        + '<div class="row-btns"><button type="button" class="btn cancel" data-sc="cancel">Cancel</button><button type="button" class="btn primary" data-sc="ok" title="Adds it to today\'s list, then sets up its space" disabled>Create space</button></div></div>';
-      let dressed = null;
-      const done = v => {
-        if (!m.isConnected) return;
-        if (dressed) dressed.release();
-        m.remove();
-        if (back && !document.querySelector('body > .modal')) { back.classList.add('hidden'); back.onclick = null; }
-        if (opener && opener.isConnected) opener.focus({ preventScroll: true });
-        resolve(v);
-      };
-      const input = m.querySelector('input'), ok = m.querySelector('[data-sc="ok"]');
-      input.addEventListener('input', () => { ok.disabled = !input.value.trim(); });
-      m.addEventListener('click', e => { const b = e.target.closest('[data-sc]'); if (b && !b.disabled) done(b.dataset.sc === 'ok' ? input.value.trim() : ''); });
-      m.addEventListener('keydown', e => {
-        if (e.key === 'Escape') { e.preventDefault(); e.stopPropagation(); done(''); return; }
-        if (e.key === 'Enter' && !e.isComposing && !e.metaKey && !e.ctrlKey && input.value.trim()) { e.preventDefault(); done(input.value.trim()); }
-        e.stopPropagation();
-      });
-      document.body.appendChild(m);
-      if (back) { back.classList.remove('hidden'); back.onclick = () => done(''); }
-      if (window.CB.modal) dressed = window.CB.modal.adopt(m, { size: 's', icon: 'plus', sub: 'An agent and a folder; no ticket flow, no PR', action: '[data-sc="ok"]', cancel: '[data-sc="cancel"]', close: () => done(''), reason: () => 'Say what it is for' });
-      input.focus();
+  // scratch is New scratch space: one small dialog whose one field says what the space is for.
+  // Create space adds that to today's list and starts its task space at once (kind Other, its
+  // instructions the words typed, the agent, model and effort picked last), the dialog becoming the
+  // job's view as Work on task's does; a refusal says why in it, the field kept.
+  function scratch() {
+    const back = $('#modalBack'), opener = document.activeElement;
+    const m = document.createElement('div');
+    m.className = 'modal tw-scratch';
+    m.setAttribute('data-own-keys', '');
+    m.innerHTML = '<div class="form"><h2>New scratch space</h2>'
+      + '<label for="twScratchTitle">What is it for?</label>'
+      + '<input id="twScratchTitle" class="tw-scratch-title" spellcheck="false" placeholder="e.g. try the new CSV parser" maxlength="200">'
+      + '<div class="err" role="alert"></div>'
+      + '<div class="row-btns"><button type="button" class="btn cancel" data-sc="cancel">Cancel</button><button type="button" class="btn primary ok" data-sc="ok" title="Adds it to today\'s list and makes its space" disabled>Create space</button></div></div>';
+    let dressed = null, busy = false;
+    const close = giveBack => {
+      if (!m.isConnected) return;
+      if (dressed) dressed.release();
+      m.remove();
+      if (back && !document.querySelector('body > .modal')) { back.classList.add('hidden'); back.onclick = null; }
+      if (giveBack && opener && opener.isConnected) opener.focus({ preventScroll: true });
+    };
+    const input = m.querySelector('input'), ok = m.querySelector('[data-sc="ok"]'), err = m.querySelector('.err');
+    const refuse = text => { busy = false; ok.disabled = !input.value.trim(); err.textContent = text; input.focus(); };
+    async function create() {
+      const title = input.value.trim();
+      if (!title || busy || m.dataset.job) return;
+      busy = true;
+      ok.disabled = true;
+      err.textContent = '';
+      const day = CB.today && typeof CB.today.day === 'function' ? CB.today.day() || localDay() : localDay();
+      const r = await post('today/tasks', { day, op: 'add', text: title, ref: { ticket: '', pr: '' }, source: 'typed' });
+      const items = list(r.json && r.json.items);
+      const task = items.find(t => t.id === (r.json && r.json.duplicate)) || [...items].reverse().find(t => oneLine(t.text) === oneLine(title));
+      if (!r.ok || !task) { refuse(`Cannot add it to today's list: ${wtutil.errorText(r)}`); return; }
+      changed(day);
+      const saved = wtutil.walkSettings(store.get(PICK, null)), agent = saved.agent, pick = saved[agent] || {};
+      const req = taskworkutil.request({ title: taskworkutil.titleOf(task) || title, kind: 'other', instructions: taskworkutil.instructions(task) || title, agent,
+        model: wtutil.modelOf(pick.model || ''), effort: wtutil.effortOf(agent, pick.effort || '') });
+      if (req.message) { close(false); open(task, day, { kind: 'other' }); return; } // the whole dialog says what to fix
+      const { cols, rows } = CB.term && typeof CB.term.size === 'function' ? CB.term.size() : { cols: 120, rows: 32 };
+      const s2 = await post('taskspaces', { ...req.body, day, id: task.id, cols, rows, job: true });
+      const j = s2.json || {};
+      if (s2.ok && j.job && CB.jobs) { busy = false; CB.jobs.started(j.job); watchStart(m, j.job, close, 'New scratch space'); return; }
+      if (s2.status === 409 && j.work) { close(false); toast('The task has work already: showing it', 5000); openWork(j.work); return; }
+      refuse(wtutil.errorText(s2));
+    }
+    input.addEventListener('input', () => { if (!busy) ok.disabled = !input.value.trim(); });
+    m.addEventListener('click', e => {
+      const b = e.target.closest('[data-sc]');
+      if (!b || b.disabled || m.dataset.job) return;
+      if (b.dataset.sc === 'ok') create(); else if (!busy) close(true);
     });
-  }
-
-  // scratch makes a scratch space: a task on today's list (POST /api/today/tasks) whose Work on task
-  // dialog opens as an Other task, a task space with its agent.
-  async function scratch() {
-    const title = await askTitle();
-    if (!title) return;
-    const day = CB.today && typeof CB.today.day === 'function' ? CB.today.day() || localDay() : localDay();
-    const r = await post('today/tasks', { day, op: 'add', text: title, ref: { ticket: '', pr: '' }, source: 'typed' });
-    const items = list(r.json && r.json.items);
-    const task = items.find(t => t.id === (r.json && r.json.duplicate)) || [...items].reverse().find(t => oneLine(t.text) === oneLine(title));
-    if (!r.ok || !task) { toast(`Cannot make the scratch space: ${r.text}`, 6000); return; }
-    changed(day);
-    open(task, day, { kind: 'other' });
+    m.addEventListener('keydown', e => {
+      if (e.key === 'Escape') { e.preventDefault(); e.stopPropagation(); if (!busy || m.dataset.job) close(true); return; }
+      if (e.key === 'Enter' && !e.isComposing && !e.metaKey && !e.ctrlKey && !m.dataset.job && e.target === input) { e.preventDefault(); create(); }
+      e.stopPropagation();
+    });
+    document.body.appendChild(m);
+    if (back) { back.classList.remove('hidden'); back.onclick = () => { if (!busy || m.dataset.job) close(true); }; }
+    if (window.CB.modal) dressed = window.CB.modal.adopt(m, { size: 's', icon: 'plus', sub: 'An agent and a folder; no ticket flow, no PR', close: () => { if (!busy || m.dataset.job) close(true); }, reason: () => (m.dataset.job ? '' : 'Say what it is for') });
+    input.focus();
   }
 
   window.CB.taskWork = { open, openWork, scratch };

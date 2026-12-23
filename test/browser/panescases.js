@@ -113,8 +113,8 @@
       drag('#splitBot', 0, -60);
       const dragged = [panes().sideW, panes().bottomH];
       CB.palette.commands().find(c => c.id === 'dock.sizes').run({});
-      check('Reset pane sizes gives the defaults back and says so, with Undo', [panes().sideW, panes().bottomH, $1('#toast .nb-t').textContent, $1('#toast [data-nb="ta"]').textContent], [340, 280, 'Pane sizes reset', 'Undo']);
-      $1('#toast [data-nb="ta"]').click();
+      check('Reset pane sizes gives the defaults back and says so, with Undo', [panes().sideW, panes().bottomH, $1('#toast > .nb:not(.mo-ghost) .nb-t').textContent, $1('#toast .nb-undo').firstChild.textContent.trim()], [340, 280, 'Pane sizes reset', 'Undo']);
+      $1('#toast .nb-undo').click();
       check('Undo puts back the sizes it had', [panes().sideW, panes().bottomH], dragged);
       CB.rp.slots.resetSizes();
       CB.panes.show('walkthrough');
@@ -293,7 +293,7 @@
         if (homeEl) homeEl.style.display = 'none';
         window.fetch = async (url, opts) => { if (String(url).includes(connutil.PROBE_PATH)) throw new TypeError('Failed to fetch'); return fetchWas(url, opts); };
         await CB.reach.probe();
-        check('the server out of reach: the status bar says it in the words Home uses, with Try again', [conn.classList.contains('hidden'), conn.querySelector('span').textContent, conn.querySelector('button').textContent, CB.reach.down()], [false, connutil.line(), connutil.WORDS.retry, true]);
+        check('the server out of reach: the status bar says it in the words Home uses, with Try again', [conn.classList.contains('hidden'), conn.querySelector('.sb-full').textContent, conn.querySelector('button').textContent, CB.reach.down()], [false, connutil.line(), connutil.WORDS.retry, true]);
         window.fetch = fetchWas;
         conn.querySelector('button').click();
         await until(() => conn.classList.contains('hidden'), 3000);
@@ -312,6 +312,17 @@
         CB.pane.answered('t2');
         await sleep(3100);
         check('CB.pane.waiting: one record per key, three repaints by 8.1 s, none once answered', [sameSince, by8, runs, w1.waited() >= 8100, typeof w3.since], [true, 3, 3, true, 'number']);
+      }
+      // a stage's timer that fires with the wall clock a little behind it (Chrome's 300 ms timer can
+      // read Date.now 299 ms on) still paints that stage: waited never reads less than it
+      {
+        const realNow = Date.now, after = CB.pane.util.LOADING_AFTER;
+        let read = -1;
+        const w = CB.pane.waiting('t-behind', () => { if (read < 0) read = w.waited(); });
+        Date.now = () => realNow() - 30;
+        try { await sleep(after + 120); } finally { Date.now = realNow; }
+        CB.pane.answered('t-behind');
+        check('CB.pane.waiting: the skeleton stage\'s repaint reads at least its time, the clock a little behind the timer', [read >= after, CB.pane.util.waitOf(read)], [true, 'skeleton']);
       }
       // W58-10: a pane coming into view is marked to grow its bars before its first paint, not a frame after
       {

@@ -58,7 +58,7 @@ type Store struct {
 	mu  sync.Mutex
 }
 
-var stores sync.Map // *serverpkg.Server -> *Store
+var stores serverpkg.PerServer // *serverpkg.Server -> *Store
 
 // StoreOf is the server's ask store.
 func StoreOf(s *serverpkg.Server) *Store {

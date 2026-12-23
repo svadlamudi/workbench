@@ -1,0 +1,11 @@
+{
+  "note": "The made-up GitHub of --github (gh.mjs): how many seconds a PR's CI runs once read, and each PR's reviews and lines, beside what board.json gives it (its ticket, branch, state and CI). PROJ-13's two PRs are approved, api#41's CI running, for a merge run that waits on CI and merges; PROJ-9's api#39 waits on a review, so a merge run there stops at it.",
+  "ciSeconds": 20,
+  "prs": {
+    "https://github.com/acme/api/pull/41": { "additions": 64, "deletions": 18, "reviews": [{ "login": "dana", "state": "APPROVED" }] },
+    "https://github.com/acme/web/pull/88": { "additions": 22, "deletions": 9, "reviews": [{ "login": "lee", "state": "APPROVED" }] },
+    "https://github.com/acme/api/pull/39": { "additions": 120, "deletions": 4, "requested": ["dana"], "reviews": [{ "login": "lee", "state": "COMMENTED" }] },
+    "https://github.com/acme/api/pull/36": { "additions": 48, "deletions": 6, "reviews": [{ "login": "dana", "state": "APPROVED" }] },
+    "https://github.com/acme/api/pull/33": { "additions": 90, "deletions": 31, "reviews": [{ "login": "lee", "state": "APPROVED" }] }
+  }
+}

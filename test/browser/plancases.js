@@ -85,10 +85,10 @@
       const opened = [], openTerminal = CB.crew.openTerminal;
       CB.crew.openTerminal = path => opened.push(path);
       $1('#wshead [data-wh="primary"]').click();
-      const failed = () => [...document.querySelectorAll('#toast > .nb:not(.mo-ghost)')].find(t => !!t.querySelector('.mk.fail') && /did not reach the agent/.test(t.textContent));
+      const failed = () => [...document.querySelectorAll('#toast > .nb[data-kind="fail"]:not(.mo-ghost)')].find(t => /did not reach the agent/.test(t.textContent));
       await until(() => !!failed());
-      check('answers that did not get through say so in the app\'s failure toast, with the way to answer by hand', [failed().querySelector('.nb-t').textContent, failed().querySelector('[data-nb="ta"]').textContent, !!failed().querySelector('[data-nb="copy"]')], ['3 answers did not reach the agent', 'Open agent terminal', true]);
-      failed().querySelector('[data-nb="ta"]').click();
+      check('answers that did not get through say so in the app\'s failure toast, with the way to answer by hand', [failed().querySelector('.nb-t').textContent, failed().querySelector('[data-nb="go"]').textContent, !!failed().querySelector('[data-nb="copy"]')], ['3 answers did not reach the agent', 'Open agent terminal', true]);
+      failed().querySelector('[data-nb="go"]').click();
       await sleep(0);
       for (const a of document.getAnimations()) if (a.effect.getTiming().iterations !== Infinity) a.finish();
       await sleep(0);
@@ -201,7 +201,13 @@
         check('no outdated box above the title: the outdated comment is a row of Comments, the tab\'s tooltip says the split',
           [!strip || strip.getBoundingClientRect().height === 0, !!h1 && Math.abs(h1.getBoundingClientRect().top - body.getBoundingClientRect().top) <= 1 + parseFloat(getComputedStyle(h1).marginTop), $1('#rpPlan [data-pl-tab="comments"]').title,
             !!$1('#rpPlan .pl-ccol .pa-row[data-id="p4"]'), text2($1('#rpPlan .pl-ccol .pa-row[data-id="p4"] .tp-ev'))],
-          [true, true, '3 open comments on this plan · 1 outdated', true, 'outdated']);
+          [true, true, '3 comments on this plan · 1 of them outdated', true, 'outdated']);
+        // the plan picker counts the plan's comments as its tab does, the outdated one included (Z6-30)
+        $1('#rpPlan button.tp-key[data-pl="pick"]').click();
+        await until(() => $all('#menu .mi').length > 0);
+        const counted = $all('#menu .mi').map(m => (/· (\d+) comments?/.exec(m.textContent) || [])[1]).filter(Boolean);
+        check('the plan picker says as many comments as the Comments tab', [counted.includes(text('#rpPlan [data-pl-tab="comments"] .tp-c')), text('#rpPlan [data-pl-tab="comments"] .tp-c')], [true, '3']);
+        hideMenu();
         // the agent's answer shows under an outdated comment in Plan too, as in Comments
         const p4 = () => $1('#rpPlan .pl-ccol .pa-row[data-id="p4"]');
         p4().querySelector('.tp-cr').click();

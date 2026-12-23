@@ -26,17 +26,19 @@
     if (!document.hidden) timer = setTimeout(load, st && st.enabled ? EVERY : OFF_EVERY);
   }
 
+  // restart is a hold (CB.notify): it ends the sessions running through the server, so it goes out
+  // only once the hold ends, its Undo sending nothing.
+  let restarting = false;
   async function restart() {
-    if (!(await CB.confirm(remoteutil.restartQuestion(st)))) return;
-    try {
-      st = await api('remote-control/restart', {}, { method: 'POST' });
-      toast('Remote Control restarted');
-    } catch (err) { toast('Cannot restart Remote Control: ' + err.message); }
-    load();
+    if (restarting) return;
+    restarting = true;
+    const o = await CB.notify.hold({ ...remoteutil.restartWords(st), commit: { method: 'POST', url: '/api/remote-control/restart', body: {} } });
+    restarting = false;
+    if (o.state !== 'undone') load();
   }
 
   function copyLink() {
-    navigator.clipboard.writeText(st.url).then(() => toast('Copied the claude.ai/code link'), err => toast('Cannot copy: ' + err.message));
+    navigator.clipboard.writeText(st.url).then(() => toast('Copied the claude.ai/code link'), err => CB.notify.fail({ text: 'Cannot copy: ' + err.message }));
   }
 
   function openMenu() {

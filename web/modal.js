@@ -25,6 +25,9 @@
 // It returns {refresh, release}. ⌘↵ takes the action and ⇧⌘↵ the secondary (where spec.secondaryKey),
 // from any field; Tab stays inside. Esc stays the dialog's own.
 //
+// CB.modal.aside(m, {text, close, open}) takes a dialog left with typed text away at once, with an
+// Undo that puts it back as it was.
+//
 // CB.modal.context(lines) is the context block's HTML ([{icon, html, warn}], at most three);
 // CB.modal.steps(rows) the in-dialog progress rows' ([{state: run | done | fail | wait, text}]);
 // CB.modal.details(summary, html, open) the one Details or Options fold.
@@ -73,10 +76,14 @@
     // dialog's height with it, so the dialog adds no ease of its own then and takes the box it has:
     // once every ease ends, or is finished, its box is its own, nothing pinned.
     const M = () => window.CB.motion;
-    let boxWas = null, measuredAt = 0;
+    let boxWas = null, measuredAt = 0, topWas = null;
     // measure reads the dialog's layout box (CB.motion.box): its entrance's scale is no part of it, so
-    // a growth starts from the box it has, not 2% under it
-    const measure = () => { const r = M().box ? M().box(m) : m.getBoundingClientRect(), w = r.w ?? r.width, h = r.h ?? r.height; boxWas = w && h ? { w, h } : null; measuredAt = performance.now(); };
+    // a growth starts from the box it has, not 2% under it; and its top as laid out (offsetTop: no
+    // entrance's shift in it)
+    const measure = () => { const r = M().box ? M().box(m) : m.getBoundingClientRect(), w = r.w ?? r.width, h = r.h ?? r.height; boxWas = w && h ? { w, h } : null; topWas = m.offsetTop; measuredAt = performance.now(); };
+    // keepTop holds a dialog marked data-wm-keep-top (a job's view, CB.jobs.watch) at the top it was
+    // shown at, once its height changes: it eases from there, its bottom moving, not centred anew
+    const keepTop = () => { if (m.hasAttribute('data-wm-keep-top') && topWas != null && !m.style.marginTop) { m.style.marginTop = topWas + 'px'; m.style.marginBottom = 'auto'; } };
     const ghost = n => n.nodeType === 1 && n.classList.contains('mo-ghost');
     const easedItself = (recs, since) => recs.some(r => [...r.removedNodes].some(ghost))
       || (!!M().sizedSince && [...m.querySelectorAll('[data-mo]')].some(n => M().sizedSince(n, since)));
@@ -91,6 +98,7 @@
       const was = own.length && M().box ? M().box(m) : boxWas, at = own.map(a => a.currentTime);
       const goal = own.length ? parseFloat(own[own.length - 1].effect.getKeyframes().pop().height) : NaN;
       for (const a of own) a.cancel();
+      keepTop();
       measure();
       const goOn = () => own.forEach((a, i) => { a.currentTime = at[i]; a.play(); });
       if (contentEases()) { boxWas = null; return; }
@@ -322,11 +330,12 @@
   const KINDS = [
     ['dash-start', { size: 'l', icon: 'play', sub: m => typed('.tk')(m) || 'A ticket of the board' }], ['dash-cw', { size: 'm', icon: 'folder' }],
     ['dash-submit', { size: 'l', icon: 'pr' }],
+    ['rb-clean', { size: 'm', icon: 'trash', sub: () => 'The review spaces whose PRs you approved or that merged' }],
     ['dash-cleanup', { size: 'm', icon: 'trash', sub: () => 'The finished tickets that keep a workspace' }], ['dash-clean', { size: 'm', icon: 'trash' }],
     ['as-dialog', { size: 'l', icon: 'pr' }], ['tw-dialog', { size: 'l', icon: 'play' }], ['sk-split', { size: 'm', icon: 'layers' }],
-    ['dash-new', { size: 'l', icon: 'plus', sub: m => (m.dataset.cont ? 'The workspace and the plan stay' : 'From a Jira ticket, or without one') }], ['pm-dialog', { size: 'l', icon: 'merge' }], ['pp-send', { size: 'l', icon: 'send' }],
+    ['dash-new', { size: 'l', icon: 'plus', sub: m => (m.dataset.cont ? 'The workspace and the plan stay' : 'From a Jira ticket, or without one') }], ['pm-dialog', { size: 'l', icon: 'merge' }], ['pp-send', { size: 'l', icon: 'send' }], ['pp-push', { size: 's', icon: 'pr' }],
     ['rv-reword', { size: 'l', icon: 'sparkle' }], ['q-release-dialog', { size: 'm', icon: 'server' }],
-    ['term-close', { size: 's', icon: 'terminal' }], ['term-end', { size: 'm', icon: 'terminal' }], ['ws-gdialog', { size: 's', icon: 'folder' }],
+    ['term-end', { size: 'm', icon: 'terminal' }], ['ws-gdialog', { size: 's', icon: 'folder' }],
   ];
   const NOT_DIALOGS = '.pal, .wsj, .hp-modal, .helpm, .af-lb, .bk-dialog';
   const kindOf = m => (KINDS.find(([cls]) => m.classList.contains(cls)) || [null, {}])[1];
@@ -342,5 +351,24 @@
   const watch = () => new MutationObserver(recs => adoptNew(recs.flatMap(r => [...r.addedNodes]))).observe(document.body, { childList: true });
   if (document.body) watch(); else document.addEventListener('DOMContentLoaded', watch);
 
-  window.CB.modal = { adopt, fit, context, steps, details, sizes: u.SIZES, kindOf };
+  // aside takes a dialog left with what was typed in it (Esc, a click outside) away at once, asking
+  // nothing, with an Undo (CB.notify) that puts it back as it was, the keyboard where it was: close is
+  // the page's own close of it, open what puts its scrim and keys back once it is in the page again.
+  // While another dialog shows, the Undo says so and leaves it.
+  function aside(m, { text, key = '', close, open }) {
+    const at = m.contains(document.activeElement) ? document.activeElement : null;
+    close();
+    // while another dialog shows it stays aside: a failure whose Bring it back tries again
+    const back = () => {
+      if (document.querySelector('.modal')) { CB.notify.fail({ key, text: 'Not brought back: another dialog is open', also: text, retry: back, action: 'Bring it back' }); return false; }
+      document.body.appendChild(m);
+      open();
+      const to = at && m.contains(at) ? at : m.querySelector('textarea, input:not([type=hidden]), select, button');
+      if (to) to.focus({ preventScroll: true });
+      return true;
+    };
+    return CB.notify.undo({ key, text, undone: 'It is back as you left it', undo: back });
+  }
+
+  window.CB.modal = { adopt, fit, aside, context, steps, details, sizes: u.SIZES, kindOf };
 })();

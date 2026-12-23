@@ -748,7 +748,7 @@
   const inComments = () => { if (CB.commentsPane) CB.commentsPane.show(); else if (CB.panes) CB.panes.show('comments', 'rounds'); };
   function openFeedback(ws, n) {
     const r = ((state(ws) || {}).rounds || []).find(x => x.n === n);
-    if (r && r.feedback && typeof openFile === 'function') openFile(r.feedback).catch(err => toast(`Cannot open ${r.feedback}: ${err.message || err}`, 6000));
+    if (r && r.feedback && typeof openFile === 'function') openFile(r.feedback).catch(err => CB.notify.fail({ text: `Cannot open ${r.feedback}: ${err.message || err}` }));
   }
 
   function findComment(ws, id) {
@@ -779,10 +779,16 @@
     if (rel && CB.groups) CB.groups.open(ws + '/' + rel, { kind: 'review', preview: true, focus: true, push: true }).catch(() => {});
   }
 
+  // reopen opens a comment again at once, as the Comments pane's Reopen does, with an Undo that puts
+  // back the status it had.
   async function reopen(ws, id) {
     const c = findComment(ws, id);
-    if (!c || !await CB.confirm({ title: 'Reopen this comment?', text: 'It opens again and goes with the next round.', ok: 'Reopen comment', icon: 'comment' })) return;
-    try { await CB.reviews.update(ws, id, { status: 'open' }); } catch (err) { toast(`Cannot reopen the comment: ${err.message || err}`, 5000); }
+    if (!c) return;
+    const was = c.status;
+    try { await CB.reviews.update(ws, id, { status: 'open' }); } catch (err) { CB.notify.fail({ text: `Cannot reopen the comment: ${err.message || err}` }); return; }
+    const key = ((state(ws) || {}).key) || '';
+    CB.notify.undo({ key, place: { view: 'rounds' }, text: 'Comment reopened: it goes with the next round', undone: `The comment is ${was} again`,
+      undo: () => CB.reviews.update(ws, id, { status: was }).catch(err => CB.notify.fail({ key, text: `Cannot undo the reopen: ${err.message || err}` })) });
   }
 
   // followUps asks the workspace's agent to propose a Jira follow-up per declined comment, as cards
@@ -876,7 +882,7 @@
       case 'more': if (CB.menu) CB.menu.openAt(el, roundMenu(ws, n).slice(1)); break;
       case 'copyout': {
         const s = statOf(ws, String(n)), x = s && s.results[+el.dataset.i];
-        if (x) navigator.clipboard.writeText(x.output).then(() => toast('Copied the output', 3000), () => toast('Cannot copy the output', 4000));
+        if (x) navigator.clipboard.writeText(x.output).then(() => toast('Copied the output', 3000), () => CB.notify.fail({ text: 'Cannot copy the output' }));
         break;
       }
     }
@@ -887,7 +893,7 @@
   function refresh() {
     const ws = here();
     if (!ws) return;
-    if (CB.reviews) load(ws).catch(err => { if (!P.unreached(err)) toast(`Cannot read the review: ${err.message}`, 6000); });
+    if (CB.reviews) load(ws).catch(err => { if (!P.unreached(err)) CB.notify.fail({ text: `Cannot read the review: ${err.message}` }); });
     if (isReview(ws)) RV().refresh(ws);
     for (const k of [...changes.keys()]) if (k.startsWith(ws + '#')) changesOf(ws, +k.slice(ws.length + 1)).at = 0;
     render();

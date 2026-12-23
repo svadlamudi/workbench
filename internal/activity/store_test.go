@@ -302,20 +302,21 @@ func TestActivityRetryAndStopGoToTheKind(t *testing.T) {
 		code        int
 		says        string
 	}{
-		{name: "stop a job", route: "stop", kind: KindJob, code: 200, says: `"stopped":`},
-		{name: "retry a job", route: "retry", kind: KindJob, code: 202, says: `"retried":`},
+		{name: "stop a probe", route: "stop", kind: "probe", code: 200, says: `"stopped":`},
+		{name: "retry a probe", route: "retry", kind: "probe", code: 202, says: `"retried":`},
 		{name: "stop a result", route: "stop", kind: KindResult, code: 409, says: `a result is not stopped`},
 		{name: "retry a result", route: "retry", kind: KindResult, code: 409, says: `a result is not tried again`},
 		{name: "stop nothing", route: "stop", code: 404, says: `"error":"no such record"`},
 	}
 	for _, c := range cases {
 		t.Run(c.name, func(t *testing.T) {
+			// a kind of its own: the job hooks are the runner's (jobs.go), set on every server's store
 			e := newHoldEnvWith(t, func(a *Activity) {
-				a.OnStop(KindJob, func(w http.ResponseWriter, _ *http.Request, r Record) {
+				a.OnStop("probe", func(w http.ResponseWriter, _ *http.Request, r Record) {
 					w.WriteHeader(200)
 					fmt.Fprintf(w, `{"stopped":%q}`, r.ID)
 				})
-				a.OnRetry(KindJob, func(w http.ResponseWriter, _ *http.Request, r Record) {
+				a.OnRetry("probe", func(w http.ResponseWriter, _ *http.Request, r Record) {
 					w.WriteHeader(202)
 					fmt.Fprintf(w, `{"retried":%q}`, r.ID)
 				})

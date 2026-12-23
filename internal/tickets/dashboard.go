@@ -1095,8 +1095,10 @@ func (b *DashBuild) repos(t ledgerpkg.LedgerTicket, space string) []boardpkg.Das
 }
 
 // prRead adds what the PR routes last read of a PR from GitHub to its row: its review decision, draft
-// and merge state, which the ledger does not keep. It asks GitHub nothing; a PR never read, or whose
-// read failed, stays as the ledger has it.
+// and merge state, which the ledger does not keep, and its merge, which the ledger learns only at its
+// next refresh (a merge run reads each PR it merged). Merged is final, so a read saying so wins; any
+// other state of a read may be older than the ledger's, which stays. It asks GitHub nothing; a PR never
+// read, or whose read failed, stays as the ledger has it.
 func (b *DashBuild) prRead(pr *boardpkg.DashPR) {
 	ops := TicketOpsOf(b.srv)
 	if ops == nil || ops.PRState() == nil || ops.PRState().Statuses == nil {
@@ -1109,6 +1111,12 @@ func (b *DashBuild) prRead(pr *boardpkg.DashPR) {
 	pr.Read, pr.ReadAt, pr.Title, pr.Draft = true, st.FetchedAt, st.Title, st.Draft
 	pr.ReviewDecision, pr.Checks, pr.Mergeable, pr.MergeState = st.ReviewDecision, st.Checks, st.Mergeable, st.MergeState
 	pr.Approved = st.ReviewDecision == "APPROVED" || st.ReviewDecision == "" && len(st.ApprovedBy) > 0
+	if st.State == "MERGED" {
+		pr.State = st.State
+		if at := st.MergedAt; at != "" {
+			pr.MergedAt = &at
+		}
+	}
 }
 
 // deployOf is the ticket's last deploy to the dev env named env and whether it still runs there, and

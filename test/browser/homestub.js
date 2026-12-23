@@ -6,8 +6,8 @@
 // /api/asks/dismiss. ACME-12's waiting session is the third ask, derived from the dashboard, and
 // ACME-15's gate (DASH_TWEAKS) the fourth: a ticket with no workspace and no session. GET /api/inbox
 // answers INBOX: five open PRs of yours, one on each rung of the merge ladder (a draft on Drafts), the
-// ready one ACME-14's. GET /api/envs/all answers one staging environment, and GET /api/today/history
-// two tickets shipped today.
+// ready one ACME-14's. GET /api/envs/all answers one staging environment, GET /api/today/history
+// two tickets shipped today, and GET /api/activity the records a case puts in ACT.
 (() => {
   const { P } = OV;
   const ago = mins => new Date(Date.now() - mins * 60000).toISOString();
@@ -45,12 +45,17 @@
     if (s12) s12.tmux = { ...(s12.tmux || {}), claudeSession: '0a1b2c3d-1111-4222-8333-444455556666' };
   }];
   window.GATE_AGO = 10;
+  // ACT is GET /api/activity's list, which a case may fill ({rev, records}); ACT.acts keeps the
+  // actions posted on its records
+  window.ACT = { rev: 1, records: [], acts: [] };
   const json = (body, status = 200) => new Response(JSON.stringify(body), { status, headers: { 'Content-Type': 'application/json' } });
   const served = window.fetch;
   window.fetch = async (url, opts = {}) => {
     const u = new URL(String(url), 'http://workbench.test');
     const key = String(opts.method || 'GET').toUpperCase() + ' ' + u.pathname;
     if (key === 'GET /api/inbox') return json(INBOX);
+    if (key === 'GET /api/activity') return u.searchParams.get('rev') === String(ACT.rev) ? new Response(null, { status: 304 }) : json({ rev: ACT.rev, now: Date.now(), records: ACT.records });
+    if (key.startsWith('POST /api/activity/')) { ACT.acts.push(key); return json({ rev: ACT.rev }); }
     // Today's list: one task done, one open with a deadline, so its checkboxes and deadline chip are drawn
     if (key === 'GET /api/today/tasks') {
       const day = u.searchParams.get('day') || new Date().toISOString().slice(0, 10), t = (id, text, more) => ({ id, text, ref: { ticket: '', pr: '' }, source: 'typed', suggestion: '', done: false, doneAt: '', created: ago(60), carriedFrom: '', carried: 0, resources: [], ...more });

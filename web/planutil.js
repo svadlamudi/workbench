@@ -289,12 +289,13 @@ const planutil = (() => {
   }
   const openThreads = rows => list(rows).filter(r => r.st !== 'ok').length;
   // threadCounts splits a plan's comments: open (the outdated among them), outdated, resolved;
-  // threadsTip says it on the Comments tab: "5 open comments on this plan · 2 outdated".
+  // threadsTip says it on the Comments tab: "5 comments on this plan · 2 of them outdated" (Z6-30: the
+  // outdated are among the five, never more).
   const threadCounts = rows => ({ open: openThreads(rows), outdated: list(rows).filter(r => r.st === 'old').length, resolved: list(rows).filter(r => r.st === 'ok').length });
   function threadsTip(rows) {
     const n = threadCounts(rows);
     if (!n.open) return 'No open comments on this plan';
-    return `${n.open} open comment${n.open === 1 ? '' : 's'} on this plan${n.outdated ? ` · ${n.outdated} outdated` : ''}`;
+    return `${n.open} comment${n.open === 1 ? '' : 's'} on this plan${n.outdated ? ` · ${n.outdated} of them outdated` : ''}`;
   }
   // threadSplit is the one count of a plan's comments with its split: those still open (drafts, sent,
   // outdated) and the resolved, which the pane folds away under their own line.

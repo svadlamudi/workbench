@@ -204,7 +204,7 @@ type reviewSlack struct {
 	bg      sync.WaitGroup  // the reactions a review adds in the background
 }
 
-var slackBySrv sync.Map // *server → *reviewSlack
+var slackBySrv serverpkg.PerServer // *server → *reviewSlack
 
 func init() { serverpkg.RouteRegistrars = append(serverpkg.RouteRegistrars, registerReviewSlack) }
 

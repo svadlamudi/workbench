@@ -136,9 +136,10 @@ const paneutil = (() => {
   // ---- the parts of a pane
 
   // head is the pane head (34): key or name, one grey chip, a state word, freshness at the right.
-  // menu puts the small filled caret after the name, which then is a button (act).
-  function head({ key = '', ui = false, icon = '', menu = false, act = '', chip = '', status = '', tone = '', right = '', tip = '' } = {}) {
-    const inner = `${icon ? ic(icon, 13) : ''}<span class="pa-keyt">${esc(key)}</span>${menu ? ic('caret', 12) : ''}`;
+  // menu puts the small filled caret after the name, which then is a button (act). keyShort is the
+  // key's compact form ("2 PRs"), which CB.pane.tabsFit shows before the key would be cut.
+  function head({ key = '', keyShort = '', ui = false, icon = '', menu = false, act = '', chip = '', status = '', tone = '', right = '', tip = '' } = {}) {
+    const inner = `${icon ? ic(icon, 13) : ''}<span class="pa-keyt"${keyShort && keyShort !== key ? ` data-s="${esc(keyShort)}"` : ''}>${esc(key)}</span>${menu ? ic('caret', 12) : ''}`;
     const k = menu || act ? `<button class="tp-key${ui ? ' ui' : ''}" data-pa="${esc(act || 'menu')}" aria-haspopup="menu" aria-expanded="false"${tip ? ` title="${esc(tip)}"` : ''}>${inner}</button>` : `<span class="tp-key${ui ? ' ui' : ''}"${tip ? ` title="${esc(tip)}"` : ''}>${inner}</span>`;
     return `<div class="tp-head">${k}${chip ? `<span class="tp-chip" title="${esc(chip)}">${esc(chip)}</span>` : ''}${status ? `<span class="tp-status" data-tone="${esc(tone)}">${esc(status)}</span>` : ''}<span class="tp-sp"></span>${right}</div>`;
   }
@@ -481,7 +482,9 @@ const paneutil = (() => {
   // in a narrow pane), the whole tag its tooltip.
   // TAG_KINDS colour a tag by its category's first word: its dot shows the kind even where the chip
   // has no room for its words (pane.js fitTags). Any other category is plain.
-  const TAG_KINDS = { blocking: 'fail', blocker: 'fail', bug: 'fail', disagreement: 'wait', concern: 'wait', risk: 'wait', question: 'run', q: 'run', praise: 'ok', nit: 'skp', fyi: 'skp', style: 'skp' };
+  // Only a blocker is coloured (red, it stops the change); every other kind is grey, as colour means
+  // the same app-wide: yellow waits, blue is the agent at work, green is done (Z6-19).
+  const TAG_KINDS = { blocking: 'fail', blocker: 'fail', bug: 'fail', disagreement: 'skp', concern: 'skp', risk: 'skp', question: 'skp', q: 'skp', praise: 'skp', nit: 'skp', fyi: 'skp', style: 'skp' };
   const tagKind = category => TAG_KINDS[(/[a-z]+/i.exec(str(category)) || [''])[0].toLowerCase()] || 'open';
   function tagChip(tag) {
     const t = str(tag).trim(), at = t.indexOf(' · ');

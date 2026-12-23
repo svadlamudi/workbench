@@ -28,37 +28,27 @@ var RouteRegistrars []func(*Server, *http.ServeMux)
 // run in, what they tell finds its listener registered.
 var FeatureStarters []func(*Server)
 
-// stopHooks are what each server's features end as Workbench stops (StopFeatures): the agent's
-// turns and the walkthroughs' runs, whose programs have process groups of their own, so that no
-// signal sent to Workbench reaches them.
-var (
-	stopMu    sync.Mutex
-	stopHooks = map[*Server][]func(deadline time.Time){}
-)
-
-// OnStop has StopFeatures run stop, which ends what a feature runs, waiting at most until deadline.
+// OnStop has StopFeatures run stop, which ends what a feature runs, waiting at most until deadline:
+// the agent's turns and the walkthroughs' runs, whose programs have process groups of their own, so
+// that no signal sent to Workbench reaches them.
 func (s *Server) OnStop(stop func(deadline time.Time)) {
-	stopMu.Lock()
-	defer stopMu.Unlock()
-	stopHooks[s] = append(stopHooks[s], stop)
+	s.hooksMu.Lock()
+	defer s.hooksMu.Unlock()
+	s.stopHooks = append(s.stopHooks, stop)
 }
 
-// settingsHooks are what each server's features do once a Settings write is live (ApplySettings),
-// told the keys it wrote: Remote Control starts again in a new permission mode.
-var settingsHooks = map[*Server][]func(keys []string){}
-
-// OnSettings has every Settings write that went through call f with the keys it wrote, outside the
-// server's lock.
+// OnSettings has every Settings write that went through (ApplySettings) call f with the keys it
+// wrote, outside the server's lock: Remote Control starts again in a new permission mode.
 func (s *Server) OnSettings(f func(keys []string)) {
-	stopMu.Lock()
-	defer stopMu.Unlock()
-	settingsHooks[s] = append(settingsHooks[s], f)
+	s.hooksMu.Lock()
+	defer s.hooksMu.Unlock()
+	s.settingsHooks = append(s.settingsHooks, f)
 }
 
 func (s *Server) settingsWritten(keys []string) {
-	stopMu.Lock()
-	hooks := slices.Clone(settingsHooks[s])
-	stopMu.Unlock()
+	s.hooksMu.Lock()
+	hooks := slices.Clone(s.settingsHooks)
+	s.hooksMu.Unlock()
 	for _, f := range hooks {
 		f(keys)
 	}
@@ -66,9 +56,9 @@ func (s *Server) settingsWritten(keys []string) {
 
 // StopFeatures runs the server's stop hooks side by side and returns once they all returned.
 func (s *Server) StopFeatures(deadline time.Time) {
-	stopMu.Lock()
-	hooks := slices.Clone(stopHooks[s])
-	stopMu.Unlock()
+	s.hooksMu.Lock()
+	hooks := slices.Clone(s.stopHooks)
+	s.hooksMu.Unlock()
 	var wg sync.WaitGroup
 	for _, stop := range hooks {
 		wg.Go(func() { stop(deadline) })

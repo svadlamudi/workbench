@@ -1,0 +1,27 @@
+<!doctype html>
+<html lang="en"><head><meta charset="utf-8"><title>Workbench: where a server job's Open lands, in a browser</title>
+<!-- The browser test of the places a server job's Open lands on (design/bg-work/SPEC.md round 6;
+     run.mjs runs it in headless Chrome): web/index.html's own head, markup and scripts, as the app
+     ships them, on stackstub.js's stand-in server (ACME-12's space and its stack) with placesstub.js's
+     routes: the activity list, ACME-12's PRs and its merge run, a build check and a walkthrough
+     generation running. placescases.js writes its findings as JSON into #out. -->
+<base href="../../web/">
+<script src="../test/browser/wide.js"></script>
+<script src="../test/browser/stackstub.js"></script>
+<script src="../test/browser/placesstub.js"></script>
+<script>
+// INDEX is web/index.html as the app ships it, its web fonts left out: the page reaches no network.
+window.INDEX = (() => {
+  const x = new XMLHttpRequest();
+  x.open('GET', 'index.html', false);
+  x.send();
+  return x.responseText.replace(/<link[^>]*fonts\.(googleapis|gstatic)\.com[^>]*>\n?/g, '');
+})();
+const part = tag => INDEX.slice(INDEX.indexOf(`<${tag}>`) + tag.length + 2, INDEX.indexOf(`</${tag}>`));
+document.write(part('head'));
+</script>
+</head><body>
+<script>document.write(part('body'));</script>
+<pre id="out">pending</pre>
+<script src="../test/browser/placescases.js"></script>
+</body></html>

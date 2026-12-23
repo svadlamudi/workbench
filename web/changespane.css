@@ -4,7 +4,9 @@
 #viewChanges { min-width: 0; }
 #viewChanges > .cvp { flex: 1; min-height: 0; height: auto; background: var(--bg); }
 .dock-wrap > #viewChanges > .cv-head { display: none; }
-.cvp-top, .cvp-notes { flex: none; min-width: 0; }
+.cvp-top, .cvp-notes, .cvp-job { flex: none; min-width: 0; }
+/* the break-up's line while it runs (breakup.js line): where its work lands; a click brings its dialog back */
+.cvp-job .bk-line.ld-job { margin: 6px 8px; cursor: pointer; }
 /* the foot (r28): Send round · Approve · Submit review, as the Comments pane's foot draws it (comments.css .cm-submit) */
 .cvp-foot { flex: none; min-width: 0; }
 .cvp-foot.hidden, .cvp-foot:empty { display: none; }
@@ -41,9 +43,20 @@
 .cvp[data-tier="short"] > .cvp-hd > .cvp-row { flex: 1 0 356px; flex-wrap: nowrap; border-top: 0; }
 .cvp[data-tier="short"] > .cvp-hd > .cvp-top { min-width: 0; overflow: hidden; }
 .cvp[data-tier="short"] .tp-head > .cv-sum { display: none; }
-.cvp .tp-head { grid-template-columns: minmax(0, 1fr) auto; column-gap: 8px; }
+/* the branch against its base, then Pull while there is something to pull (changes.js renderPull), then
+   the review's progress; a column left empty takes no room */
+.cvp .tp-head { grid-template-columns: minmax(0, 1fr) auto auto; column-gap: 0; }
 .cvp .tp-head > .tp-sp { display: none; }
-.cvp .tp-head > .pa-q { grid-column: 2; padding-right: 6px; }
+.cvp .tp-head > .pa-q { grid-column: 3; margin-left: 8px; padding-right: 6px; }
+.cvp .tp-head > #tbPull { grid-column: 2; margin-left: 8px; height: var(--h-ctl, 24px); padding: 0 6px; gap: 5px; border-radius: 6px; font: inherit; color: var(--text-dim); }
+.cvp .tp-head > #tbPull:hover { background: var(--g-35); color: var(--g-ff); }
+.cvp .tp-head > #tbPull svg { width: 12px; height: 12px; color: inherit; }
+.cvp .tp-head > #tbPull .ld-spin { margin-right: 0; }
+.cvp .tp-head > #tbPull[data-pulling] svg { display: none; }
+/* too narrow for the branch's shortest cut beside it, Pull is its count alone (changes.js fitBranch) */
+.cvp .tp-head > #tbPull[data-tight] { margin-left: 4px; padding: 0 4px; }
+.cvp .tp-head > #tbPull[data-tight][data-n] > :is(svg, .cv-pull-label) { display: none; }
+.cvp-top[data-tight] .cvp-bi { display: none; }
 .cvp button.tp-key { max-width: 100%; }
 .cvp .tp-key .pa-keyt { white-space: nowrap; }
 .cvp-bi { flex: none; color: var(--text-dim); }

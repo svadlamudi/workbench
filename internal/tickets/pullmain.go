@@ -94,7 +94,7 @@ var mainWaits = []string{"busy", "waiting", tickettool.ReasonHelpers}
 func init() { serverpkg.RouteRegistrars = append(serverpkg.RouteRegistrars, registerPullMain) }
 
 // pullMainsBySrv holds each server's Pull in latest main.
-var pullMainsBySrv sync.Map // *server -> *pullMain
+var pullMainsBySrv serverpkg.PerServer // *server -> *pullMain
 
 // registerPullMain adds the routes where terminals are allowed: Pull in types into them, and a
 // status runs git through the login shell, as the ticket routes run programs. It starts the

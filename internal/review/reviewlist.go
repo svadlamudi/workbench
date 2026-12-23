@@ -427,7 +427,7 @@ func (rl *ReviewListOps) handleGet(w http.ResponseWriter, r *http.Request) {
 }
 
 // ReviewListsBySrv holds each server's review list, whose authors the review spaces' listing reads.
-var ReviewListsBySrv sync.Map // *server -> *ReviewListOps
+var ReviewListsBySrv serverpkg.PerServer // *server -> *ReviewListOps
 
 // ReviewListAuthors are the authors of the PRs the review list of s holds, open and merged, by
 // ReviewsPRKey: what its last fetch read, or its cache kept, never fetched for. None without the

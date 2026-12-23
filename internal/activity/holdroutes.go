@@ -3,7 +3,6 @@ package activity
 import (
 	"errors"
 	"net/http"
-	"sync"
 	"time"
 
 	"github.com/svadlamudi/workbench/internal/httpx"
@@ -13,7 +12,7 @@ import (
 func init() { serverpkg.RouteRegistrars = append(serverpkg.RouteRegistrars, registerHolds) }
 
 // kits holds each server's holds; a test may put a new one in to play a restart.
-var kits sync.Map // *serverpkg.Server → *holds
+var kits serverpkg.PerServer // *serverpkg.Server → *holds
 
 func kitOf(s *serverpkg.Server) *holds {
 	h, _ := kits.Load(s)

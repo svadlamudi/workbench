@@ -39,6 +39,7 @@ type draftFields struct {
 	Seen       *bool            `json:"seen"`
 	Restore    bool             `json:"restore"`
 	Resolution *DraftResolution `json:"resolution"`
+	ReplyTo    string           `json:"replyTo"` // a new draft's: the sent comment it answers (add checks it)
 }
 
 func oneOf(field string, v *string, allowed []string) error {
@@ -66,6 +67,7 @@ func (f draftFields) check() error {
 // newDraft sets a new comment's triage fields; a nit is left out unless the request says otherwise.
 func (f draftFields) newDraft(c ReviewComment) ReviewComment {
 	f.apply(&c, c.Author)
+	c.ReplyTo = f.ReplyTo
 	if c.Severity == "nit" && f.Out == nil {
 		c.Out = true
 	}

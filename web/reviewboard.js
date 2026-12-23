@@ -30,9 +30,10 @@
 // PRs…, whose Add starts a card of its PRs per ticket it announces, kept there (reviewboardutil.pastesOf,
 // addPaste), and Add & start review that and its review too, with no second dialog: each ticket's
 // review space and, with Run the reviewer ticked, its reviewer. Both hand the work to the server as an
-// add (submitAdd, askspace's reviewadd.go), which runs without the page, and the dialog becomes the
-// add's: its line and its cards until you send it to the background (watchAdd), then a toast when it
-// ends; the board draws its cards as they fill in, and a failure on its card, with Retry and Remove.
+// add (submitAdd, askspace's reviewadd.go), which runs as a job (CB.jobs) without the page, and the
+// dialog becomes the job's: its line and its cards until you send it to the background (watchAdd),
+// the bell telling of its end; the board draws its cards as they fill in, and a failure on its card,
+// with Retry and Remove.
 // With the profile's slack (the feature slack), Add PRs… takes a Slack message's link too (⌘K's Add
 // Slack PRs…, or a link pasted on the board, fills it): the server reads the message through Claude (POST /api/reviews/slack)
 // and its text goes the pasted message's way into a card that keeps the link, which the card shows
@@ -59,10 +60,7 @@
   const SPACES_EVERY = 30000; // ms between reads of GET /api/askspaces, but for one asked for at once
   const EXTRA_EVERY = 120000; // ms between reads of GET /api/prs/reviews/extra for the same keys and links
   const ADDS = 'reviews/adds'; // the adds Add PRs… hands the server (askspace's reviewadd.go)
-  const ADD_POLL = 1000;      // ms before the next read of GET /api/reviews/adds while one runs, after one that changed something
-  const ADD_POLL_MOST = 5000; // ms the reads of the adds slow to while nothing changes
-  const ADD_GUARD = 500;      // ms the add's dialog takes no key or click after Try again shows
-  const ADD_HOLD = 5000;      // ms a card removed waits behind Undo before it goes
+  const ADD_JOB = 'review.add'; // the adds' job kind (askspace's reviewaddjob.go)
   const svg = (body, size = 12) => `<svg viewBox="0 0 16 16" width="${size}" height="${size}" fill="none" stroke="currentColor" stroke-width="1.4" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">${body}</svg>`;
   const ICON = {
     refresh: svg('<path d="M13 8a5 5 0 11-1.5-3.6M13 2.5v3h-3"/>', 14),
@@ -109,10 +107,10 @@
     busy: new Map(),     // card id → what of it is on its way: 'open' or 'run'
     extra: { rows: [], ask: '', at: 0, busy: null, error: '' }, // GET /api/prs/reviews/extra's last answer, and what it was asked
     cleaning: null,      // the run of Clean up this page started: {done, total}
-    // GET /api/reviews/adds's last answer; the read on its way and the next one planned; whether the page
-    // said what it held once (primed: what came before the page is on the cards, not in a toast); the
-    // keys of what it said since; the cards removed and waiting out their Undo (by add, by card id)
-    adds: { answer: null, busy: null, timer: 0, wait: 0, took: 0, changed: '', primed: false, said: new Set(), mine: new Set(), spaced: new Set(), view: null, hidden: new Set(), hiddenCards: new Set() },
+    // GET /api/reviews/adds's last answer; the read on its way, and whether another is to follow it;
+    // whether the page read them once (primed: a review started before the page reads no spaces); the
+    // cards removed and waiting out their Undo (by add, by card id)
+    adds: { answer: null, busy: null, again: false, took: 0, changed: '', primed: false, spaced: new Set(), view: null, hidden: new Set(), hiddenCards: new Set() },
   };
 
   const hostEl = () => (CB.dash && typeof CB.dash.reviewBoardHost === 'function' ? CB.dash.reviewBoardHost() : null);
@@ -256,14 +254,16 @@
 
   // ---- adds in the background (askspace's reviewadd.go)
 
-  // Add PRs… hands what it was given to the server as an add (POST /api/reviews/adds), and becomes
-  // the add's dialog (watchAdd) until you send it to the background: the add reads the Slack thread,
-  // then each PR from GitHub, then, started, makes the review space and runs its reviewer, with no
-  // page open. The board reads the adds (GET /api/reviews/adds) as it loads and while one runs
-  // (pollAdds), and draws their cards where they will land: a card per ticket, its PRs' rows barred
-  // until read, then filling in; Starting the review…; a failure on its card with Retry and Remove.
-  // An add that ends while its dialog is closed says so once (noticeAdd). Nothing of it moves you: no
-  // view, workspace or focus changes but by your own click. A reload or another tab finds them as they were.
+  // Add PRs… hands what it was given to the server as an add (POST /api/reviews/adds), a job of kind
+  // review.add on the activity store, and becomes the job's dialog (watchAdd) until you send it to
+  // the background: the add reads the Slack thread, then each PR from GitHub, then, started, makes the
+  // review space and runs its reviewer, with no page open. The board reads the adds (GET
+  // /api/reviews/adds) as it loads and whenever their records change (cb:activity: CB.activity's one
+  // poll, in the tab that leads), and draws their cards where they will land: a card per ticket, its
+  // PRs' rows barred until read, then filling in; Starting the review…; a failure on its card with
+  // Retry and Remove. An add that ends while its dialog is closed is the bell's to tell. Nothing of it
+  // moves you: no view, workspace or focus changes but by your own click. A reload or another tab
+  // finds them as they were.
 
   // addsShown is the adds as the board draws them: a card removed and waiting out its Undo left out.
   function addsShown() {
@@ -299,14 +299,12 @@
   const slackCard = x => ({ id: 'add:' + x.id, key: '', name: 'Slack thread', summary: x.state === 'failed' ? 'The Slack thread could not be read' : 'Reading the Slack thread…',
     team: null, authors: [], epic: null, created: x.at, prs: [], lane: 'toreview', auto: 'toreview', placed: false, merged: '', gone: false, space: null, review: '', slack: x.link, slackAdd: x });
 
-  // readAdds reads the adds, one read at a time: it takes a Slack thread read onto the board, draws
-  // the add's dialog and the board, says what ended, and has pollAdds read them again while one runs.
-  // A read that was out while an add was taken in (took) is older than what the page holds: it is
-  // dropped, and the adds read again.
+  // readAdds reads the adds, one read at a time, one asked meanwhile going after it: it takes a Slack
+  // thread read onto the board, draws the add's dialog and the board, and settles what ended. A read
+  // that was out while an add was taken in (took) is older than what the page holds: it is dropped,
+  // and the adds read again.
   function readAdds() {
-    if (st.adds.busy) return st.adds.busy;
-    clearTimeout(st.adds.timer);
-    st.adds.timer = 0;
+    if (st.adds.busy) { st.adds.again = true; return st.adds.busy; }
     const was = st.adds.took;
     st.adds.busy = (async () => {
       let ok = false, stale = false;
@@ -319,41 +317,41 @@
         }
       } catch { /* the next read tries again */ }
       st.adds.busy = null;
-      let changed = stale;
       if (ok) {
         const at = list(st.adds.answer.adds).map(x => `${x.id}@${x.changed}`).join(' ');
-        changed = at !== st.adds.changed;
         st.adds.changed = at;
         foldAdds();
         drawAdd();
-        tellAdds();
+        settleAdds();
         render();
       }
-      pollAdds(changed);
+      if (stale || st.adds.again) { st.adds.again = false; readAdds(); }
     })();
     return st.adds.busy;
   }
 
-  // pollAdds is the adds' one poll: while an add runs and the page is in view, one GET
-  // /api/reviews/adds at a time, ADD_POLL after a read that changed something and half as long again
-  // after each that did not, to ADD_POLL_MOST; none once every add ended, and none while the page is
-  // hidden, whose coming back reads them at once (mount's visibilitychange).
-  function pollAdds(changed = true) {
-    clearTimeout(st.adds.timer);
-    st.adds.timer = 0;
-    st.adds.wait = changed || !st.adds.wait ? ADD_POLL : Math.min(ADD_POLL_MOST, Math.round(st.adds.wait * 1.5));
-    if (!u.addBusy(st.adds.answer) || document.visibilityState === 'hidden') return;
-    st.adds.timer = setTimeout(readAdds, st.adds.wait);
-  }
-
-  // took marks an add taken in (its answer replaced, or one more), and reads them again soon.
+  // took marks an add taken in (its answer replaced, or one more), and reads the records, whose
+  // change reads the adds (cb:activity).
   function took(add) {
     st.adds.took++;
     const all = list(st.adds.answer && st.adds.answer.adds).filter(x => x.id !== add.id);
     st.adds.answer = { adds: [...all, add] };
     drawAdd();
     render();
-    if (!st.adds.busy) pollAdds(true);
+    if (CB.activity) CB.activity.refresh(); else readAdds();
+  }
+
+  // onActivity reads the adds when an add's record changed or ended, and the pasted cards again: the
+  // tab that made the add keeps its cards there (handAdd), which every tab shares, so an add another
+  // tab made shows its cards here once it ends
+  let addIds = new Set(); // the adds' records last heard of, so that one removed (Clear in the list) is heard too
+  function onActivity(e) {
+    const d = e.detail || {}, ids = list(d.changed);
+    if (!ids.length || !github() || !CB.activity) return;
+    const was = addIds, adds = addIds = new Set(CB.activity.of({ kind: 'job', name: ADD_JOB }).map(r => r.id));
+    if (!ids.some(id => adds.has(id) || was.has(id)) && !list(d.ended).some(r => r && r.job && r.job.name === ADD_JOB)) return;
+    st.pasted = u.pastedOf(store.get(PASTED, []));
+    readAdds();
   }
 
   // foldAdds takes each Slack thread an add read onto the board, as a pasted message's cards keeping
@@ -367,12 +365,11 @@
     }
   }
 
-  // tellAdds says, once each, what the page has not said of the adds (u.addNews): each add's end
-  // through noticeAdd, unless its dialog showed it end (watchAdd marks it said), and a reaction that
-  // could not go on. What ended before the page first read them shows on the cards: the first read
-  // says none of it, but of an add this page handed over. A review started reads the spaces, which
-  // put its card in Reviewing.
-  function tellAdds() {
+  // settleAdds settles what the adds read came to: a review started reads the spaces, which put its
+  // card in Reviewing (but those started before the page first read them, which the spaces read at
+  // load has), and a thread that named no PR is forgotten, its card going; how each ended is its
+  // record's, which the dialog and the bell say.
+  function settleAdds() {
     const first = !st.adds.primed;
     st.adds.primed = true;
     let spaces = false;
@@ -380,65 +377,48 @@
       if (c && c.state === 'started' && !st.adds.spaced.has(`${a.id}:${i}`)) { st.adds.spaced.add(`${a.id}:${i}`); spaces = true; }
     });
     if (spaces && !first) readSpaces(true);
-    for (const n of u.addNews(addsShown(), st.adds.said)) {
-      st.adds.said.add(n.key);
-      if (first && !st.adds.mine.has(n.id)) continue;
-      if (n.kind === 'react') toast(n.text, 8000);
-      else noticeAdd(n);
-    }
-  }
-
-  // noticeAdd is the one notice of an add that ended while no dialog of it showed: a toast with Open
-  // (the review space it started), Show on Board (the reviews it started, or the cards it added
-  // while the board is out of view), or Retry (what stopped); a thread with no PR says so, its add
-  // forgotten. bg-work's notification list is to take these in.
-  function noticeAdd(n) {
-    if (n.end === 'empty') { toast(n.text, 6000); forgetAdd(n.id); return; }
-    if (typeof toastAction !== 'function') { toast(n.text, 8000); return; }
-    if (n.end === 'failed') toastAction(n.text, 'Retry', () => retryEnd(n), 10000);
-    else if (n.started.length === 1) toastAction(n.text, 'Open', () => showSpace(n.started[0].path), 8000);
-    else if (n.start ? n.started.length > 1 : !seen()) toastAction(n.text, 'Show on Board', showOnBoard, 8000);
-  }
-
-  // retryEnd runs again every step of an add's end that stopped (u.addEnd's failed).
-  async function retryEnd(end) {
-    for (const f of end.failed) await retryAdd(end.id, f.index);
+    for (const a of list(st.adds.answer && st.adds.answer.adds)) { const e = u.addEnd(a); if (e && e.kind === 'empty') forgetAdd(a.id); }
   }
 
   // retryAdd runs an add's failed step again: card's (its index), else its Slack read.
   async function retryAdd(id, card) {
     const r = await request(ADDS + '/retry', card == null ? { id } : { id, card });
-    if (!r.ok || !r.json) { toast(`Cannot try again: ${(r.json && r.json.error) || r.text}`, 8000); readAdds(); return; }
+    if (!r.ok || !r.json) { CB.notify.fail({ text: `Cannot try again: ${(r.json && r.json.error) || r.text}` }); readAdds(); return; }
     took(r.json);
   }
 
-  // forgetAdd forgets an add, or one of its cards (card, its index).
+  // forgetAdd forgets an add, or one of its cards (card, its index): here (forgotten) and on the server.
   function forgetAdd(id, card = null) {
+    forgotten(id, card);
+    return request(ADDS + '/forget', forgetBody(id, card));
+  }
+  const forgetBody = (id, card) => (card == null ? { id } : { id, card });
+  function forgotten(id, card) {
     const all = list(st.adds.answer && st.adds.answer.adds);
     if (card == null) st.adds.answer = { adds: all.filter(x => x.id !== id) };
     else { const add = all.find(x => x.id === id); if (add && add.cards[card]) add.cards[card] = { ...add.cards[card], state: 'gone', prs: [] }; }
-    return request(ADDS + '/forget', card == null ? { id } : { id, card });
   }
 
-  // removeAdd is a live card's Remove: it leaves the board at once, its PRs out of the pasted messages
-  // and its add forgotten once its Undo (ADD_HOLD) runs out.
-  function removeAdd(c) {
+  // removeAdd is a live card's Remove, a hold (CB.notify): the card leaves the board at once; once the
+  // hold goes (POST /api/reviews/adds/forget) its PRs leave the pasted messages and its add is
+  // forgotten here too. Undo, or the request refused, puts the card back as it was.
+  async function removeAdd(c) {
     const x = c.slackAdd ? { id: c.slackAdd.id, index: null } : u.addOf(addsShown(), c.prs.map(p => p.url));
     if (!x) return;
     const key = x.index == null ? `${x.id}:slack` : `${x.id}:${x.index}`;
     st.adds.hidden.add(key);
     st.adds.hiddenCards.add(c.id);
     render();
-    let undone = false;
-    const back = () => { st.adds.hidden.delete(key); st.adds.hiddenCards.delete(c.id); };
-    toastAction(`Removed ${c.slackAdd ? 'the Slack thread' : c.name} from the review board`, 'Undo', () => { undone = true; back(); render(); }, ADD_HOLD);
-    setTimeout(() => {
-      if (undone) return;
-      back();
+    const name = c.slackAdd ? 'the Slack thread' : c.name;
+    const o = await CB.notify.hold({ text: `Removing ${name} from the review board`, failed: 'Not removed', done: `Removed ${name} from the review board`, undone: 'it stays on the board',
+      commit: { method: 'POST', url: '/api/' + ADDS + '/forget', body: forgetBody(x.id, x.index) } });
+    st.adds.hidden.delete(key);
+    st.adds.hiddenCards.delete(c.id);
+    if (o.state === 'done') {
       if (c.prs.length) keepPasted(u.unpaste(st.pasted, c.prs));
-      forgetAdd(x.id, x.index);
-      render();
-    }, ADD_HOLD);
+      forgotten(x.id, x.index);
+    }
+    render();
   }
 
   // submitAdd hands what Add PRs… was given to the server: a Slack link to read, or the groups of a
@@ -450,7 +430,8 @@
   // moving onto its message's card, as the dialog showed it (pasteMark), so that it is on one card
   // either way; a refused add leaves nothing on the board. Without the
   // background route (no terminals), Add only puts the cards on the board, which reads them itself.
-  // It answers {id} (the add, to watch), {said} (done here, its words), or {refused, retry}.
+  // It answers {id, record} (the add, and its job's record to watch), {said} (done here, its words), or
+  // {refused, retry}.
   // One add is handed over at a time, so that the next knows the links the last one holds.
   function submitAdd(what) {
     const go = () => handAdd(what);
@@ -466,8 +447,8 @@
     const paste = () => { if (ask && ask.fresh.length) addPasted(ask.fresh, slack); };
     const n = groups ? new Set(groups.flatMap(g => g.urls.map(u.normURL))).size : 0;
     if (ask && !ask.groups.length) {
-      const holder = !ask.join.length ? u.addOf(addsShown(), ask.held) : null;
-      if (holder) return { id: holder.id };
+      const x = !ask.join.length ? u.addOf(addsShown(), ask.held) : null, holder = x && list(st.adds.answer && st.adds.answer.adds).find(a => a.id === x.id);
+      if (holder) return { id: holder.id, record: holder.record || '' };
       const at = ask.join.length ? `on the review board already${ask.join.length === 1 ? `: ${ask.join[0].name}` : ''}` : 'being added already';
       return { refused: `${ask.held.length + ask.join.length === 1 ? 'That PR is' : 'Those PRs are'} ${at}` };
     }
@@ -475,22 +456,22 @@
     const body = { slack, groups: ask ? ask.groups : [], start, run, guidance, react, card: st.prefs.card, cols: size.cols || 0, rows: size.rows || 0 };
     const r = await request(ADDS, body);
     if (r.ok && r.json && r.json.id) {
-      st.adds.mine.add(r.json.id);
+      const { job, ...add } = r.json;
+      if (job && CB.jobs) CB.jobs.started(job);
       paste();
-      took(r.json);
-      return { id: r.json.id };
+      took(add);
+      return { id: add.id, record: (job && job.id) || add.record || '' };
     }
     if (r.status === 404 && !r.json && !start && ask) { paste(); readExtra(); return { said: `Added ${plural(n, 'PR')} to the review board` }; }
     const why = (r.json && r.json.error) || r.text || 'no answer';
     return { refused: `Cannot add ${slack && !groups ? 'the Slack thread' : plural(n, 'PR')}: ${why}`, retry: () => submitAdd({ slack, groups, start, run, guidance, react }).then(tellSubmit) };
   }
 
-  // tellSubmit says what came of an add handed over once its dialog had closed: a refusal in a toast
-  // with Retry; an add taken says nothing, its cards on the board.
+  // tellSubmit says what came of an add handed over once its dialog had closed: a refusal is a failure
+  // (CB.notify.fail) with Try again; an add taken says nothing, its cards on the board.
   function tellSubmit(res) {
     if (res.said) said(res.said, 4000);
-    else if (res.refused && typeof toastAction === 'function' && res.retry) toastAction(res.refused, 'Retry', res.retry, 10000);
-    else if (res.refused) toast(res.refused, 8000);
+    else if (res.refused) CB.notify.fail({ text: res.refused, retry: res.retry || null });
     return res;
   }
 
@@ -518,9 +499,10 @@
     return m;
   }
 
-  // showAdd brings an add's dialog back as it stands: Add PRs… while one runs, or a click on its card.
-  function showAdd(id) {
-    const opener = document.activeElement, m = addModal('<div class="rb-job"></div><div class="row-btns"></div>'), back = document.getElementById('modalBack');
+  // showAdd brings an add's dialog back as it stands, of its job's record: Open of the record (the
+  // bell's, CB.jobs.open), or a click on its card.
+  function showAdd(record) {
+    const opener = document.activeElement, m = addModal('<div class="jb-job"></div><div class="row-btns"></div>'), back = document.getElementById('modalBack');
     const close = () => {
       m.remove();
       if (!modalShown()) { back.classList.add('hidden'); back.onclick = null; }
@@ -529,94 +511,40 @@
     back.onclick = close;
     m.addEventListener('keydown', e => { if (e.key === 'Escape') { e.preventDefault(); e.stopPropagation(); close(); } });
     const dressed = CB.modal.adopt(m, { size: 'm', icon: 'pr', sub: 'Review board', close });
-    watchAdd(m, id, { close, dressed });
+    watchAdd(m, record, { close, dressed });
     const b = m.querySelector('.row-btns .btn.ok');
     if (b) b.focus({ preventScroll: true });
   }
 
-  // watchAdd makes the Add PRs dialog m its add's view (bg-work's dialog after submit). While the
-  // add runs: its job line (CB.load.job) over its cards, each landing as it ends, and one button, Run
-  // in background, focused, which, as Enter, Esc, ✕ and a click outside do, closes it, focus going
-  // back where it was, the add running on; Add other PRs opens a new form. Ended, the line gives way
-  // to how (u.addEnd), said here and so in no toast: Done (Enter, Esc), with Open review space where
-  // it started one or Show on Board (O); or what stopped, Close (Esc) and Try again (Enter), which takes
-  // no key or click for ADD_GUARD after it shows. A retry from anywhere brings the line back. The
-  // dialog never opens what it made, nor moves you, by itself.
-  function watchAdd(m, id, { close, dressed }) {
-    const form = m.querySelector('.form'), h2 = form.querySelector('h2'), ft = form.querySelector('.row-btns');
-    let body = form.querySelector('.rb-job');
-    if (!body) { body = document.createElement('div'); body.className = 'rb-job'; form.querySelector('.rb-io').replaceWith(body); }
-    m.dataset.add = id;
-    let mode = '', line = null, guard = 0, end = null, last = null;
-    const primary = () => ft.querySelector('.btn.ok');
-    const footer = html => { ft.innerHTML = html; dressed.refresh(); };
-    const focusPrimary = () => { const at = document.activeElement, b = primary(); if (b && (!at || at === document.body || at === m || m.contains(at) || !at.isConnected)) b.focus({ preventScroll: true }); };
-    const t0Of = a => { const t = Date.parse(a.at); return performance.now() - (Number.isFinite(t) ? Math.max(0, Date.now() - t) : 0); };
-    const GLYPH = { reading: '<span class="ld-spin" aria-hidden="true"></span>', starting: '<span class="ld-spin" aria-hidden="true"></span>', failed: '<span class="rb-jg" aria-hidden="true">✕</span>' };
-    const partsHTML = a => u.addParts(a).map(p => `<div class="rb-jpart" data-k="${p.index}" data-state="${h(p.state)}">${GLYPH[p.state] || '<span class="rb-jg" aria-hidden="true">✓</span>'}` +
-      `<span class="rb-jname">${h(p.name)}</span>${p.title && p.title !== p.name ? `<span class="rb-jtitle">${h(p.title)}</span>` : ''}<span class="rb-jwords">${h(p.words)}</span></div>`).join('');
-    // ended, a lone card's row would say what the result says: the cards are listed from two
-    const paintParts = a => { const el = body.querySelector('.rb-jparts'), html = !a ? null : mode === 'end' && u.addParts(a).length < 2 ? '' : partsHTML(a); if (el && html != null && el.innerHTML !== html) el.innerHTML = html; };
-    function running(a) {
-      if (mode !== 'run') {
-        mode = 'run';
-        end = null;
-        body.innerHTML = '<div class="rb-jline"></div><div class="rb-jkeep"><span class="wm-hint">It keeps going if you leave.</span><button type="button" class="tbtn rb-jmore">Add other PRs</button></div><div class="rb-jparts"></div>';
-        line = CB.load.job(body.querySelector('.rb-jline'), { ...u.addLine(a), usually: 'a minute or so', t0: t0Of(a) });
-        body.querySelector('.rb-jmore').onclick = () => { close(); addPRs('', { form: true }); };
-        footer('<button type="button" class="btn primary ok">Run in background</button>');
-        primary().onclick = close;
-        focusPrimary();
-      } else line.set(u.addLine(a));
-    }
-    function ended(a, e) {
-      if (mode === 'end' && end && end.key === e.key) return;
-      mode = 'end';
-      end = e;
-      if (line) { line.end(); line = null; }
-      if (e.key) st.adds.said.add(e.key);
-      const react = a && a.slack && a.slack.react && a.slack.react !== 'added' ? a.slack.react : '';
-      if (react) st.adds.said.add(`${a.id}:react`);
-      const took = a ? PU.took(Date.parse(a.changed) - Date.parse(a.at)) : '';
-      body.innerHTML = `<div class="rb-jend" role="status" data-end="${h(e.kind)}">${e.kind === 'failed' ? '<span class="rb-jg" aria-hidden="true">✕</span>' : e.kind === 'done' ? '<span class="rb-jg" aria-hidden="true">✓</span>' : ''}` +
-        `<span class="rb-jt">${h(e.text)}</span>${took ? `<span class="rb-jtook">${h(took)}</span>` : ''}</div>` +
-        (react ? `<div class="wm-hint rb-jreact">The cards are on the board, but ${h(react)}</div>` : '') + '<div class="rb-jparts"></div>';
-      if (e.kind === 'failed') {
-        footer('<button type="button" class="btn cancel">Close</button><button type="button" class="btn primary ok">Try again</button>');
-        ft.querySelector('.cancel').onclick = close;
-        guard = performance.now() + ADD_GUARD;
-        primary().onclick = () => { if (performance.now() >= guard) retryEnd(e); };
-      } else {
-        const one = e.started.length === 1 ? e.started[0] : null, board = e.start ? e.started.length > 1 : e.kind === 'done' && !seen();
-        footer((one ? '<button type="button" class="btn open">Open review space</button>' : board ? '<button type="button" class="btn open">Show on Board</button>' : '') +
-          '<button type="button" class="btn primary ok">Done</button>');
-        const open = ft.querySelector('.open');
-        if (open) open.onclick = () => { close(); if (one) showSpace(one.path); else showOnBoard(); };
-        primary().onclick = close;
-        if (e.kind === 'empty') forgetAdd(id);
-      }
-      focusPrimary();
-    }
-    function draw() {
-      if (!m.isConnected) return;
-      const a = list(st.adds.answer && st.adds.answer.adds).find(x => x.id === id) || null;
-      if (a) last = a;
-      const keys = last ? u.addParts(last).map(p => String(p.name).toUpperCase()).filter(k => /^[A-Z][A-Z0-9]*-\d+$/.test(k)) : [];
-      h2.textContent = `Add PRs to review${keys.length === 1 ? ` · ${keys[0]}` : ''}`;
-      const e = a ? u.addEnd(a) : end || { key: '', kind: 'gone', text: 'It is no longer kept: it ended long ago, or Workbench restarted.', started: [], failed: [] };
-      m.dataset.state = e ? e.kind : 'running';
-      if (e) ended(a, e); else running(a);
-      paintParts(a);
-    }
-    m.addEventListener('keydown', e => {
-      if (!mode || e.metaKey || e.ctrlKey || e.altKey || e.isComposing) return;
-      const field = e.target.closest && e.target.closest('textarea, input');
-      if (e.key === 'Enter' && !field && !(e.target.closest && e.target.closest('button'))) { e.preventDefault(); const b = primary(); if (b) b.click(); }
-      else if ((e.key === 'o' || e.key === 'O') && mode === 'end' && !field) { const b = ft.querySelector('.btn.open'); if (b) { e.preventDefault(); b.click(); } }
-    });
-    st.adds.view = { m, id, draw };
-    draw();
+  // watchAdd makes the Add PRs dialog m its add's job's view (CB.jobs.watch, bg-work's dialog after
+  // submit): its line, Stop on it, over its cards, each landing as it ends, Add other PRs opening a
+  // new form, and Run in background; ended, how, said here, with Open review space where it started
+  // one or Show on Board while the board is out of view, or Close and Try again. The cards are the
+  // add's own, as the board draws them; a lone card is not listed again once it ended.
+  function watchAdd(m, record, { close, dressed }) {
+    const form = m.querySelector('.form');
+    m.querySelector('.rb-addrun')?.remove();
+    let body = form.querySelector('.jb-job');
+    if (!body) { body = document.createElement('div'); body.className = 'jb-job'; form.querySelector('.rb-io').replaceWith(body); }
+    const addOf = () => list(st.adds.answer && st.adds.answer.adds).find(x => x.record === record.id) || null;
+    let last = addOf();
+    if (last) m.dataset.add = last.id;
+    const parts = (r, mode) => {
+      const a = addOf() || last;
+      if (!a) return null;
+      last = a;
+      m.dataset.add = a.id;
+      const ps = u.addParts(a);
+      return mode === 'end' && ps.length < 2 ? '' : CB.jobs.partsHTML(ps.map(p => ({ key: p.name, title: p.title !== p.name ? p.title : '', text: p.words, state: p.state })));
+    };
+    st.adds.view = CB.jobs.watch(m, record, { close, dressed, body, base: 'Add PRs to review', parts,
+      more: { label: 'Add other PRs', run: () => { close(); addPRs(''); } },
+      offers: r => !(r && r.go && r.go.view === 'board' && seen()),
+      open: landAdd });
   }
+
+  // landAdd is an add's Open: the review space it started, else the board
+  function landAdd(r) { const go = (r && r.go) || {}; if (go.view === 'workspace' && go.args && go.args.path) showSpace(go.args.path); else showOnBoard(); }
 
   // ---- mounting
 
@@ -1235,11 +1163,12 @@
   // openCard shows the space holding a card's PRs, or makes it: Open review workspace posts its
   // ticket's review space with every PR of the ticket the list has (a lone PR its PR space), as the
   // Reviews list does, and shows it as Ask's start does (CB.askSpace.follow).
-  // clickCard brings back the dialog of the add a card is in while it runs or stopped (showAdd), else
-  // opens the card's space, else its request page.
+  // clickCard brings back the dialog of the add a card is in while it runs or stopped (its job's Open,
+  // CB.jobs.open), else opens the card's space, else its request page.
   function clickCard(c) {
     const x = c.slackAdd ? { id: c.slackAdd.id } : u.addOf(addsShown(), c.prs.map(p => p.url));
-    if (x) { showAdd(x.id); return; }
+    const a = x && list(st.adds.answer && st.adds.answer.adds).find(y => y.id === x.id);
+    if (a && a.record && CB.jobs) { if (!CB.jobs.open(a.record)) showAdd({ id: a.record }); return; }
     if (c.space) showSpace(c.space.path);
     else if (CB.reviewFlow && CB.reviewFlow.openRequest) CB.reviewFlow.openRequest(c);
   }
@@ -1255,7 +1184,7 @@
     render();
     if (!r.ok || !r.json) {
       const why = r.status === 404 && !r.json ? 'review spaces need the terminals, which are off here' : (r.json && r.json.error) || r.text || 'no answer';
-      toast(`Cannot open ${c.name}'s review space: ${why}`, 8000);
+      CB.notify.fail({ text: `Cannot open ${c.name}'s review space: ${why}` });
       return;
     }
     await CB.askSpace.follow(r.json);
@@ -1396,7 +1325,7 @@
   // said toasts what happened on the board; away from it (a workspace, or a top view over the
   // Dashboard), the toast offers Show on Board, as what a dialog opened there did leaves that in front.
   const seen = () => shown() && st.page.getClientRects().length > 0;
-  const said = (msg, ms) => (seen() || typeof toastAction !== 'function' ? toast(msg, ms) : toastAction(msg, 'Show on Board', showOnBoard, Math.max(ms || 0, 6000)));
+  const said = msg => (seen() ? toast(msg) : CB.notify.result({ text: msg, go: { label: 'Show on Board', run: showOnBoard } }));
   // readUnseen reads the list once for a dialog opened away from the board, which stays hidden.
   function readUnseen() { if (!shown() && !st.answer && !st.loading && github()) load(); }
 
@@ -1485,13 +1414,13 @@
   // (⇧⌘↵) close the dialog as soon as what the box holds parses, a Slack link or PR links, and hand it
   // to the server as an add (submitAdd), whose cards the board draws as they fill in; text with neither
   // says so in the dialog, which stays. An answer that comes after it closed is dropped. It opens over
-  // whatever shows, a workspace as the board, and leaves it there (said).
-  function addPRs(text = '', { form = false } = {}) {
+  // whatever shows, a workspace as the board, and leaves it there (said). It is always a fresh form:
+  // while an add runs, one line on top says so, "Adding 3 PRs… · Show", whose Show brings that add's
+  // dialog back (runLine).
+  function addPRs(text = '') {
     readUnseen();
-    const running = !text && !form ? list(addsShown() && addsShown().adds).filter(u.addRuns).pop() : null;
-    if (running) { showAdd(running.id); return; }
     const opener = document.activeElement;
-    const m = addModal('<div class="rb-io">' +
+    const m = addModal('<div class="rb-addrun hidden" role="status"></div><div class="rb-io">' +
       '<textarea id="rbPasteText" class="rb-paste-text wm-mono" rows="4" spellcheck="false" aria-label="A message, PR links or a Slack link" placeholder="[KEY-123]: What it does&#10;Repo: https://github.com/OWNER/REPO/pull/N&#10;or a Slack message link"></textarea>' +
       '<div class="rb-paste-read" aria-live="polite"></div>' +
       '<div class="rb-rl rb-run-l hidden"><label class="wm-ck wm-one rb-run-row hidden" title="Claude reviews the pull requests in a terminal of the review space once it opens"><input type="checkbox" class="rb-run" checked><span class="wm-ckt">Run the reviewer as it opens</span></label>' +
@@ -1574,9 +1503,9 @@
     };
     // whyOff is the footer's reason while nothing can be added: none before anything is typed (the
     // hint under the box says what to paste), so an empty dialog never opens on a warning.
-    const whyOff = () => (m.dataset.add || !box.value.trim() ? '' : !keyOf() ? 'No PR link in it' : !can() ? 'Tick a pull request to add' : '');
+    const whyOff = () => (m.dataset.job || !box.value.trim() ? '' : !keyOf() ? 'No PR link in it' : !can() ? 'Tick a pull request to add' : '');
     // detailsMissed is the footer's line while GitHub did not answer: the add reads them again
-    const detailsMissed = () => { const r = current(); return !m.dataset.add && !!r && !r.promise && !!r.missed && picked().length > 0 ? 'Add without details' : ''; };
+    const detailsMissed = () => { const r = current(); return !m.dataset.job && !!r && !r.promise && !!r.missed && picked().length > 0 ? 'Add without details' : ''; };
     const HINT = `Paste the message that announces the pull requests, ${slackOn() ? 'just their links, or a Slack message link' : 'or just their links'}.`;
     // noStart says in full, under what was found, why Add & start review is off while Add only works.
     const noStart = () => (whyNoStart() ? line('no-start', `<div class="wm-hint">${h(whyNoStart())}.</div>`) : '');
@@ -1663,7 +1592,8 @@
       sending = false;
       delete m.dataset.sending;
       if (!m.isConnected) { tellSubmit(res); return; }
-      if (res.id) { clearTimeout(soon); watchAdd(m, res.id, { close, dressed }); return; }
+      if (res.id && res.record) { clearTimeout(soon); watchAdd(m, (CB.activity && CB.activity.all().find(x => x.id === res.record)) || { id: res.record }, { close, dressed }); return; }
+      if (res.id) { close(); readAdds(); return; }
       if (res.said) { close(); said(res.said, 4000); return; }
       box.readOnly = guide.readOnly = false;
       refused = res.refused || '';
@@ -1699,13 +1629,36 @@
     m.querySelector('.cancel').onclick = close;
     back.onclick = close;
     m.addEventListener('keydown', e => { if (e.key === 'Escape') { e.preventDefault(); e.stopPropagation(); close(); } });
-    dressed = CB.modal.adopt(m, { size: 'm', icon: 'pr', sub: () => (m.dataset.add ? 'Review board' : `Review board · a message, PR links${slackOn() ? ' or a Slack link' : ''}`), secondary: '.btn.add', secondaryKey: true, reason: whyOff, note: detailsMissed });
+    dressed = CB.modal.adopt(m, { size: 'm', icon: 'pr', sub: () => (m.dataset.job ? 'Review board' : `Review board · a message, PR links${slackOn() ? ' or a Slack link' : ''}`), secondary: '.btn.add', secondaryKey: true, reason: whyOff, note: detailsMissed });
+    runLine(m, close);
     box.value = text;
     toOk = !!text;
     if (keyOf()) readFor();
     show();
     painted = true;
     if (text && !ok.disabled) ok.focus(); else box.focus();
+  }
+
+  // runLine keeps the Add PRs form's top line while an add runs: the newest's words and Show, which
+  // closes the form and brings that add's dialog back (CB.jobs.open); none once none runs, or once the
+  // form is an add's own.
+  function runLine(m, close) {
+    const el = m.querySelector('.rb-addrun');
+    if (!el || !CB.activity || !CB.jobs) return;
+    const paint = () => {
+      if (!el.isConnected) { document.removeEventListener('cb:activity', paint); return; }
+      const r = CB.activity.of({ kind: 'job', name: ADD_JOB }).find(jobsutil.runs);
+      el.classList.toggle('hidden', !r);
+      if (!r) { el.replaceChildren(); delete el.dataset.job; return; }
+      const words = `${r.text}…`;
+      if (el.dataset.job === r.id && el.dataset.words === words) return;
+      el.dataset.job = r.id;
+      el.dataset.words = words;
+      el.innerHTML = `<span class="ld-spin" aria-hidden="true"></span> <span class="rb-addrun-t">${h(words)}</span> <span class="rb-addrun-dot" aria-hidden="true">·</span> <button type="button" class="tbtn rb-addrun-show">Show</button>`;
+      el.querySelector('.rb-addrun-show').onclick = () => { const id = el.dataset.job; close(); CB.jobs.open(id); };
+    };
+    document.addEventListener('cb:activity', paint);
+    paint();
   }
 
   // addFromSlack is Add Slack PRs…: the one Add PRs dialog, a Slack message's link (link) in its box.
@@ -1962,15 +1915,17 @@
   // a space made or removed elsewhere (askspace.js, the workspace strip)
   CB.on('askspaces', () => { if (shown()) readSpaces(true); });
   document.addEventListener('paste', onPaste);
-  // a page hidden reads no adds (pollAdds); shown again, it reads them at once while one runs
-  document.addEventListener('visibilitychange', () => { if (document.visibilityState === 'visible' && !st.adds.timer && u.addBusy(st.adds.answer)) readAdds(); });
+  // an add's record changed: CB.activity's one poll, in whichever tab leads it, tells every tab
+  document.addEventListener('cb:activity', onActivity);
+  // the pasted cards another tab kept (an add it made ended there after this tab heard the end)
+  addEventListener('storage', e => { if (e.key === 'cb.' + PASTED && github()) { st.pasted = u.pastedOf(store.get(PASTED, [])); readAdds(); } });
+  // an add's Open (the bell's, a card's) brings its dialog back
+  if (CB.jobs) CB.jobs.kind(ADD_JOB, { dialog: r => { showAdd(r); }, land: landAdd });
   // the adds a page before this one handed the server, which run on without it
   if (github()) readAdds();
 
   // refresh() fetches the list anew and reads the spaces; focusFilter() takes the search box (/);
   // marks() is the ask spaces read last; addPRs() shows Add PRs…, addFromSlack() Add Slack PRs…;
-  // slackOn() reports whether the profile has Add Slack PRs; addsPoll() is how the adds' poll stands:
-  // on (a read out or one to come) and the wait before the next.
-  window.CB.reviewBoard = { refresh, focusFilter, marks: () => st.marks, answer: () => st.answer, addPRs, addFromSlack, slackOn, cleanup,
-    addsPoll: () => ({ on: !!st.adds.timer || !!st.adds.busy, wait: st.adds.wait }) };
+  // slackOn() reports whether the profile has Add Slack PRs.
+  window.CB.reviewBoard = { refresh, focusFilter, marks: () => st.marks, answer: () => st.answer, addPRs, addFromSlack, slackOn, cleanup };
 })();

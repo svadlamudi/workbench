@@ -100,19 +100,26 @@ type spaceDraft struct {
 // reviewSpace checks a review route's workspace for posting to GitHub: a review space, with its key and
 // PRs; the PR routes, through which gh runs; GitHub on. Else it answers.
 func (rv *Reviews) reviewSpace(w http.ResponseWriter, ws string) (key string, prs []config.AskspaceReviewPR, p *github.PROps, ok bool) {
-	key, prs, ok = github.ReviewSpacePRs(rv.S.Cfg.EffectiveSpacesDir(), ws)
-	o := rv.ops()
+	key, prs, p, code, err := rv.reviewSpaceOf(ws)
+	if err != nil {
+		httpx.HTTPErr(w, code, err)
+		return "", nil, nil, false
+	}
+	return key, prs, p, true
+}
+
+// reviewSpaceOf is reviewSpace's check, answering what fails with its status.
+func (rv *Reviews) reviewSpaceOf(ws string) (key string, prs []config.AskspaceReviewPR, p *github.PROps, code int, err error) {
+	key, prs, ok := github.ReviewSpacePRs(rv.S.Cfg.EffectiveSpacesDir(), ws)
 	switch {
 	case !ok:
-		httpx.HTTPErr(w, http.StatusBadRequest, fmt.Errorf("%s is no review space: drafts go to GitHub from a review space", ws))
+		return "", nil, nil, http.StatusBadRequest, fmt.Errorf("%s is no review space: drafts go to GitHub from a review space", ws)
 	case !rv.S.Cfg.GithubOn():
-		httpx.HTTPErr(w, http.StatusServiceUnavailable, github.ErrGitHubOff)
-	case o == nil:
-		httpx.HTTPErr(w, http.StatusServiceUnavailable, errors.New("the ticket routes are off"))
-	default:
-		return key, prs, github.PROpsOf(rv.S), true
+		return "", nil, nil, http.StatusServiceUnavailable, github.ErrGitHubOff
+	case rv.ops() == nil:
+		return "", nil, nil, http.StatusServiceUnavailable, errors.New("the ticket routes are off")
 	}
-	return "", nil, nil, false
+	return key, prs, github.PROpsOf(rv.S), 0, nil
 }
 
 // SpaceDrafts are the drafts of a review space's review on lines of code, each with its PR (by the
@@ -163,13 +170,14 @@ func (rv *Reviews) handleGitHubPlan(w http.ResponseWriter, r *http.Request) {
 	httpx.WriteJSON(w, githubPlanView{Workspace: ws, Key: key, PRs: planReviews(r.Context(), p, with, byPR)})
 }
 
-// handleGitHubPost is POST /api/reviews/github: the drafts picked posted as a review per PR.
+// handleGitHubPost is POST /api/reviews/github: the drafts picked posted as a review per PR; with job
+// set, as a job (postjob.go), answering 202 {job} once the request is checked.
 func (rv *Reviews) handleGitHubPost(w http.ResponseWriter, r *http.Request) {
 	req, ws, ok := rv.Request(w, r)
 	if !ok {
 		return
 	}
-	_, prs, p, ok := rv.reviewSpace(w, ws)
+	key, prs, p, ok := rv.reviewSpace(w, ws)
 	if !ok {
 		return
 	}
@@ -185,29 +193,68 @@ func (rv *Reviews) handleGitHubPost(w http.ResponseWriter, r *http.Request) {
 		httpx.HTTPErr(w, http.StatusConflict, errors.New("this space's drafts are being posted to GitHub already"))
 		return
 	}
-	defer rv.release(ws)
-	drafts, other := rv.SpaceDrafts(ws)
-	byPR := map[string][]spaceDraft{}
-	for _, id := range req.IDs {
-		d, ok := drafts[id]
-		if !ok {
-			httpx.HTTPErr(w, http.StatusBadRequest, notPostable(id, other))
-			return
-		}
-		byPR[d.PR.URL] = append(byPR[d.PR.URL], d)
-	}
-	var going []config.AskspaceReviewPR
-	for _, pr := range prs {
-		if len(byPR[pr.URL]) > 0 || asks[strings.ToLower(pr.URL)] != nil {
-			going = append(going, pr)
-		}
+	post, err := rv.githubPostOf(ws, prs, asks, req.IDs, nil)
+	if err != nil {
+		rv.release(ws)
+		httpx.HTTPErr(w, http.StatusBadRequest, err)
+		return
 	}
 	ctx := github.TabContext(r, ws)
-	plans := planReviews(ctx, p, going, byPR)
+	if req.Job && rv.jobs != nil {
+		rv.startPost(w, ctx, ws, key, p, post, req)
+		return
+	}
+	defer rv.release(ws)
+	httpx.WriteJSON(w, rv.postReviews(ctx, p, ws, post, nil))
+}
+
+// githubPost is what a post to GitHub sends: the PRs going, in the space's order, the drafts of
+// each, and the review asked of each.
+type githubPost struct {
+	going []config.AskspaceReviewPR
+	byPR  map[string][]spaceDraft
+	asks  map[string]*github.GithubReviewAsk
+}
+
+// githubPostOf is the post of the drafts ids and the reviews asks, among the space's prs; only, when
+// not nil, keeps the PRs by address it names alone, and the drafts of a PR it leaves out are left
+// out: a retry posts again the PRs that did not go. A draft that is not one of the space's to post
+// refuses it, unless only is set: a retry leaves out the drafts posted since.
+func (rv *Reviews) githubPostOf(ws string, prs []config.AskspaceReviewPR, asks map[string]*github.GithubReviewAsk, ids []string, only map[string]bool) (githubPost, error) {
+	drafts, other := rv.SpaceDrafts(ws)
+	post := githubPost{byPR: map[string][]spaceDraft{}, asks: asks}
+	for _, id := range ids {
+		d, ok := drafts[id]
+		switch {
+		case !ok && only != nil:
+			continue
+		case !ok:
+			return githubPost{}, notPostable(id, other)
+		}
+		post.byPR[d.PR.URL] = append(post.byPR[d.PR.URL], d)
+	}
+	for _, pr := range prs {
+		if only != nil && !only[strings.ToLower(pr.URL)] {
+			continue
+		}
+		if len(post.byPR[pr.URL]) > 0 || asks[strings.ToLower(pr.URL)] != nil {
+			post.going = append(post.going, pr)
+		}
+	}
+	return post, nil
+}
+
+// postReviews posts each PR's review of post, in order, and answers how each went; each, when not
+// nil, hears the plans once they are read (i -1) and then each PR as it is posted.
+func (rv *Reviews) postReviews(ctx context.Context, p *github.PROps, ws string, post githubPost, each func(i int, plans []githubPRPlan, res []github.GithubPosted)) githubPostAnswer {
+	plans := planReviews(ctx, p, post.going, post.byPR)
 	out := githubPostAnswer{Workspace: ws, Results: make([]github.GithubPosted, len(plans))}
+	if each != nil {
+		each(-1, plans, out.Results)
+	}
 	for i, plan := range plans {
 		ask := github.GithubReviewAsk{URL: plan.URL, Event: "comment"}
-		if a := asks[strings.ToLower(plan.URL)]; a != nil {
+		if a := post.asks[strings.ToLower(plan.URL)]; a != nil {
 			ask = *a
 		}
 		res := postReview(ctx, p, plan, ask)
@@ -216,9 +263,12 @@ func (rv *Reviews) handleGitHubPost(w http.ResponseWriter, r *http.Request) {
 			rv.recordPublish(ws, plan, ask.Event, res.ReviewURL)
 		}
 		out.Results[i] = res
+		if each != nil {
+			each(i, plans, out.Results)
+		}
 	}
-	slackOf(rv.S).noteReviews(out.Results, asks)
-	httpx.WriteJSON(w, out)
+	slackOf(rv.S).noteReviews(out.Results, post.asks)
+	return out
 }
 
 // githubAsks checks the reviews a post asks for, by the PR's address in lower case: each of a PR of

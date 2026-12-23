@@ -357,12 +357,11 @@
         live.innerHTML = '<div class="dash-new"><div class="form"><label class="ds-check"><input type="checkbox" class="nt-start"><span>Start a session now</span></label></div></div>'
           + '<div class="cb-cm"><div class="cb-cm-draftacts"><button class="cb-cm-btn">Ask the agent</button></div></div>'
           + '<div class="tc-sel"><button class="all">Select all</button> · <button class="none">Select none</button></div>'
-          + '<div><button class="bf-walk hit" data-state="ready" aria-label="Walkthrough"></button></div>'
-          + '<div id="statusbar" style="position:static"><div class="sb-git"><button class="tb-widget"><span>Compare with origin/main</span></button><button class="tb-widget"><span>Pull main…</span></button></div></div>';
+          + '<div><button class="bf-walk hit" data-state="ready" aria-label="Walkthrough"></button></div>';
         fix.appendChild(live);
         L.reset();
         const t = L.targets(live);
-        check('Z8-17, Z7-13, G-34: Start a session now, Ask the agent, Select all · none, the walkthrough mark and the status bar\'s git widgets each take 24x24 of clicks', [t.targets >= 7, t.small.map(f => `${f.el} ${f.w}x${f.h}`)], [true, []]);
+        check('Z8-17, Z7-13, G-34: Start a session now, Ask the agent, Select all · none and the walkthrough mark each take 24x24 of clicks (the status bar keeps no git button)', [t.targets >= 5, t.small.map(f => `${f.el} ${f.w}x${f.h}`)], [true, []]);
         live.remove();
       }
       // the last text under 3:1 (T6, G-22): a parked avatar's digits and the stepper's separators, both themes

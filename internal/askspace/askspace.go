@@ -21,6 +21,7 @@ import (
 	"sync"
 	"time"
 
+	"github.com/svadlamudi/workbench/internal/activity"
 	"github.com/svadlamudi/workbench/internal/config"
 	"github.com/svadlamudi/workbench/internal/fsx"
 	gitpkg "github.com/svadlamudi/workbench/internal/git"
@@ -139,6 +140,8 @@ func registerAskspaces(s *serverpkg.Server, mux *http.ServeMux) {
 	}
 	a := NewAskspaces(s)
 	askspacesBySrv.Store(s, a)
+	a.jobs = activity.JobsOf(s)
+	a.jobs.Kind(openJobName, a.openKind())
 	mux.HandleFunc("GET /api/askspaces/pr", a.Handle(a.handleLookup))
 	mux.HandleFunc("POST /api/askspaces", a.Handle(a.handleOpen))
 	mux.HandleFunc("GET /api/askspaces", a.Handle(a.handleList))
@@ -165,6 +168,7 @@ type Askspaces struct {
 	mu    sync.Mutex
 	busy  map[string]bool // the folder names of the spaces being made, refreshed or removed
 	watch *spaceWatcher   // the review space watcher (watch.go), made on first use
+	jobs  *activity.Jobs  // the server's job runner: a dialog's open runs on it (openjob.go)
 }
 
 func NewAskspaces(s *serverpkg.Server) *Askspaces {
@@ -576,9 +580,13 @@ type askspaceRequest struct {
 	Kind     string   `json:"kind"`
 	URL      string   `json:"url"`
 	Repos    []string `json:"repos"`
-	Key      string   `json:"key"`      // a review space's ticket
-	URLs     []string `json:"urls"`     // a review space's pull requests
-	Guidance string   `json:"guidance"` // a review space's, optional: what its reviewer is told to mind
+	Key      string   `json:"key"`            // a review space's ticket
+	URLs     []string `json:"urls"`           // a review space's pull requests
+	Guidance string   `json:"guidance"`       // a review space's, optional: what its reviewer is told to mind
+	Job      bool     `json:"job,omitempty"`  // run it as a job, answered 202 {job} at once (openjob.go)
+	Run      bool     `json:"run,omitempty"`  // a review space's job: start its reviewer once it is made
+	Cols     int      `json:"cols,omitempty"` // the reviewer's terminal
+	Rows     int      `json:"rows,omitempty"`
 }
 
 // handleOpen is POST /api/askspaces {kind: "pr", url}, {kind: "main", repos} or {kind: "review", key,
@@ -598,6 +606,10 @@ func (a *Askspaces) handleOpen(w http.ResponseWriter, r *http.Request) {
 	spaces := a.S.Cfg.EffectiveSpacesDir()
 	if !filepath.IsAbs(spaces) || !fsx.IsDir(spaces) {
 		askspaceFail(w, http.StatusBadGateway, fmt.Errorf("spaces_dir %s is not a directory", spaces))
+		return
+	}
+	if in.Job && a.jobs != nil {
+		a.startOpen(w, in, spaces)
 		return
 	}
 	ctx := context.WithoutCancel(r.Context())

@@ -284,6 +284,17 @@ const prsutil = (() => {
     return out;
   }
 
+  // fbShared is what a PR's rows all share, said once on its head line instead of on each row
+  // (Z6-29): the round they went in ("Sent in round 1", of sentRounds' {n, queued} by id) and their
+  // author; '' for what two rows or more do not all share.
+  function fbShared(items, sent = new Map()) {
+    const rows = list(items);
+    if (rows.length < 2) return { round: '', author: '' };
+    const roundOf = it => { const s = sent.get(it.id); return s && !s.queued ? `Sent in round ${s.n}` : ''; };
+    const one = f => { const all = new Set(rows.map(f)); return all.size === 1 ? [...all][0] : ''; };
+    return { round: one(roundOf), author: one(it => str(it.author)) };
+  }
+
   // ---- walking the feedback
 
   // byPlace orders threads by file, then by the line their markers show on in workspace ws's editors
@@ -609,26 +620,46 @@ const prsutil = (() => {
 
   // shipRow is a PR's row of the ship pages: {url, ref, title, ci: {key, mark, text}, state: {key,
   // label}, approved, merged, draft}, from its details (GET /api/prs's row; null before GitHub was read).
-  function shipRow(url, row, { inbox = null, words = null } = {}) {
+  // inbox is its row of GET /api/inbox and inboxAt that inbox's fetchedAt: its reasons hold the PR,
+  // but where the details were read from GitHub after it and say otherwise of its checks, review or
+  // merge state (inboxBehind) only those the details cannot say (unanswered threads, a new comment, an
+  // approval of an older commit): of the rest the details are the newer word.
+  function shipRow(url, row, { inbox = null, inboxAt = '', words = null } = {}) {
     const r = row || {}, f = prFacts(r);
+    const ib = inboxBehind(inbox, inboxAt, r) ? { ...inbox, reasons: list(inbox && inbox.reasons).filter(x => !x || !STATE_CODES.has(x.code)) } : inbox;
+    // draft is the flag: its row says so, or (an open PR) the server holds it as one
+    const live = f.state.key !== 'merged' && f.state.key !== 'closed';
     return { url, ref: refOf(url), title: str(r.title), ci: { key: f.ci.key, mark: CI_MARK[f.ci.key], text: f.ci.text }, state: f.state,
       approved: r.reviewDecision === 'APPROVED' || (!str(r.reviewDecision) && list(r.reviewers).some(x => x && x.state === 'APPROVED')),
       changes: r.reviewDecision === CHANGES_REQUESTED,
-      base: f.merge ? (f.merge.tone === 'bad' ? 'conflict' : 'behind') : '', merged: f.state.key === 'merged', draft: f.state.key === 'draft', read: !!row,
-      held: serverHeld(inbox, words) };
+      base: f.merge ? (f.merge.tone === 'bad' ? 'conflict' : 'behind') : '', merged: f.state.key === 'merged',
+      draft: f.state.key === 'draft' || (live && list(ib && ib.reasons).some(x => x && x.code === DRAFT_CODE)), read: !!row,
+      held: serverHeld(ib, words) };
+  }
+
+  // inboxBehind says the inbox was read from GitHub before the PR's details were (the inbox is read
+  // every 5 minutes while Home does not show, the details as the pane shows and while CI runs), and
+  // the PR has changed since: its checks, review decision, merge state, state or draft. Without both
+  // times the inbox stands. STATE_CODES are its reasons the details read too.
+  const STATE_CODES = new Set(['ready-to-merge', 'waiting-review', 'checks-running', 'checks-red', 'conflict', 'behind', 'changes-requested', 'draft']);
+  const STATE_FACTS = ['checks', 'reviewDecision', 'mergeState', 'state', 'draft'];
+  function inboxBehind(inbox, inboxAt, row) {
+    const ib = Date.parse(str(inboxAt)), at = Date.parse(str(row && row.fetchedAt));
+    return !!inbox && ib > 0 && at > 0 && at > ib && STATE_FACTS.some(k => k in inbox && k in row && str(inbox[k]) !== str(row[k]));
   }
 
   // serverHeld is what the server says keeps a PR from merging: its row of GET /api/inbox (the
   // user's open PRs, which Home's ladder reads) carries reasons, ready-to-merge alone when it can
   // merge. '' ready, the first reason in words when held (words is todayutil.reasonChips, which words
   // a row's codes; without it the code itself), null when the inbox does not list the PR: then
-  // waitsOn's own rule answers.
-  const READY_CODE = 'ready-to-merge';
+  // waitsOn's own rule answers. A draft is held whatever else its reasons say (GitHub merges no
+  // draft; a server from before that rule said an approved green draft was ready to merge).
+  const READY_CODE = 'ready-to-merge', DRAFT_CODE = 'draft';
   function serverHeld(row, words) {
-    const reasons = list(row && row.reasons).filter(x => x && x.code);
+    const reasons = list(row && row.reasons).filter(x => x && x.code), draft = reasons.find(y => y.code === DRAFT_CODE);
     if (!row || !reasons.length) return null;
-    if (reasons.some(x => x.code === READY_CODE)) return '';
-    const x = (row.draft && reasons.find(y => y.code === 'draft')) || reasons[0], chip = typeof words === 'function' ? list(words(row)).find(c => c && c.code === x.code) : null;
+    if (!draft && reasons.some(x => x.code === READY_CODE)) return '';
+    const x = draft || reasons[0], chip = typeof words === 'function' ? list(words(row)).find(c => c && c.code === x.code) : null;
     return str(chip && chip.text) || str(x.code).replace(/-/g, ' ');
   }
 
@@ -641,13 +672,23 @@ const prsutil = (() => {
   }
 
   // readyBatch is what "Ready for review" marks: the drafts, in merge order.
-  const readyBatch = rows => list(rows).filter(r => r.draft).map(r => r.url);
+  const readyBatch = rows => list(rows).filter(openDraft).map(r => r.url);
 
-  // readyBatchText is its confirm, whose consequence says it notifies reviewers.
-  function readyBatchText(urls) {
-    const n = list(urls).length;
-    return { title: `Mark ${plural(n, 'draft')} ready for review?`, ok: 'Ready for review',
-      text: `GitHub notifies the reviewers of ${list(urls).map(refOf).join(', ')}. Jira moves to code review once all are ready.` };
+  // readyBatchText is its menu item's title: what it does past the words, that GitHub notifies the
+  // reviewers.
+  const readyBatchText = urls => `GitHub notifies the reviewers of ${list(urls).map(refOf).join(', ')}. Jira moves to code review once all are ready.`;
+
+  // readyAllHold is Ready for review for all as a hold (CB.notify.hold): its words, counting, done and
+  // the lead of a failure (whose rest is the route's "1 of 2 marked · api#12: closed", or one draft's
+  // why alone, after "Not marked ready"), the
+  // PRs it names, and its one request, POST /api/prs/ready-all with the workspace and its drafts in
+  // merge order.
+  function readyAllHold(urls, ws) {
+    const all = list(urls), what = all.length === 1 ? refOf(all[0]) : plural(all.length, 'draft');
+    return {
+      text: `Marking ${what} ready for review`, done: `Marked ${what} ready for review`, failed: all.length === 1 ? 'Not marked ready' : 'Not all marked ready', also: all.length > 1 ? all.map(refOf).join(', ') : '',
+      commit: { method: 'POST', url: '/api/prs/ready-all', body: { ws: str(ws), prs: all.map(u => { const r = du.prRef(u); return { repo: `${r.owner}/${r.repo}`, number: r.number }; }) } },
+    };
   }
 
   // waitsOn is what keeps one PR from merging, in a few words; '' once it can (or is merged). The
@@ -656,6 +697,7 @@ const prsutil = (() => {
   // not list (not the user's, GitHub's inbox off or not read yet): the same rule as the server's
   // ready-to-merge (internal/github/inbox.go), kept here by hand: approved, its checks green or none
   // at all, nothing red or still running, no conflict with its base and not behind it, open, no draft.
+  // It answers too where the inbox was read before the details (shipRow's inboxBehind).
   function waitsOn(r) {
     if (!r || r.merged) return '';
     if (typeof r.held === 'string') return r.held;
@@ -961,9 +1003,20 @@ const prsutil = (() => {
     if (status === 'paused') return [{ id: 'merge-resume', label: 'Resume', tip: "Merges the remaining PRs one at a time, waiting for each next PR's CI" }];
     if (status === 'failed') return [{ id: 'merge-retry', label: 'Try again', tip: 'Merges again from the PR it stopped at; those already merged stay merged' },
       { id: 'merge-send', label: 'Send to the agent', tip: 'Messages the workspace agent with the failure to fix and push' }];
-    if (status === 'done' || !github || !n || !mergeable(rows)) return [];
-    return [{ id: 'merge-start', label: mergeLabel(rows), tip: "Merges them one at a time on GitHub, waiting for each next PR's CI; stops on a failure" }];
+    if (status === 'done' || !n) return [];
+    // disabled, not hidden, while it cannot go: why is its title (W116 #7); drafts first, as GitHub
+    // merges none, with Ready for review beside it (the PRs pane's Mark ready for all)
+    const drafts = github ? list(rows).filter(openDraft) : [];
+    const why = !github ? 'GitHub is off here: merging needs it' : drafts.length ? draftsLine(drafts) : !mergeable(rows) ? `Not yet: it ${waitLine(rows)}` : '';
+    const ready = drafts.length ? [{ id: 'merge-ready', label: 'Ready for review', tip: `Marks ${andList(drafts.map(r => r.ref))} ready for review; GitHub notifies the reviewers` }] : [];
+    return [...ready, { id: 'merge-start', label: mergeLabel(rows), tip: why || "Merges them one at a time on GitHub, waiting for each next PR's CI; stops on a failure", disabled: !!why }];
   }
+  // isDraft is a PR's draft flag (shipRow: GitHub's row says so, or the server holds an open one as one)
+  const isDraft = r => !!(r && r.draft);
+  // openDraft is a draft Ready for review can mark: neither merged nor closed (GitHub refuses those)
+  const openDraft = r => isDraft(r) && !r.merged && !(r.state && r.state.key === 'closed');
+  // draftsLine is why Merge waits on drafts: "api#41 and web#88 are drafts", "api#41 is a draft"
+  const draftsLine = rs => (rs.length === 1 ? `${rs[0].ref} is a draft` : `${andList(rs.map(r => r.ref))} are drafts`);
   // tailSteps are the run's last steps, after its PRs in the same list: the Jira move, then Clean up,
   // each waiting (greyed) until every PR is merged. {id, label, text, state: 'wait' | 'next' | 'done',
   // act (the button's words, '' with none)}. Clean up is offered only once the last PR merged.
@@ -1074,14 +1127,14 @@ const prsutil = (() => {
     return rest ? `${title} · ${rest}` : str(title);
   }
 
-  return {
+  return { fbShared,
     FOLLOWUPS_ASK,
     summaryLine, stripTip, glanceOf, glanceTip, GLANCE, ciGlyph, rowWord, rowState, openThreads, stages, stageTip, headWord, threadWords, FB_OPEN, FB_RESOLVED, FB_REVIEWS, fbKind, fbCounts, fbFilter, fbList, fbGlyph, draftBody, draftOf, checkRows, mergedLine, sharedTitle, mergeState, botReports, peopleFirst, BOT_FAIL, emojiText, isOpen: open,
     THREAD, REVIEW, COMMENT, LAYER, MARK, ANCHOR_REACH, toolOf, groupsOf, chunks, mergeFeedback, refOf, prFacts, reviewOf, decisionWord, ciOf, mergeOf, threadsOf, feedbackGroups, feedbackCount,
     waitsOn, waitLine, mergeChip, serverHeld, readOf, unreadWaiting, prose, tableHead, agentNote, noteSend, mergeLabel, mergeConsequence, noted, notedAt, notedLine, mergeActs, tailSteps, sendAllLabel, excerpt, placeOf, chipsOf, walkList, fileThreads, walkStep, walkText, anchorOf, lineOf, markersOf, sentRounds, sendPlan, pickAll, togglePicks, sendText, sendOutcome, budgetText, webURL,
     announcePRs, announceText, announcementButton, announcementToast, nameOf, readyOf, readyText, readyOutcome,
     THREAD_REPLY, THREAD_RESOLVE, THREAD_UNRESOLVE, threadActs, threadBody, threadRoute, threadOutcome, sendKey,
-    CI_MARK, roundsSent, mergeRank, mergeOrder, mergeConfirm, pushConfirm, chainOf, shipRow, ledgerRow, readyBatch, readyBatchText, mergeable, TRIAGE, triageOf, triaged,
+    CI_MARK, roundsSent, mergeRank, mergeOrder, mergeConfirm, pushConfirm, chainOf, shipRow, ledgerRow, readyBatch, readyBatchText, readyAllHold, mergeable, TRIAGE, triageOf, triaged,
     runStatus, runRow, runSummary, cycleOf,
   };
 })();

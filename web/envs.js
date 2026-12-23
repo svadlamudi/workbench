@@ -442,7 +442,7 @@
       onSave: async text => {
         const r = await fetch('/api/tickets/message', { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ key, text }) }).catch(() => null);
         box.replaceChildren();
-        toast(r && r.ok ? `Sent to ${key}'s agent` : `Could not reach ${key}'s agent: open its terminal`, r && r.ok ? 3000 : 6000);
+        if (r && r.ok) toast(`Sent to ${key}'s agent`); else CB.notify.fail({ key, text: `Could not reach ${key}'s agent: open its terminal` });
       },
       onCancel: () => box.replaceChildren(),
     }));

@@ -70,3 +70,41 @@ test('eachLimited runs a few at once, in order, and keeps going past one that th
   assert.strictEqual(most, 2);
   assert.deepStrictEqual(await R.eachLimited([], 3, async () => 1), []);
 });
+
+// a rewording's record as the activity store lists it (internal/review/rewordjob.go)
+const rewording = (id, ref, state, more = {}) => ({ id, kind: 'job', state, key: 'ABC-12', place: { view: 'comment', ref }, text: 'Rewording a draft on x.go:12', also: 'Shorter', at: 1, changed: 1,
+  job: { name: 'review.reword', result: null }, ...more });
+
+test('rewordStage is what a draft shows of its rewording\'s record: running, ready with its proposal, failed with why, nothing once stopped', () => {
+  const proposal = { workspace: '/ws/a', id: 'r1', label: 'Shorter', from: 'Old words.', text: 'New words.' };
+  assert.deepStrictEqual([
+    R.rewordStage(rewording('a1', '/ws/a#r1', 'queued')),
+    R.rewordStage(rewording('a1', '/ws/a#r1', 'running')),
+    R.rewordStage(rewording('a1', '/ws/a#r1', 'done', { job: { name: 'review.reword', result: proposal } })),
+    R.rewordStage(rewording('a1', '/ws/a#r1', 'failed', { text: 'Not reworded: claude failed: API Error: 529 overloaded' })),
+    R.rewordStage(rewording('a1', '/ws/a#r1', 'stopped')),
+    R.rewordStage(rewording('a1', '/ws/a#r1', 'done')),
+    R.rewordStage({ ...rewording('a1', '/ws/a#r1', 'running'), job: { name: 'review.post' } }),
+  ], [
+    { state: 'running', label: 'Shorter', rid: 'a1' },
+    { state: 'running', label: 'Shorter', rid: 'a1' },
+    { state: 'ready', label: 'Shorter', from: 'Old words.', text: 'New words.', rid: 'a1' },
+    { state: 'failed', label: 'Shorter', error: 'claude failed: API Error: 529 overloaded', rid: 'a1' },
+    null, null, null,
+  ]);
+});
+
+test('rewordStages are a workspace\'s, by draft, each its newest record\'s, those taken here left out', () => {
+  const recs = [
+    rewording('a1', '/ws/a#r1', 'failed', { at: 1 }),
+    rewording('a2', '/ws/a#r1', 'running', { at: 2 }),
+    rewording('a3', '/ws/a#r2', 'running', { at: 3 }),
+    rewording('a4', '/ws/ab#r3', 'running', { at: 4 }),
+    rewording('a5', '/ws/a#r4', 'stopped', { at: 5 }),
+  ];
+  const ids = m => [...m].map(([id, s]) => [id, s.rid]);
+  assert.deepStrictEqual(ids(R.rewordStages(recs, '/ws/a')), [['r1', 'a2'], ['r2', 'a3']]);
+  assert.deepStrictEqual(ids(R.rewordStages(recs, '/ws/a', new Set(['a3']))), [['r1', 'a2']]);
+  assert.deepStrictEqual(ids(R.rewordStages(recs, '/ws/ab')), [['r3', 'a4']]);
+  assert.strictEqual(R.rewordRef('/ws/a', 'r1'), '/ws/a#r1');
+});

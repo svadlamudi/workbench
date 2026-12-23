@@ -17,7 +17,6 @@ import (
 	"slices"
 	"strconv"
 	"strings"
-	"sync"
 	"time"
 	"unicode"
 	"unicode/utf8"
@@ -900,4 +899,4 @@ const InboxHost = "github.com"
 
 // HistoryBySrv holds GitHub's part of each server's history, whose PRs' repos the GitHub writes know
 // (ghwrite.go).
-var HistoryBySrv sync.Map // *server -> *historyOps
+var HistoryBySrv server.PerServer // *server -> *historyOps

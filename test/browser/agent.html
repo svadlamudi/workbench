@@ -71,7 +71,9 @@ CB.ws = { active: () => ACTIVE, isTask: () => false, askSpace: () => null };
 CB.dash = { data: () => BOARD, view: () => VIEW, visible: () => true, details: key => { DETAILS.push(key); return { ok: true }; }, refresh() {}, setView() {},
   startSession: async (key, opts) => { STARTS.push(['startSession', key, opts]); return { ok: true, text: `Started ${key}` }; },
   createItem: async opts => { STARTS.push(['createItem', opts]); return { ok: true, text: 'Created nt-fix-the-copy' }; },
-  newTicketSession: (prefill, fill) => { STARTS.push(['newTicketSession', prefill, fill]); } };
+  newTicketSession: (prefill, fill) => { STARTS.push(['newTicketSession', prefill, fill]); },
+  // the Board's Archive, a hold (dashboard.js archive): its outcome as the hold ends
+  archive: async key => { STARTS.push(['archive', key]); return { ok: true, text: `Archived ${key}` }; } };
 store.set('agent.open', { board: 'c0ffee01', today: 'c0ffee02' });
 
 // The conversations, as GET /api/agent/session answers them.
@@ -217,6 +219,7 @@ window.fetch = async (url, opts = {}) => {
   return answer('404 page not found', 404);
 };
 </script>
+<script src="notifystub.js"></script>
 <!-- The profile the util scripts read (web/profile.js): the example's, as GET /api/profile answers it -->
 <script src="../../web/motionutil.js"></script>
 <script src="../../web/motion.js"></script>

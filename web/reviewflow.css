@@ -124,3 +124,6 @@
 .ap-x { flex: none; display: inline-flex; margin-top: 2px; color: var(--fail); }
 .ap-dim { color: var(--g-8c); font-size: var(--fs-xs, 11.5px); }
 .ap-acts { flex-wrap: wrap; margin-top: 2px; }
+
+/* Approve on GitHub's question (bg-work round 4): the PRs a line each, as the confirm it replaced */
+.rf-post-q { margin: 0; color: var(--text); font-size: var(--fs-base, 13px); line-height: 1.5; white-space: pre-line; overflow-wrap: anywhere; }

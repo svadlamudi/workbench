@@ -6,8 +6,8 @@
 // Archive, and Cancel, Just Move and Move & Clean Up, the last off until the dry run answered, Just
 // Move working meanwhile. Move & Clean Up moves (POST /api/tickets/status) and only then cleans
 // (POST /api/tickets/clean, the terminal killed), showing the move and the steps; a move Jira refuses
-// and the confirm declines (the confirmation dialog, over Clean Up, which it leaves as it was), or one
-// that fails, cleans nothing and says so, the buttons back; Just Move
+// (a failure saying why, its Move anyway moving it all the same and cleaning nothing), or one that
+// fails, cleans nothing and says so, the buttons back; Just Move
 // moves alone; Cancel does nothing, and the dialog closed while the move runs, by Cancel, Escape or a
 // click beside it, cleans nothing; a ticket the refresh closed out while the dialog was open stays in
 // Done. Move to ▸ Ready to Ship… opens the same dialog, a ticket that keeps nothing here moves at
@@ -147,7 +147,7 @@
   // ---- Jira refuses and the confirm is declined, or the move fails: nothing is cleaned
   async function notMoved() {
     for (const [key, label, said] of [
-      ['SBX-43', 'a move Jira refuses, the confirm declined,', 'Nothing was cleaned: Jira could not move SBX-43 to Ready to Ship: no transition toward Ready to Ship from In Review (it offers Won\'t Do, In Progress); the card stays where it was'],
+      ['SBX-43', 'a move Jira refuses', 'Nothing was cleaned: Jira could not move SBX-43 to Ready to Ship: no transition toward Ready to Ship from In Review (it offers Won\'t Do, In Progress); the card stays where it was'],
       ['SBX-45', 'a move that fails', 'Nothing was cleaned: Cannot move SBX-45: tix: the ledger is locked']]) {
       POSTS.length = 0;
       ASKED.length = 0;
@@ -157,15 +157,18 @@
       DRY.go();
       await until(() => !$('.btn.ok', d).disabled);
       $('.btn.ok', d).click();
+      let refusal = null;
       if (key === 'SBX-43') {
-        await until(() => CB.confirm.showing());
-        const over = $('.cf-dialog'), back = $('.cf-back');
-        check('the confirm shows over Clean up, on a backdrop of its own, Clean up and its backdrop as they were',
-          [+getComputedStyle(over).zIndex > +getComputedStyle(d).zIndex, +getComputedStyle(back).zIndex > +getComputedStyle(d).zIndex, !!dialog(),
-            $('#modalBack').classList.contains('hidden'), document.elementFromPoint(d.getBoundingClientRect().left + 4, d.getBoundingClientRect().top + 4) === back],
-          [true, true, true, false, true]);
-        check('the confirm asked whether to move it anyway', await answer(false), { title: 'Move the card to Ready to Ship anyway and leave Jira as it is?',
-          text: 'Jira could not move SBX-43 to Ready to Ship: no transition toward Ready to Ship from In Review (it offers Won\'t Do, In Progress).', ok: 'Move anyway', cancel: 'Cancel', danger: false });
+        // no question: the refusal is a failure whose Move anyway moves it all the same (a function of
+        // this tab, so the list offers Open, never a stored retry that would force it)
+        await until(() => CB.confirm.showing() || NOTES.some(n => n.kind === 'fail' && n.key === key), 3000);
+        const asked = !!CB.confirm.showing();
+        if (asked) await answer(false);
+        refusal = NOTES.filter(n => n.kind === 'fail' && n.key === key).at(-1) || null;
+        check('Jira refusing asks nothing: a failure says why, offering Move anyway, and Open on the board',
+          [asked, refusal && [refusal.text, refusal.action, typeof refusal.retry, refusal.go]],
+          [false, ['Jira could not move SBX-43 to Ready to Ship: no transition toward Ready to Ship from In Review (it offers Won\'t Do, In Progress); the card stays where it was',
+            'Move anyway', 'function', { label: 'Open', view: 'board' }]]);
       }
       await until(() => text($('.err', d)).startsWith('Nothing was cleaned'));
       check(`${label} cleans nothing`, posts(), [['tickets/clean', key, 'dry run'], ['tickets/status', key, 'merged']]);
@@ -174,7 +177,46 @@
       check(`${label} leaves the card where it was`, card(key).closest('.ep-col').dataset.lane, 'in-review');
       $('.btn.cancel', d).click();
       check(`Cancel closes it, ${label} changing nothing more`, [!!dialog(), posts().length], [false, 2]);
+      if (refusal && refusal.retry) {
+        const act = TOAST_ACTS.filter(a => a.text === refusal.text).map(a => a.label);
+        refusal.retry();
+        await until(() => card(key) && card(key).closest('.ep-col').dataset.lane === 'merged', 3000);
+        check('the failure\'s Move anyway moves it, leaving Jira as it is, and nothing is cleaned',
+          [act, posts().slice(2), POSTS.at(-1).body.leaveJira, card(key).closest('.ep-col').dataset.lane], [['Open', 'Move anyway'], [['tickets/status', key, 'merged']], true, 'merged']);
+      }
     }
+  }
+
+  // ---- Assign to me on an issue someone else has: no question; a failure says whose it is, its Take
+  // over a hold naming whose it was, sending reassign once it ends
+  async function takeOverIssue() {
+    POSTS.length = 0;
+    const b = document.createElement('button');
+    b.dataset.act = 'assign';
+    b.dataset.key = 'SBX-99';
+    $('#dash').appendChild(b);
+    const notes = NOTES.length;
+    b.click();
+    await until(() => CB.confirm.showing() || NOTES.slice(notes).some(n => n.kind === 'fail'), 3000);
+    const asked = !!CB.confirm.showing();
+    if (asked) await answer(false);
+    const f = NOTES.slice(notes).find(n => n.kind === 'fail');
+    check('Assign to me on another\'s issue asks nothing: a failure says whose it is, offering Take over, and Open on the board',
+      [asked, f && [f.key, f.text, f.action, typeof f.retry, f.go]], [false, ['SBX-99', 'SBX-99 is assigned to Grace Example in Jira', 'Take over', 'function', { label: 'Open', view: 'board' }]]);
+    window.HOLD_MS = 60000;
+    if (f && f.retry) f.retry();
+    const h = NOTES.at(-1);
+    check('its Take over is a hold naming whose it was, nothing sent yet',
+      [h.kind, h.text, h.undone, h.failed, POSTS.filter(p => p.path === 'jira/assign').map(p => p.body)],
+      ['hold', 'Taking SBX-99 from Grace Example', 'Grace Example keeps SBX-99', 'Not taken over', [{ key: 'SBX-99' }]]);
+    TOAST_ACTS.filter(a => a.label === 'Undo').at(-1).run();
+    await sleep(0); // a task later, every microtask has run: the take-over let go of the key once its Undo answered
+    window.HOLD_MS = 0;
+    if (f && f.retry) f.retry();
+    await until(() => POSTS.some(p => p.path === 'jira/assign' && p.body.reassign), 3000);
+    check('Undo sends nothing; once a hold ends it sends reassign', POSTS.filter(p => p.path === 'jira/assign').map(p => p.body), [{ key: 'SBX-99' }, { key: 'SBX-99', reassign: true }]);
+    b.remove();
+    POSTS.length = 0;
   }
 
   // ---- Just Move, while the dry run runs: the move alone
@@ -305,6 +347,37 @@
     POSTS.length = 0;
   }
 
+  // ---- Archive (notify-core): a hold (CB.notify) with no question; the card leaves the board at once,
+  // Undo puts it back and sends nothing; let be, it goes out
+  async function archived() {
+    await sleep(100);
+    POSTS.length = 0;
+    const archives = () => POSTS.filter(p => p.path === 'tickets/archive').map(p => p.body);
+    const archiveItem = () => {
+      MENUS.length = 0;
+      card('SBX-41').dispatchEvent(new MouseEvent('contextmenu', { bubbles: true, cancelable: true, clientX: 60, clientY: 60 }));
+      return MENUS.at(-1).filter(i => i !== 'sep').find(i => itemText(i).startsWith('Archive'));
+    };
+    window.HOLD_MS = 60000;
+    const item = archiveItem();
+    check('a finished card\'s menu offers Archive, with no ellipsis: it asks nothing', item ? itemText(item) : null, 'Archive');
+    item.action();
+    await sleep(100);
+    const n = NOTES.at(-1);
+    check('Archive is a hold of POST /api/tickets/archive, no question, the card off the board at once, nothing sent yet',
+      [!!$('.modal'), [n.kind, n.key, n.text, n.done, n.commit.method, n.commit.url, n.commit.body], !!card('SBX-41'), archives()],
+      [false, ['hold', 'SBX-41', 'Archiving', 'Archived', 'POST', '/api/tickets/archive', { key: 'SBX-41' }], false, []]);
+    TOAST_ACTS.at(-1).run();
+    await until(() => !!card('SBX-41'));
+    check('its Undo puts the card back and sends nothing', [!!card('SBX-41'), archives()], [true, []]);
+    window.HOLD_MS = 0;
+    archiveItem().action();
+    await until(() => archives().length === 1);
+    check('let be, it goes out once', archives(), [{ key: 'SBX-41' }]);
+    await sleep(100);
+    POSTS.length = 0;
+  }
+
   // ---- blockers (FX06): what blocks the clean up, each with its fix, Clean up off until settled
   async function blockers() {
     POSTS.length = 0;
@@ -358,7 +431,7 @@
       card(key).dispatchEvent(new MouseEvent('contextmenu', { bubbles: true, cancelable: true, clientX: 60, clientY: 60 }));
       return MENUS.at(-1).filter(i => i !== 'sep').map(itemText);
     };
-    const writes = ['Move to', 'Clean up…', 'Back to To Do…', 'Archive…', 'Commit & open draft PRs…'];
+    const writes = ['Move to', 'Clean up…', 'Back to To Do…', 'Archive', 'Commit & open draft PRs…'];
     const awaiting = menuOf('SBX-47'), merged = menuOf('SBX-41');
     check('a card\'s menu offers none of the ticket tool\'s writes', [awaiting.filter(t => writes.some(w => t.startsWith(w))), merged.filter(t => writes.some(w => t.startsWith(w)))], [[], []]);
     check('it keeps what needs no ticket tool', ['Details…', 'Start session…'].map(t => awaiting.some(i => i.startsWith(t))), [true, true]);
@@ -396,8 +469,9 @@
     wbprofile.set(on);
   }
 
-  // ---- Clean Up from a ticket's workspace: the keyboard back to its button, what else goes, End sessions
-  // for the job at work, what went and what stayed, the Board after
+  // ---- Clean Up from a ticket's workspace: the keyboard back to its button, or to the Board once that
+  // covers it, what else goes, End sessions for the job at work, what went and what stayed, the Board
+  // after
   async function fromWorkspace() {
     // the workspace strip as workspaces.js keeps it: closing the tab shown shows the one beside it, and
     // again once that one's project loaded, a moment later, over whatever shows by then
@@ -422,6 +496,13 @@
     button.remove();
     DRY.go();
     POSTS.length = 0;
+    // opened from the workspace's header, which the Board covers once it shows (cover)
+    const head = document.createElement('div'), opener = document.createElement('button');
+    head.id = 'wshead';
+    opener.textContent = 'Clean up…';
+    head.appendChild(opener);
+    document.body.appendChild(head);
+    opener.focus();
     CB.dash.cleanWorkspace('/ws/SBX-53');
     await until(() => dialog());
     DRY.go();
@@ -455,6 +536,9 @@
     check('the Board shows, then the workspace\'s tab closes, and the Board stays shown with another tab beside it', [calls, CB.dash.visible(), CB.dash.view(), strip.shown],
       [[['dashboard'], ['close', '/ws/SBX-53']], true, 'board', 'dash']);
     $('.btn.cancel', dialog()).click();
+    await until(() => !dialog());
+    check('closed, the button that opened it covered by the Board, the Board takes the keyboard', [head.inert, document.activeElement === $('#dash')], [true, true]);
+    head.remove();
     delete CB.ws;
   }
 
@@ -514,7 +598,7 @@
 
   const write = () => { document.getElementById('out').textContent = JSON.stringify({ ...OUT, passed: `${OUT.cases.filter(c => c.ok).length} of ${OUT.cases.length}` }, null, 1); };
   try {
-    for (const phase of [board, laneDialog, moveAndClean, notMoved, justMove, cancel, closedWhileMoving, finishedMeanwhile, bare, done, blockers, backBlocked, fromWorkspace, localWorkspace, noTicketTool]) {
+    for (const phase of [takeOverIssue, board, laneDialog, moveAndClean, notMoved, justMove, cancel, closedWhileMoving, finishedMeanwhile, bare, done, archived, blockers, backBlocked, fromWorkspace, localWorkspace, noTicketTool]) {
       OUT.phase = phase.name;
       await phase();
       write();

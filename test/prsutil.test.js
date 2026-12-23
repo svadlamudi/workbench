@@ -478,12 +478,25 @@ test('ledgerRow: a PR\'s state and CI as the ledger records them, while GitHub i
   assert.strictEqual(u.ledgerRow(null, 'https://github.com/acme/api/pull/41'), null);
 });
 
+test('readyAllHold: Ready for review for all\'s hold, its words and its one request', () => {
+  const ws = '/spaces/PROJ-12';
+  const cases = [
+    { name: 'two drafts', urls: [SHIP.api, SHIP.web], want: {
+      text: 'Marking 2 drafts ready for review', done: 'Marked 2 drafts ready for review', failed: 'Not all marked ready', also: 'api#12, web#30',
+      commit: { method: 'POST', url: '/api/prs/ready-all', body: { ws, prs: [{ repo: 'acme/api', number: 12 }, { repo: 'acme/web', number: 30 }] } } } },
+    { name: 'one draft, named', urls: [SHIP.lib], want: {
+      text: 'Marking lib#4 ready for review', done: 'Marked lib#4 ready for review', failed: 'Not marked ready', also: '',
+      commit: { method: 'POST', url: '/api/prs/ready-all', body: { ws, prs: [{ repo: 'acme/lib', number: 4 }] } } } },
+  ];
+  for (const c of cases) assert.deepStrictEqual(u.readyAllHold(c.urls, ws), c.want, c.name);
+});
+
 test('shipRow: CI mark, Draft / Open state, approved; readyBatch and mergeable', () => {
   const d = row(SHIP.api, { draft: true, checks: 'red', decision: 'REVIEW_REQUIRED' });
   assert.deepStrictEqual([d.ci.mark, d.state.label, d.approved, d.draft], ['✕', 'Draft', false, true]);
   assert.deepStrictEqual([row(SHIP.web, { checks: 'running' }).ci.mark, row(SHIP.web, { checks: '' }).ci.mark], ['◌', '–']);
   assert.deepStrictEqual(u.readyBatch(rowsOf({ lib: {}, api: { draft: true }, web: { draft: true } })), [SHIP.api, SHIP.web]);
-  assert.match(u.readyBatchText([SHIP.api]).text, /notifies the reviewers of api#12/);
+  assert.match(u.readyBatchText([SHIP.api]), /notifies the reviewers of api#12/);
   assert.ok(u.mergeable(rowsOf({ lib: {}, api: {}, web: { state: 'MERGED' } })));
   assert.ok(!u.mergeable(rowsOf({ lib: {}, api: { checks: 'running' } })));
   assert.ok(!u.mergeable(rowsOf({ lib: { decision: 'REVIEW_REQUIRED' } })));
@@ -690,7 +703,7 @@ test('waitsOn: one rule for ready to merge, Home\'s ladder\'s: approved with che
   ['', '', 'checks failing', 'checks still running', 'not approved yet', 'a draft', 'conflicts with its base', 'behind its base', 'not read from GitHub yet', 'closed', '']);
   const none = u.mergeState([merged, row({ ci: { key: 'none' } })]);
   assert.deepStrictEqual([none.key, none.lead, u.mergeActs('', [merged, row({ ci: { key: 'none' } })]).map(a => a.id)], ['ready', '1 of 2 merged · web#88 is left · approved, no checks: Merge in order is yours to press', ['merge-start']]);
-  assert.deepStrictEqual([u.mergeState([merged, row({ approved: false })]).lead, u.mergeActs('', [merged, row({ approved: false })])], ['1 of 2 merged · web#88 is left: not approved yet', []]);
+  assert.deepStrictEqual([u.mergeState([merged, row({ approved: false })]).lead, u.mergeActs('', [merged, row({ approved: false })]).map(x => [x.id, x.disabled])], ['1 of 2 merged · web#88 is left: not approved yet', [['merge-start', true]]]);
   assert.strictEqual(u.mergeState([row({ ref: 'api#2', ci: { key: 'red' } }), row({ approved: false }), row({ ref: 'lib#3' })]).lead, 'Merge in order waits on api#2: checks failing, and 1 more');
   const facts = { state: 'OPEN', checks: '', failing: [], mergeable: 'MERGEABLE', mergeState: 'CLEAN', reviewDecision: '', reviewers: [{ login: 'rev', state: 'APPROVED' }], reviewRequested: [], threads: { unresolved: 0, total: 0, authors: [] } };
   const ship = u.shipRow('https://github.com/acme/web/pull/88', facts);
@@ -782,7 +795,9 @@ test('the Merge tab: its action beside the sentence by run state, and the Jira m
   assert.deepStrictEqual(u.mergeActs('failed', [r(false)]).map(x => x.label), ['Try again', 'Send to the agent']);
   assert.deepStrictEqual(ids('done', [r(true)]), []);
   assert.deepStrictEqual(ids('', [r(true), r(true)]), [], 'all merged: nothing to merge');
-  assert.deepStrictEqual(ids('', [r(false)], { github: false }), []);
+  // disabled, not hidden, with why as its title (W116 #7)
+  assert.deepStrictEqual(u.mergeActs('', [r(false)], { github: false }).map(x => [x.id, x.disabled, x.tip]), [['merge-start', true, 'GitHub is off here: merging needs it']]);
+  assert.deepStrictEqual(u.mergeActs('', [r(true), r(false, false)]).map(x => [x.label, x.disabled, x.tip]), [['Merge 1 in order', true, 'Not yet: it waits on a#1: not read from GitHub yet']]);
   const wait = u.tailSteps({ done: false, key: 'K-1', status: 'Done', worktrees: 2, sandbox: 'sb1' });
   assert.deepStrictEqual(wait.map(x => [x.id, x.state, x.act]), [['jira', 'wait', ''], ['clean', 'wait', '']]);
   assert.strictEqual(wait[0].text, 'K-1 → Done when the last PR merges');
@@ -821,6 +836,70 @@ test('the Merge tab reads the server\'s ready-to-merge where the inbox lists the
   assert.strictEqual(u.serverHeld({ url, reasons: [{ code: 'stale-approval' }] }, null), 'stale approval');
   // merged is merged whatever the inbox last said
   assert.strictEqual(u.waitsOn(u.shipRow(url, { ...facts, state: 'MERGED' }, { inbox: { url, reasons: [{ code: 'checks-red' }] }, words })), '');
+});
+
+test('an inbox read before the PR\'s details, of a PR changed since, holds it only by what the details cannot say', () => {
+  const url = 'https://github.com/acme/api/pull/41', inboxAt = '2026-12-23T03:05:46Z';
+  const green = { url, state: 'OPEN', checks: 'green', reviewDecision: 'APPROVED', mergeState: 'CLEAN', draft: false, failing: [], fetchedAt: '2026-12-23T03:07:10Z' };
+  const running = { state: 'OPEN', checks: 'running', reviewDecision: 'APPROVED', mergeState: 'BLOCKED', draft: false };
+  const words = row => row.reasons.map(x => ({ code: x.code, text: { 'checks-running': 'checks still running', 'waiting-review': 'waiting on dana', unanswered: '1 unanswered (dee)', 'checks-red': 'checks failing' }[x.code] }));
+  const held = (codes, facts, row, at = inboxAt) => u.waitsOn(u.shipRow(url, row, { inbox: { url, ...facts, reasons: codes.map(code => ({ code })) }, inboxAt: at, words }));
+  for (const [label, codes, facts, row, at, want] of [
+    ['read while CI ran, the details green since: the CI it saw no longer holds', ['checks-running'], running, green, inboxAt, ''],
+    ['the old word for it, waiting for a review, neither', ['waiting-review'], running, green, inboxAt, ''],
+    ['red checks it saw are gone too once the details are green', ['checks-red'], { ...running, checks: 'red' }, green, inboxAt, ''],
+    ['details still running: the PR is as the inbox saw it, which stands', ['checks-running'], running, { ...green, ...running }, inboxAt, 'checks still running'],
+    ['waiting on a reviewer, nothing changed since: the inbox names who', ['waiting-review'], { ...running, checks: 'green', reviewDecision: 'REVIEW_REQUIRED', mergeState: 'BLOCKED' }, { ...green, reviewDecision: 'REVIEW_REQUIRED', mergeState: 'BLOCKED' }, inboxAt, 'waiting on dana'],
+    ['an unanswered thread still holds: the details cannot say it', ['unanswered'], running, green, inboxAt, '1 unanswered (dee)'],
+    ['read after the details: the inbox stands', ['checks-running'], running, green, '2026-12-23T03:08:00Z', 'checks still running'],
+    ['read at the same time: the inbox stands', ['checks-running'], running, green, green.fetchedAt, 'checks still running'],
+    ['no time on the inbox: it stands', ['checks-running'], running, green, '', 'checks still running'],
+    ['no time on the details: the inbox stands', ['checks-running'], running, { ...green, fetchedAt: '' }, inboxAt, 'checks still running'],
+  ]) assert.strictEqual(held(codes, facts, row, at), want, label);
+});
+
+// b8deep's holds walk: two approved green drafts showed Approved in the Merge tab, Merge 2 in order on,
+// as the server said ready-to-merge beside draft. A draft is held, whatever else the reasons say; Merge
+// stays, disabled, saying which are drafts, with Ready for review beside it marking just those.
+test('the Merge tab holds a draft: Draft on its row, Merge disabled naming the drafts, Ready for review beside it', () => {
+  const words = row => row.reasons.map(x => ({ code: x.code, text: { draft: 'draft', 'ready-to-merge': 'ready to merge' }[x.code] }));
+  const pr = (repo, n, { draft = true, merged = false } = {}) => {
+    const url = `https://github.com/acme/${repo}/pull/${n}`;
+    const row = { url, state: merged ? 'MERGED' : 'OPEN', draft, checks: 'SUCCESS', reviewDecision: 'APPROVED', failing: [], mergeable: 'MERGEABLE', mergeState: 'CLEAN' };
+    return u.shipRow(url, row, { inbox: { url, draft, reasons: [{ code: 'ready-to-merge' }, ...(draft ? [{ code: 'draft' }] : [])] }, words });
+  };
+  const api = pr('api', 41), web = pr('web', 88);
+  assert.deepStrictEqual([api, web].map(r => [r.ref, u.waitsOn(r), u.mergeChip(r).label, u.mergeChip(r).tone]), [['api#41', 'draft', 'Draft', 'draft'], ['web#88', 'draft', 'Draft', 'draft']]);
+  assert.deepStrictEqual(u.mergeActs('', [api, web]).map(x => [x.id, x.label, !!x.disabled, x.tip]), [
+    ['merge-ready', 'Ready for review', false, 'Marks api#41 and web#88 ready for review; GitHub notifies the reviewers'],
+    ['merge-start', 'Merge 2 in order', true, 'api#41 and web#88 are drafts']]);
+  assert.deepStrictEqual(u.readyBatch([api, web]), [api.url, web.url]);
+  // one draft left, the other approved and green (or merged already): it alone is named and marked
+  const ok = pr('web', 88, { draft: false }), done = pr('docs', 3, { draft: true, merged: true });
+  assert.deepStrictEqual(u.mergeActs('', [api, ok, done]).map(x => [x.id, !!x.disabled, x.tip]), [
+    ['merge-ready', false, 'Marks api#41 ready for review; GitHub notifies the reviewers'], ['merge-start', true, 'api#41 is a draft']]);
+  assert.deepStrictEqual(u.readyBatch([api, ok, done]), [api.url]);
+  // the server's draft holds the PR even when its own row has not said so yet
+  const late = u.shipRow(api.url, { url: api.url, state: 'OPEN', checks: 'SUCCESS', reviewDecision: 'APPROVED', failing: [] }, { inbox: { url: api.url, reasons: [{ code: 'ready-to-merge' }, { code: 'draft' }] }, words });
+  assert.deepStrictEqual([u.waitsOn(late), u.readyBatch([late, ok])], ['draft', [api.url]]);
+  // GitHub off says so first; none a draft and all ready: Merge alone, on
+  assert.deepStrictEqual(u.mergeActs('', [api], { github: false }).map(x => [x.id, x.tip]), [['merge-start', 'GitHub is off here: merging needs it']]);
+  assert.deepStrictEqual(u.mergeActs('', [ok]).map(x => [x.id, !!x.disabled]), [['merge-start', false]]);
+});
+
+// fable-loading on mgd2: a closed draft is neither named nor marked (GitHub refuses it)
+test('Ready for review leaves a closed draft out, and Merge does not name it', () => {
+  const pr = (ref, key) => ({ url: `https://github.com/acme/${ref.replace('#', '/pull/')}`, ref, merged: false, draft: true, state: { key, label: key }, ci: { key: 'ok' }, read: true, held: 'draft' });
+  const api = pr('api#41', 'draft'), closed = pr('lib#4', 'closed');
+  assert.deepStrictEqual([u.readyBatch([api, closed]), u.mergeActs('', [api, closed])[1].tip], [[api.url], 'api#41 is a draft']);
+});
+
+// fable-loading on mgd2: a draft is its flag, whatever words the server's draft reason comes in
+test('a PR the server holds as a draft is one, whatever the words of its reason', () => {
+  const url = 'https://github.com/acme/api/pull/41';
+  const worded = u.shipRow(url, { url, state: 'OPEN', checks: 'SUCCESS', reviewDecision: 'APPROVED', failing: [] },
+    { inbox: { url, reasons: [{ code: 'draft' }] }, words: () => [{ code: 'draft', text: 'Draft PR' }] });
+  assert.deepStrictEqual([worded.draft, u.readyBatch([worded]), u.mergeActs('', [worded])[1].tip], [true, [url], 'api#41 is a draft']);
 });
 
 test('a PR\'s one word in the Merge tab says what holds it, never a bare Open', () => {
@@ -888,4 +967,16 @@ test('pushing asks first, each repo with the commits it sends, five then the res
       { title: 'Push api to GitHub?', text: 'api · 3 commits\n\nCI runs again; the reviewers see the new commits.', ok: 'Push' }],
   ];
   for (const [name, rows, want] of cases) assert.deepStrictEqual(u.pushConfirm(rows), want, name);
+});
+
+test('fbShared: what every row of a PR shares is said once on its head line, not on each row (Z6-29)', () => {
+  const it = (id, author) => ({ id, author });
+  const sent = new Map([['a', { n: 1 }], ['b', { n: 1 }], ['c', { n: 2 }], ['q', { n: 3, queued: true }]]);
+  for (const [name, items, want] of [
+    ['two rows sent in round 1 by lee', [it('a', 'lee'), it('b', 'lee')], { round: 'Sent in round 1', author: 'lee' }],
+    ['rounds differ, the author shared', [it('a', 'lee'), it('c', 'lee')], { round: '', author: 'lee' }],
+    ['one not sent', [it('a', 'lee'), it('x', 'kim')], { round: '', author: '' }],
+    ['queued is no round sent yet', [it('q', 'lee'), it('q', 'lee')], { round: '', author: 'lee' }],
+    ['a single row keeps its own', [it('a', 'lee')], { round: '', author: '' }],
+  ]) assert.deepStrictEqual(u.fbShared(items, sent), want, name);
 });

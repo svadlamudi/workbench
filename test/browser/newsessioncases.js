@@ -3,14 +3,14 @@
 // Session opens with Auto picked on both sides, whatever was picked before, each stop's tip the
 // profile's text; a click picks a stop, the arrow keys move along the stops without wrapping and Home
 // and End go to the ends, the stop picked the one Tab reaches, its focus ring showing; a pick other
-// than Auto makes a click beside the dialog ask in the confirmation dialog before it drops what was
-// picked, Cancel keeping it and Discard dropping it; a press beside New Ticket Session or Start Ticket
-// Session with something typed leaves the keyboard in the field typed in, which Cancel gives it back
-// to, Esc reaching the dialog again; the session's request carries the level picked,
+// than Auto makes a click beside the dialog take it away at once, asking nothing, its Undo bringing it
+// back as it was; a press beside New Ticket Session or Start Ticket Session with something typed
+// does the same, the Undo giving the keyboard back to the field typed in, Esc reaching the dialog
+// again; the session's request carries the level picked,
 // Auto none, on the Jira ticket side (POST /api/sessions/ticket) and the No ticket side (POST
 // /api/sessions/local); the hint's tip says the line the first message gets; the
 // Agent tab's fill picks its stop; Start Ticket Session has the row too, a pick other than Auto making
-// a click beside it ask, its level going to POST /api/jira/start; the starts the Agent tab's cards
+// a click beside it go with an Undo, its level going to POST /api/jira/start; the starts the Agent tab's cards
 // apply (CB.dash.startSession and createItem) send the level to each route, Auto none; and a start
 // whose session died opens New Ticket Session filled in with its options, which Replace sends; a drop
 // of a no-ticket item waiting in To Do on a working lane only moves it there, opening no dialog and
@@ -20,7 +20,7 @@
 // Model and Effort, Plan's stops and tips as Review's, Planner's effort a slider disabled at default
 // while the session plans, running default then the planner's efforts, named beside it and in its
 // aria-valuetext, a switch of planner clamping it (ultra to Fable's max), the session resetting it;
-// each dialog opening on the defaults, a pick asking before a click beside drops it; the options in
+// each dialog opening on the defaults, a pick making a click beside go with an Undo; the options in
 // the hint's tip and in each start's request, the Agent tab's fill and a brief's options filling the
 // rows. It
 // writes {cases: [{label, ok, got, want}], error} into #out.
@@ -40,16 +40,11 @@
     tabbable: stops().filter(b => b.tabIndex === 0).map(b => b.dataset.review), focused: document.activeElement && document.activeElement.dataset.review || '' });
   const key = name => group().dispatchEvent(new KeyboardEvent('keydown', { key: name, bubbles: true, cancelable: true }));
   const posted = path => POSTS.filter(p => p.path === path).map(p => p.body);
-  // answer waits for the confirmation dialog (CB.confirm) and takes its action, or Cancel, answering
-  // the question it showed.
-  async function answer(yes) {
-    await until(() => CB.confirm.showing());
-    const q = CB.confirm.showing();
-    $(yes ? '.cf-dialog .cf-ok' : '.cf-dialog .cf-cancel').click();
-    await until(() => !CB.confirm.showing());
-    return q;
-  }
-  const DISCARD = { title: 'Discard this ticket session?', text: 'What you typed is lost.', ok: 'Discard', cancel: 'Cancel', danger: true };
+  // ASIDE is what a session dialog says as a click beside it or Esc takes it away with what was typed
+  // (CB.modal.aside), asking nothing; undoAside runs that Undo, which brings it back as it was
+  const ASIDE = 'Closed the ticket session: what you typed is dropped';
+  const asides = () => NOTES.filter(n => n.kind === 'undo' && n.text === ASIDE).length;
+  const undoAside = async () => { TOAST_ACTS.filter(a => a.label === 'Undo' && a.text === ASIDE).pop().run(); await sleep(0); };
 
   async function open(prefill = '', fill = null) {
     CB.dash.newTicketSession(prefill, fill);
@@ -108,23 +103,24 @@
     close();
   }
 
-  // ---- dirty: a pick other than Auto asks before a click beside the dialog drops it; Auto does not
+  // ---- dirty: with a pick other than Auto, a click beside the dialog takes it away at once with an
+  // Undo, asking nothing; on Auto it just closes
   async function dirty() {
     await open();
     ASKED.length = 0;
+    const was = asides();
     stops()[3].click();
     $('#modalBack').click();
-    const told = await answer(false);
-    check('with High picked, a click beside the dialog asks first, and stays when told no', [told, !!dialog(), picked().checked], [DISCARD, true, ['high']]);
+    check('with High picked, a click beside the dialog closes it at once with an Undo, asking nothing', [asides() - was, !!dialog(), ASKED.length], [1, false, 0]);
+    await undoAside();
+    check('its Undo brings it back as it was, High picked', [!!dialog(), picked().checked], [true, ['high']]);
     key('Home');
     $('#modalBack').click();
-    check('back on Auto, a click beside it closes it at once', [ASKED.length, !!dialog()], [1, false]);
+    check('back on Auto, a click beside it closes it at once, with no Undo', [asides() - was, !!dialog()], [1, false]);
     await open();
     stops()[1].click();
     dialog().dispatchEvent(new KeyboardEvent('keydown', { key: 'Escape', bubbles: true }));
-    check('Esc with Light picked asks too, the dialog staying until it is answered', [await answer(true), ASKED.length], [DISCARD, 2]);
-    await until(() => !dialog());
-    check('Discard closes it', !!dialog(), false);
+    check('Esc with Light picked closes it at once too, with an Undo, asking nothing', [asides() - was, !!dialog(), ASKED.length], [2, false, 0]);
   }
 
   // press presses the mouse on el and lets it go, a click; a press the page leaves be takes the keyboard
@@ -156,21 +152,20 @@
     tk.focus();
     document.execCommand('insertText', false, 'PROJ-12');
     press($('#modalBack'));
-    check('typed in New ticket workspace, a press beside it asks first; Cancel gives the keyboard back to the field',
-      [await answer(false), !!dialog(), document.activeElement === tk], [DISCARD, true, true]);
+    check('typed in New ticket workspace, a press beside it closes it at once, asking nothing', [!!dialog(), !!CB.confirm.showing()], [false, false]);
+    await undoAside();
+    check('its Undo brings it back with what was typed, the keyboard in the field', [!!dialog(), tk.value, document.activeElement === tk], [true, 'PROJ-12', true]);
     esc();
-    const again = await until(() => CB.confirm.showing(), 2000);
-    check('Esc then reaches the dialog, which asks again', again, true);
-    if (again) await answer(true); else close();
-    await until(() => !dialog());
+    check('Esc then reaches the dialog, which closes', !!dialog(), false);
     CB.dash.start('PROJ-9');
     await until(() => $('.modal.dash-start'));
     const m = $('.modal.dash-start'), extra = $('.extra', m);
     extra.focus();
     document.execCommand('insertText', false, 'Only the copy.');
     press($('#modalBack'));
-    check('typed in Start Ticket Session, a press beside it asks first; Cancel gives the keyboard back to the field',
-      [await answer(false), m.isConnected, document.activeElement === extra], [DISCARD, true, true]);
+    check('typed in Start Ticket Session, a press beside it closes it at once, asking nothing', [m.isConnected, !!CB.confirm.showing()], [false, false]);
+    await undoAside();
+    check('its Undo brings it back with what was typed, the keyboard in the field', [m.isConnected, extra.value, document.activeElement === extra], [true, 'Only the copy.', true]);
     esc();
     check('Esc then reaches the dialog, which closes', m.isConnected, false);
     if (m.isConnected) $('.btn.cancel', m).click();
@@ -232,7 +227,9 @@
     m = $('.modal.dash-start');
     $('.dn-review [data-review="high"]', m).click();
     $('#modalBack').click();
-    check('with High picked, a click beside it asks first, and stays when told no', [await answer(false), !!$('.modal.dash-start')], [DISCARD, true]);
+    check('with High picked, a click beside it closes it at once with an Undo', [!!$('.modal.dash-start'), !!CB.confirm.showing()], [false, false]);
+    await undoAside();
+    check('its Undo brings it back, High picked', [!!$('.modal.dash-start'), $('.dn-review [aria-checked="true"]', m).dataset.review], [true, 'high']);
     POSTS.length = 0;
     $('.ok', m).click();
     await until(() => posted('jira/start').length);
@@ -418,9 +415,9 @@
 
     await open();
     $('[data-planner="codex"]', dialog()).click();
+    const before = asides();
     $('#modalBack').click();
-    check('with a planner picked, a click beside the dialog asks first', [await answer(true), ASKED.length > 0], [DISCARD, true]);
-    await until(() => !dialog());
+    check('with a planner picked, a click beside the dialog closes it at once with an Undo', [asides() - before, !!dialog()], [1, false]);
   }
 
   async function planFill() {
@@ -436,7 +433,9 @@
     check('Start Ticket Session has the rows, on the defaults', planState(m), { plan: 'auto', planner: 'session', effort: off });
     $('.dn-plan [data-plan="max"]', m).click();
     $('#modalBack').click();
-    check('a plan effort picked there asks before a click beside drops it', [await answer(false), m.isConnected], [DISCARD, true]);
+    check('a plan effort picked there: a click beside takes it away with an Undo', m.isConnected, false);
+    await undoAside();
+    check('its Undo brings it back with the effort picked', [m.isConnected, planState(m).plan], [true, 'max']);
     $('.dn-planner [data-planner="fable"]', m).click();
     POSTS.length = 0;
     $('.ok', m).click();

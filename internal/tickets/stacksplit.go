@@ -20,6 +20,7 @@ import (
 	"strings"
 	"sync"
 
+	"github.com/svadlamudi/workbench/internal/activity"
 	"github.com/svadlamudi/workbench/internal/agentrun"
 	"github.com/svadlamudi/workbench/internal/askspace"
 	"github.com/svadlamudi/workbench/internal/fsx"
@@ -62,8 +63,10 @@ import (
 //  4. the group's folder goes once only its go.work and go.work.sum are left, and the stack's once
 //     empty; discovery makes the target a workspace.
 //
-// The answer is {key, path, project, moved, ledger, notes, created?}; a move that failed answers the
-// same with error, 502. A refusal after create made the issue names its key, created true.
+// Every refusal above is answered at once, in the form; then the route answers 202 {job}, and steps 1
+// to 4 run as a job (stacksplitjob.go). The job's result is {key, path, project, moved, ledger, notes,
+// created?}; a move that failed ends it failed with the same and error. A refusal after create made
+// the issue names its key, created true.
 
 var (
 	// stackSplitNtKeyRe is a no-ticket item's key a split takes.
@@ -83,7 +86,8 @@ func registerStackSplit(s *serverpkg.Server, mux *http.ServeMux) {
 	if !s.TerminalsAllowed() {
 		return
 	}
-	sp := &stackSplits{s: s, spaces: askspace.NewAskspaces(s)}
+	sp := &stackSplits{s: s, spaces: askspace.NewAskspaces(s), jobs: activity.JobsOf(s)}
+	sp.jobs.Kind(splitJobName, activity.JobKind{Again: sp.again})
 	mux.HandleFunc("POST /api/stacks/split", sp.spaces.Handle(sp.handleSplit))
 }
 
@@ -92,6 +96,7 @@ func registerStackSplit(s *serverpkg.Server, mux *http.ServeMux) {
 type stackSplits struct {
 	s      *serverpkg.Server
 	spaces *askspace.Askspaces
+	jobs   *activity.Jobs
 }
 
 type stackSplitRequest struct {
@@ -150,73 +155,147 @@ func (sp *stackSplits) handleSplit(w http.ResponseWriter, r *http.Request) {
 		writes.WriteFailure(w, http.StatusBadRequest, "", err)
 		return
 	}
+	rec, no := sp.start(context.WithoutCancel(r.Context()), o, in)
+	if no != nil {
+		no.write(w)
+		return
+	}
+	httpx.WriteJSONCode(w, http.StatusAccepted, map[string]any{"job": rec})
+}
+
+// splitRefusal is a split refused before anything moved, as the dialog shows it: its status and
+// either a refusal naming what stands in the way (body) or a failure's words (err).
+type splitRefusal struct {
+	code int
+	err  error
+	body *stackSplitRefused
+}
+
+func (no *splitRefusal) Error() string {
+	if no.body != nil {
+		return no.body.Error
+	}
+	return no.err.Error()
+}
+
+func (no *splitRefusal) write(w http.ResponseWriter) {
+	if no.body != nil {
+		httpx.WriteJSONCode(w, no.code, *no.body)
+		return
+	}
+	writes.WriteFailure(w, no.code, "", no.err)
+}
+
+// start checks a split and starts it as a job (stack.split): everything that refuses it is checked
+// first, holding the group and the key for the job's while, and the Jira issue a create asks for is
+// made here, so that a refusal after it can name the key in the form; then the job ends the terminals
+// inside the group, finds the PRs and moves the worktrees (split). Its request is kept resolved (the
+// key, never create), so that Retry does not make a second issue.
+func (sp *stackSplits) start(ctx context.Context, o *TicketOps, in stackSplitRequest) (activity.Record, *splitRefusal) {
+	p, terminals, runs, release, no := sp.prepare(ctx, o, in)
+	if no != nil {
+		return activity.Record{}, no
+	}
+	rec, _, err := sp.jobs.Start(activity.Spec{
+		Name: splitJobName, Key: p.key, Place: &activity.Place{View: "stack", Ref: p.groupPath}, Text: splitWhat(p), Usually: splitUsually,
+		Go:      &activity.Go{Label: "Open workspace", View: "workspace", Args: splitArgs(p.target)},
+		Request: &activity.Request{Method: http.MethodPost, URL: "/api/stacks/split", Body: splitKept(in, p)},
+	}, sp.runFor(o, p, terminals, runs, release))
+	if err != nil {
+		release()
+		return activity.Record{}, &splitRefusal{code: http.StatusConflict, err: err}
+	}
+	return rec, nil
+}
+
+// prepare is a split's checks, in the order they refuse it, and the claims on its group and key that
+// release lets go of.
+func (sp *stackSplits) prepare(ctx context.Context, o *TicketOps, in stackSplitRequest) (p *stackSplit, terminals, runs []string, release func(), no *splitRefusal) {
 	p, code, err := sp.check(in)
 	if err != nil {
-		writes.WriteFailure(w, code, "", err)
-		return
+		return nil, nil, nil, nil, &splitRefusal{code: code, err: err}
 	}
-	ctx := context.WithoutCancel(r.Context())
-	if !sp.spaces.Claim("stack-split\x00" + p.groupPath) {
-		writes.WriteFailure(w, http.StatusConflict, "", fmt.Errorf("%s's stack group %s is being split already", p.parentKey, p.group))
-		return
+	group := "stack-split\x00" + p.groupPath
+	if !sp.spaces.Claim(group) {
+		return nil, nil, nil, nil, &splitRefusal{code: http.StatusConflict, err: fmt.Errorf("%s's stack group %s is being split already", p.parentKey, p.group)}
 	}
-	defer sp.spaces.Release("stack-split\x00" + p.groupPath)
+	held := []string{group}
+	release = func() {
+		for _, c := range held {
+			sp.spaces.Release(c)
+		}
+	}
+	fail := func(no *splitRefusal) (*stackSplit, []string, []string, func(), *splitRefusal) {
+		release()
+		return nil, nil, nil, nil, no
+	}
+	refused := func(code int, refusal stackSplitRefused) *splitRefusal {
+		refusal.Key, refusal.Created = p.key, p.created
+		return &splitRefusal{code: code, body: &refusal}
+	}
 	if code, err := sp.inspect(ctx, p); err != nil {
-		writes.WriteFailure(w, code, "", err)
-		return
+		return fail(&splitRefusal{code: code, err: err})
 	}
 	if p.parent, err = sp.entry(o, p.parentKey); err != nil {
-		writes.WriteFailure(w, http.StatusConflict, "", err)
-		return
+		return fail(&splitRefusal{code: http.StatusConflict, err: err})
 	}
-	terminals, runs, err := sp.busy(o, p.groupPath)
-	if err != nil {
-		writes.WriteFailure(w, http.StatusBadGateway, "", fmt.Errorf("cannot list the terminals: %w", err))
-		return
+	if terminals, runs, err = sp.busy(o, p.groupPath); err != nil {
+		return fail(&splitRefusal{code: http.StatusBadGateway, err: fmt.Errorf("cannot list the terminals: %w", err)})
 	}
 	if (len(terminals) > 0 || len(runs) > 0) && !in.Force {
-		httpx.WriteJSONCode(w, http.StatusConflict, stackSplitRefused{Busy: true, Terminals: terminals, Runs: runs,
-			Error: fmt.Sprintf("%s is in use: %s", p.group, strings.Join(append(slices.Clone(terminals), runs...), ", "))})
-		return
+		return fail(&splitRefusal{code: http.StatusConflict, body: &stackSplitRefused{Busy: true, Terminals: terminals, Runs: runs,
+			Error: fmt.Sprintf("%s is in use: %s", p.group, strings.Join(append(slices.Clone(terminals), runs...), ", "))}})
 	}
 	if in.Create != nil {
 		c, code, err := o.Jira.CreateIssue(ctx, *in.Create)
 		if err != nil {
-			writes.WriteFailure(w, code, "", err)
-			return
+			return fail(&splitRefusal{code: code, err: err})
 		}
 		p.key, p.title, p.jiraURL, p.created = c.Key, cmp.Or(p.title, c.Summary), c.URL, true
 	} else if keys.JiraKeyRe.MatchString(p.key) {
 		p.jiraURL = sp.jiraURL(o, p.key)
 	}
-	if !sp.spaces.Claim("stack-split-key\x00" + p.key) {
-		sp.refuse(w, http.StatusConflict, p, stackSplitRefused{Error: fmt.Sprintf("a stack group is being split into %s already", p.key)})
-		return
+	key := "stack-split-key\x00" + p.key
+	if !sp.spaces.Claim(key) {
+		return fail(refused(http.StatusConflict, stackSplitRefused{Error: fmt.Sprintf("a stack group is being split into %s already", p.key)}))
 	}
-	defer sp.spaces.Release("stack-split-key\x00" + p.key)
+	held = append(held, key)
 	if code, refusal := sp.target(o, p); code != 0 {
-		sp.refuse(w, code, p, refusal)
-		return
+		return fail(refused(code, refusal))
 	}
-	ans := stackSplitAnswer{Key: p.key, Path: p.target, Moved: []string{}, Notes: []string{}, Created: p.created}
-	if len(terminals) > 0 {
-		var res tickettool.CleanResult
-		if !o.KillNamed(terminals, &res) {
-			sp.refuse(w, http.StatusBadGateway, p, stackSplitRefused{Error: fmt.Sprintf("cannot end the terminals in %s: %s", p.group, res.Steps[len(res.Steps)-1].Output)})
-			return
+	return p, terminals, runs, release, nil
+}
+
+// runFor is a checked split's job: the terminals inside the group ended (force), the PRs found and
+// the worktrees moved; its answer, as the route answered it before it was a job, is the record's
+// result. A move that failed fails the job with what moved already. The group and key are let go of
+// at its end.
+func (sp *stackSplits) runFor(o *TicketOps, p *stackSplit, terminals, runs []string, release func()) activity.RunFunc {
+	return func(ctx context.Context, j *activity.Run) (activity.Result, error) {
+		defer release()
+		ctx = context.WithoutCancel(ctx) // a split is not stopped halfway: a worktree half moved is worse than one moved
+		ans := stackSplitAnswer{Key: p.key, Path: p.target, Moved: []string{}, Notes: []string{}, Created: p.created}
+		if len(terminals) > 0 {
+			j.Step("ending the terminals inside it")
+			var res tickettool.CleanResult
+			if !o.KillNamed(terminals, &res) {
+				ans.Error = fmt.Sprintf("cannot end the terminals in %s: %s", p.group, res.Steps[len(res.Steps)-1].Output)
+				return splitResult(p, ans), errors.New(ans.Error)
+			}
+			ans.Notes = append(ans.Notes, "ended the terminals "+strings.Join(terminals, ", "))
 		}
-		ans.Notes = append(ans.Notes, "ended the terminals "+strings.Join(terminals, ", "))
+		if len(runs) > 0 {
+			ans.Notes = append(ans.Notes, "left running: "+strings.Join(runs, ", "))
+		}
+		j.Step("looking up the PRs")
+		ans.Notes = append(ans.Notes, sp.findPRs(ctx, o, p)...)
+		j.Step("moving the worktrees")
+		sp.split(ctx, o, p, &ans)
+		if ans.Error != "" {
+			return splitResult(p, ans), errors.New(ans.Error)
+		}
+		return splitResult(p, ans), nil
 	}
-	if len(runs) > 0 {
-		ans.Notes = append(ans.Notes, "left running: "+strings.Join(runs, ", "))
-	}
-	ans.Notes = append(ans.Notes, sp.findPRs(ctx, o, p)...)
-	sp.split(ctx, o, p, &ans)
-	if ans.Error != "" {
-		httpx.WriteJSONCode(w, http.StatusBadGateway, ans)
-		return
-	}
-	httpx.WriteJSON(w, ans)
 }
 
 // check reads a request: the key or the issue to create, the title, and the group of the stack ws
@@ -312,12 +391,6 @@ func (sp *stackSplits) inspect(ctx context.Context, p *stackSplit) (int, error) 
 		r.commit, _ = tickettool.GitRead(ctx, r.worktree, "rev-parse", "HEAD")
 	}
 	return 0, nil
-}
-
-// refuse answers a refusal of a split whose key is known, saying whether the split made its issue.
-func (sp *stackSplits) refuse(w http.ResponseWriter, code int, p *stackSplit, refusal stackSplitRefused) {
-	refusal.Key, refusal.Created = p.key, p.created
-	httpx.WriteJSONCode(w, code, refusal)
 }
 
 // target checks the key's folder and ledger entry against the group's repos, reading the key's ledger

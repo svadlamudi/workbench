@@ -2,7 +2,7 @@
 // remoteutil.js: pure helpers of the status bar's Remote Control item (remote.js), which shows the
 // state of the `claude remote-control` server Workbench keeps running (GET /api/remote-control):
 // what the item reads (view), the lines atop its menu (headLines) and the question before a restart
-// (restartQuestion), with the permission mode it runs in and where that comes from (modeLine). No DOM, so the node tests load it; the browser sees it as the global remoteutil.
+// (restartWords), with the permission mode it runs in and where that comes from (modeLine). No DOM, so the node tests load it; the browser sees it as the global remoteutil.
 
 const remoteutil = (() => {
   const str = v => (v == null ? '' : String(v));
@@ -53,15 +53,15 @@ const remoteutil = (() => {
     return lines;
   }
 
-  // restartQuestion is what the restart asks first: it ends the sessions running through the server.
-  function restartQuestion(st) {
+  // restartWords are the restart's hold (CB.notify): what it ends, the sessions running through the
+  // server, as its second line.
+  function restartWords(st) {
     const n = Number(st && st.sessions) || 0;
-    return { title: 'Restart Remote Control?',
-      text: n ? `It ends the ${plural(n, 'session')} running through it, here and on claude.ai/code.` : 'claude.ai/code and the Claude app lose it until it is back.',
-      ok: 'Restart', danger: n > 0 };
+    return { text: 'Restarting Remote Control', done: 'Remote Control restarted', failed: 'Not restarted', undone: 'Remote Control keeps running',
+      also: n ? `It ends the ${plural(n, 'session')} running through it, here and on claude.ai/code.` : 'claude.ai/code and the Claude app lose it until it is back.' };
   }
 
-  return { view, modeLine, pendingLine, headLines, restartQuestion };
+  return { view, modeLine, pendingLine, headLines, restartWords };
 })();
 
 if (typeof module !== 'undefined') module.exports = remoteutil;

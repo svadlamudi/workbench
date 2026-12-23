@@ -26,6 +26,7 @@ import (
 	"unicode"
 	"unicode/utf8"
 
+	"github.com/svadlamudi/workbench/internal/activity"
 	"github.com/svadlamudi/workbench/internal/agentrun"
 	"github.com/svadlamudi/workbench/internal/askspace"
 	"github.com/svadlamudi/workbench/internal/fsx"
@@ -119,6 +120,8 @@ func registerTaskspaces(s *serverpkg.Server, mux *http.ServeMux) {
 		return
 	}
 	ts := newTaskspaces(s, mux)
+	ts.jobs = activity.JobsOf(s)
+	ts.jobs.Kind(taskJobName, ts.taskKind())
 	mux.HandleFunc("POST /api/taskspaces", ts.handle(ts.handleStart))
 	mux.HandleFunc("GET /api/taskspaces", ts.handle(ts.handleList))
 	mux.HandleFunc("GET /api/taskspaces/repos", ts.handle(ts.handleRepos))
@@ -130,6 +133,8 @@ type taskspaces struct {
 	routes http.Handler     // the server's routes, through which the task list and the no-ticket item are reached
 	clones func() []string  // the main clones a Code task may name; nil when unknown
 	now    func() time.Time // the time a task's work starts
+
+	jobs *activity.Jobs // the server's job runner: the dialog's start runs on it (taskjob.go)
 
 	mu   sync.Mutex
 	busy map[string]bool // "<day> <task id>": the tasks whose work is being started
@@ -169,6 +174,7 @@ type taskspaceRequest struct {
 	Repos        []string `json:"repos"`
 	Cols         int      `json:"cols"` // the size a Code task's session starts with, as POST /api/sessions/local takes it
 	Rows         int      `json:"rows"`
+	Job          bool     `json:"job,omitempty"` // start it as a job, answered 202 {job} once the task is checked (taskjob.go)
 }
 
 // taskspaceAnswer is what POST /api/taskspaces answers.
@@ -247,48 +253,70 @@ func (ts *taskspaces) handleStart(w http.ResponseWriter, r *http.Request) {
 		taskspaceFail(w, http.StatusBadRequest, err)
 		return
 	}
-	claim := in.Day + " " + in.ID
+	if in.Job && ts.jobs != nil {
+		ts.startJob(w, r, in)
+		return
+	}
+	claim := taskClaim(in)
 	if !ts.claim(claim) {
-		taskspaceFail(w, http.StatusConflict, errors.New("the work on this task is being started"))
+		taskspaceFail(w, http.StatusConflict, errBeingStarted)
 		return
 	}
 	defer ts.release(claim)
-	list, code, err := ts.taskList(r.Context(), in.Day)
+	task, ok := ts.taskOf(r.Context(), w, in)
+	if !ok {
+		return
+	}
+	ts.begin(r.Context(), w, in, task)
+}
+
+var errBeingStarted = errors.New("the work on this task is being started")
+
+func taskClaim(in taskspaceRequest) string { return in.Day + " " + in.ID }
+
+// taskOf is the task a start is for, once it can start: else false, once w says why not.
+func (ts *taskspaces) taskOf(ctx context.Context, w http.ResponseWriter, in taskspaceRequest) (taskspaceTask, bool) {
+	list, code, err := ts.taskList(ctx, in.Day)
 	if err != nil {
 		taskspaceFail(w, code, err)
-		return
+		return taskspaceTask{}, false
 	}
 	if list.ReadOnly {
 		taskspaceFail(w, http.StatusBadRequest, fmt.Errorf("only today's list can change, not that of %s", in.Day))
-		return
+		return taskspaceTask{}, false
 	}
 	i := slices.IndexFunc(list.Items, func(t taskspaceTask) bool { return t.ID == in.ID })
 	if i < 0 {
 		taskspaceFail(w, http.StatusNotFound, fmt.Errorf("the list of %s has no task %s", in.Day, in.ID))
-		return
+		return taskspaceTask{}, false
 	}
 	task := list.Items[i]
 	if task.work().Kind != "" {
 		httpx.WriteJSONCode(w, http.StatusConflict, map[string]any{"error": "the task has work already", "work": task.Work})
-		return
+		return taskspaceTask{}, false
 	}
+	return task, true
+}
+
+// begin starts a checked task's work: a Code task's item, else its task space.
+func (ts *taskspaces) begin(ctx context.Context, w http.ResponseWriter, in taskspaceRequest, task taskspaceTask) {
 	if in.Kind == taskspaceCode {
-		ts.startItem(w, r, in, task)
+		ts.startItem(ctx, w, in, task)
 		return
 	}
-	ts.startSpace(w, r, in, task)
+	ts.startSpace(ctx, w, in, task)
 }
 
 // startItem makes a Code task's no-ticket item through POST /api/sessions/local's handler, which
 // also starts its session, and gives the task its work.
-func (ts *taskspaces) startItem(w http.ResponseWriter, r *http.Request, in taskspaceRequest, task taskspaceTask) {
+func (ts *taskspaces) startItem(ctx context.Context, w http.ResponseWriter, in taskspaceRequest, task taskspaceTask) {
 	started := ts.now()
 	body := map[string]any{"title": in.Title, "acs": taskspaceCriteria(in.Instructions), "guidance": taskspaceGuidance(in, ts.storedFiles(task)),
 		"model": in.Model, "effort": in.Effort, "start": true}
 	if in.Cols > 0 && in.Rows > 0 {
 		body["cols"], body["rows"] = in.Cols, in.Rows
 	}
-	rep := ts.call(r.Context(), http.MethodPost, "/api/sessions/local", body)
+	rep := ts.call(ctx, http.MethodPost, "/api/sessions/local", body)
 	switch {
 	case rep.code == http.StatusBadRequest:
 		taskspaceFail(w, http.StatusBadRequest, errors.New(rep.problem()))
@@ -304,7 +332,7 @@ func (ts *taskspaces) startItem(w http.ResponseWriter, r *http.Request, in tasks
 	}
 	answer := taskspaceAnswer{Kind: taskspaceCode, Key: item.Key, Workspace: item.Workspace, Name: item.Name}
 	work := taskspaceWork{Kind: taskspaceCode, Key: item.Key, Started: timex.RFC3339(started)}
-	day, err := ts.setWork(context.WithoutCancel(r.Context()), in.Day, in.ID, work)
+	day, err := ts.setWork(context.WithoutCancel(ctx), in.Day, in.ID, work)
 	if err != nil {
 		answer.Error = "the task could not take it: " + err.Error()
 		httpx.WriteJSONCode(w, http.StatusBadGateway, answer)
@@ -321,7 +349,7 @@ func (ts *taskspaces) startItem(w http.ResponseWriter, r *http.Request, in tasks
 
 // startSpace makes a Research or Other task's task space, gives the task its work and has discovery
 // make the folder a project at once, for the page to open.
-func (ts *taskspaces) startSpace(w http.ResponseWriter, r *http.Request, in taskspaceRequest, task taskspaceTask) {
+func (ts *taskspaces) startSpace(ctx context.Context, w http.ResponseWriter, in taskspaceRequest, task taskspaceTask) {
 	started := ts.now()
 	spaces := ts.s.Cfg.EffectiveSpacesDir()
 	if !filepath.IsAbs(spaces) || !fsx.IsDir(spaces) {
@@ -339,7 +367,7 @@ func (ts *taskspaces) startSpace(w http.ResponseWriter, r *http.Request, in task
 		return
 	}
 	work := taskspaceWork{Kind: in.Kind, Path: path, Started: timex.RFC3339(started)}
-	day, err := ts.setWork(context.WithoutCancel(r.Context()), in.Day, in.ID, work)
+	day, err := ts.setWork(context.WithoutCancel(ctx), in.Day, in.ID, work)
 	if err != nil {
 		taskspaceRemove(path)
 		taskspaceFail(w, http.StatusBadGateway, fmt.Errorf("the task could not take its task space, which is gone again: %w", err))

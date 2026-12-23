@@ -61,7 +61,7 @@ func init() {
 }
 
 // DraftsBySrv holds each server's drafts, which a ticket's clean takes those of its space from.
-var DraftsBySrv sync.Map // *server -> *drafts
+var DraftsBySrv PerServer // *server -> *drafts
 
 // registerDrafts adds the draft routes where editing is allowed (they take what PUT /api/file
 // takes) and the server has a config file, whose directory keeps the drafts.

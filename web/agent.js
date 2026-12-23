@@ -501,17 +501,20 @@
     openConv('');
   }
 
-  // remove deletes a chat once confirmed; a second Delete of it meanwhile does nothing.
+  // remove deletes a chat: a hold (CB.notify.hold), as its messages go for good, so it goes from
+  // Workbench at 0 and its Undo keeps the chat; a second Delete of it meanwhile does nothing.
   const removing = new Set();
   async function remove(id) {
     if (removing.has(id)) return;
     const s = convs.get(id) || (here() && here().list.find(x => x.id === id));
     removing.add(id);
     try {
-      if (!(await CB.confirm({ title: `Delete the chat “${agentutil.titleOf(s)}”?`, text: `Its messages go for good${s && s.running ? ', and its answer stops' : ''}.`,
-        ok: 'Delete', danger: true }))) return;
-      const r = await request('POST', 'agent/delete', { id }).catch(failed);
-      if (!r.ok && r.status !== 404) { toast('Cannot delete the chat: ' + wtutil.errorText(r)); return; }
+      const title = agentutil.titleOf(s);
+      const o = await CB.notify.hold({ text: `Deleting the chat “${title}”`, failed: 'Not deleted', done: `Deleted the chat “${title}”`, also: s && s.running ? 'its answer stops' : '', undone: 'the chat stays',
+        commit: { method: 'POST', url: '/api/agent/delete', body: { id } } });
+      if (o.state === 'undone') return;
+      const a = o.answer || {};
+      if (o.state !== 'done' && a.status !== 404) return; // its hold says it did not go (CB.notify)
       drop(id);
       loadList();
     } finally {
@@ -521,7 +524,7 @@
 
   async function rename(c, title) {
     const r = await request('POST', 'agent/rename', { id: c.id, title }).catch(failed);
-    if (r.ok && r.json) { conv(r.json); loadList(); } else toast('Cannot rename the chat: ' + wtutil.errorText(r));
+    if (r.ok && r.json) { conv(r.json); loadList(); } else CB.notify.fail({ text: 'Cannot rename the chat: ' + wtutil.errorText(r) });
     render();
   }
 
@@ -579,7 +582,7 @@
     render();
     const r = await request('POST', 'agent/settings', { id: c.id, model }).catch(failed);
     if (r.ok && r.json) conv(r.json);
-    else { c.model = was; toast('Cannot change the model: ' + wtutil.errorText(r)); }
+    else { c.model = was; CB.notify.fail({ text: 'Cannot change the model: ' + wtutil.errorText(r) }); }
     render();
   }
 
@@ -598,7 +601,7 @@
     render();
     const r = await request('POST', 'agent/settings', { id: c.id, effort }).catch(failed);
     if (r.ok && r.json) conv(r.json);
-    else { c.effort = was; toast('Cannot change the effort: ' + wtutil.errorText(r)); }
+    else { c.effort = was; CB.notify.fail({ text: 'Cannot change the effort: ' + wtutil.errorText(r) }); }
     render();
   }
 
@@ -622,7 +625,7 @@
     render();
     const r = await request('POST', 'agent/settings', { id: c.id, readOnly }).catch(failed);
     if (r.ok && r.json) conv(r.json);
-    else { c.readOnly = !readOnly; toast('Cannot change the access: ' + wtutil.errorText(r)); }
+    else { c.readOnly = !readOnly; CB.notify.fail({ text: 'Cannot change the access: ' + wtutil.errorText(r) }); }
     render();
   }
 
@@ -807,7 +810,7 @@
     const r = await request('POST', 'agent/stop', { id: c.id }).catch(failed);
     if (!r.ok && r.status !== 404) {
       c.stopping = false;
-      toast('Cannot stop: ' + wtutil.errorText(r));
+      CB.notify.fail({ text: 'Cannot stop: ' + wtutil.errorText(r) });
       render();
     }
   }
@@ -910,7 +913,7 @@
       ...planOf(a), start: a.start !== false }),
     set_status: (a, c) => board('move', a.key, a.status, c.scope === TODAY ? { leaveJira: true, remember: false } : {}),
     refresh: () => board('refreshNow'),
-    archive: a => archive(a.key),
+    archive: a => board('archive', a.key),
     clean_up: a => (onBoard(a.key) ? opened(board('clean', a.key), `Opened Clean up for ${a.key}`) : { ok: false, text: `${a.key} is not on the board` }),
     open_ticket: a => opened(details(a.key), `Showed ${a.key}'s details`),
     attach: a => board('attach', a.key),
@@ -943,7 +946,7 @@
     const o = agentutil.outcomes(c.messages, c.unsent).get(ref);
     if (!o) {
       if (r.ok || r.status === 409) lost.set(k, agentutil.NO_ANSWER);
-      else toast(`Not applied: ${wtutil.errorText(r)}`, 6000);
+      else CB.notify.fail({ text: `Not applied: ${wtutil.errorText(r)}` });
       return;
     }
     lost.delete(k);
@@ -972,16 +975,6 @@
     const r = await request('POST', 'tickets/message', { key: a.key, text: a.text, ...size }).catch(failed);
     if (r.ok && CB.dash) CB.dash.refresh();
     return agentutil.sentOutcome(a.key, r);
-  }
-
-  // archive archives a ticket as the card menu's Archive does, on one click: its card shows what it
-  // does, and archiving is local to Workbench.
-  async function archive(key) {
-    const r = await request('POST', 'tickets/archive', { key }).catch(failed);
-    const j = r.json || {};
-    if (CB.dash) CB.dash.refresh();
-    const said = String(j.output || '').split('\n').map(s => s.trim()).find(Boolean) || '';
-    return r.ok && j.ok !== false ? { ok: true, text: said || `Archived ${key}` } : { ok: false, text: said || wtutil.errorText(r) };
   }
 
   // addTask adds a proposal's item to today's list (POST /api/today/tasks), on the day Today shows,
@@ -1420,7 +1413,7 @@
     // view, which then shows whole, centred in the transcript
     const from = at && at.closest ? at.closest('.ag-msg') : null, box = from ? from.closest('.ag-msgs') : null;
     const top = from ? from.getBoundingClientRect().top - box.getBoundingClientRect().top : 0;
-    const go = () => openFile(r.path, { line: r.a, col: 0, center: true }).then(f => { setMarks(f, [[r.a, r.b]]); revealRange(f, r.a, r.b); recordHistory(true); }).catch(() => toast(`Cannot open ${r.path}`));
+    const go = () => openFile(r.path, { line: r.a, col: 0, center: true }).then(f => { setMarks(f, [[r.a, r.b]]); revealRange(f, r.a, r.b); recordHistory(true); }).catch(() => CB.notify.fail({ text: `Cannot open ${r.path}` }));
     if (CB.pane && CB.pane.reveal) CB.pane.reveal(go); else { if (typeof revealEditor === 'function') revealEditor(); go(); }
     const anchor = () => {
       if (!from || !from.isConnected || !box.isConnected) return;
@@ -1759,7 +1752,7 @@
       if (!res.ok) throw new Error(String(res.status));
       const blob = await res.blob();
       attachImages([new File([blob], c.name, { type: /^image\//.test(blob.type) ? blob.type : 'image/png' })]);
-    } catch { toast(`Cannot attach ${c.name}`); }
+    } catch { CB.notify.fail({ text: `Cannot attach ${c.name}` }); }
   }
   function attachImages(files) {
     const h = holder();
@@ -2142,7 +2135,7 @@
         case 'send': sendInput(); break;
         case 'stop': stop(c); break;
         case 'retry': retry(c); break;
-        case 'copy-code': { const pre = b.parentElement.querySelector('pre'); if (pre && navigator.clipboard) navigator.clipboard.writeText(pre.textContent).then(() => { b.textContent = 'Copied'; setTimeout(() => { b.textContent = 'Copy'; }, 1500); }, () => toast('Cannot copy')); break; }
+        case 'copy-code': { const pre = b.parentElement.querySelector('pre'); if (pre && navigator.clipboard) navigator.clipboard.writeText(pre.textContent).then(() => { b.textContent = 'Copied'; setTimeout(() => { b.textContent = 'Copy'; }, 1500); }, () => CB.notify.fail({ text: 'Cannot copy' })); break; }
         case 'queue-cancel': cancelQueue(c); break;
         case 'queue-send': flushQueue(c); break;
         case 'attach': attachMenu(b); break;

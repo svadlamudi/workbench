@@ -62,13 +62,12 @@ var threeGroups = []any{piece("Add the token cache", "api/cache.go"), piece("Add
 // create breaks the workspace up into pieces in mode, and answers the check Create started.
 func (e *checkEnv) create(t *testing.T, mode string, pieces ...any) string {
 	t.Helper()
-	rec := testkit.Call(t, e.Mux, "POST", "/api/stacks/breakup", map[string]any{"ws": e.space, "mode": mode, "pieces": pieces})
-	got := testkit.Decode[struct {
-		breakupAnswer
+	code, _, raw := e.made(t, map[string]any{"ws": e.space, "mode": mode, "pieces": pieces})
+	var got struct {
 		Check string `json:"check"`
-	}](t, rec)
-	if rec.Code != http.StatusOK || got.Check == "" {
-		t.Fatalf("create: %d %s", rec.Code, rec.Body)
+	}
+	if err := json.Unmarshal(raw, &got); err != nil || code != http.StatusOK || got.Check == "" {
+		t.Fatalf("create: %d %s", code, raw)
 	}
 	return got.Check
 }
@@ -424,18 +423,18 @@ func TestStackCheckLeavesFiles(t *testing.T) {
 	}
 }
 
-// Create answers while the check's first command still waits.
+// Create's job ends while the check's first command still waits.
 func TestStackCheckCreateDoesNotWait(t *testing.T) {
 	t.Parallel()
 	e := newCheckEnv(t)
 	open1 := e.gate(t, "G1")
 	answered := make(chan string, 1)
 	go func() {
-		rec := testkit.Call(t, e.Mux, "POST", "/api/stacks/breakup", map[string]any{"ws": e.space, "mode": "stacked", "pieces": threeGroups})
+		_, _, raw := e.made(t, map[string]any{"ws": e.space, "mode": "stacked", "pieces": threeGroups})
 		var got struct {
 			Check string `json:"check"`
 		}
-		json.Unmarshal(rec.Body.Bytes(), &got)
+		json.Unmarshal(raw, &got)
 		answered <- got.Check
 	}()
 	var job string

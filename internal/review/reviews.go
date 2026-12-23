@@ -28,6 +28,7 @@ import (
 	"unicode"
 	"unicode/utf8"
 
+	"github.com/svadlamudi/workbench/internal/activity"
 	"github.com/svadlamudi/workbench/internal/agentrun"
 	"github.com/svadlamudi/workbench/internal/board"
 	configpkg "github.com/svadlamudi/workbench/internal/config"
@@ -206,7 +207,7 @@ func init() {
 }
 
 // ReviewsBySrv holds each server's reviews, which its dashboard sums up and its saves tell of.
-var ReviewsBySrv sync.Map // *server -> *reviews
+var ReviewsBySrv serverpkg.PerServer // *server -> *reviews
 
 // registerReviews adds the review routes where terminals are allowed, a round's prompt being typed
 // into them, and starts their dispatcher, which stops with Workbench.
@@ -216,11 +217,15 @@ func registerReviews(s *serverpkg.Server, mux *http.ServeMux) {
 	}
 	rv := newReviews(s)
 	ReviewsBySrv.Store(s, rv)
+	rv.jobs, rv.activity = activity.JobsOf(s), activity.Of(s)
+	rv.jobs.Kind(postJobName, rv.postKind())
+	rv.jobs.Kind(rewordJobName, rv.rewordKind())
 	mux.HandleFunc("GET /api/reviews", rv.handle(rv.handleGet))
 	mux.HandleFunc("POST /api/reviews/comments", rv.handle(rv.handleCreate))
 	mux.HandleFunc("POST /api/reviews/comments/update", rv.handle(rv.handleUpdate))
 	mux.HandleFunc("POST /api/reviews/comments/delete", rv.handle(rv.handleDelete))
 	mux.HandleFunc("POST /api/reviews/comments/reword", rv.handle(rv.handleReword))
+	mux.HandleFunc("POST /api/reviews/comments/reword/accept", rv.handle(rv.handleRewordAccept))
 	mux.HandleFunc("POST /api/reviews/submit", rv.handle(rv.handleSubmit))
 	mux.HandleFunc("POST /api/reviews/deliver", rv.handle(rv.handleDeliver))
 	mux.HandleFunc("GET /api/reviews/rounds/changes", rv.handle(rv.handleRoundChanges))
@@ -245,6 +250,9 @@ type Reviews struct {
 	quiet time.Duration     // how long a terminal goes without input before the dispatcher types into it
 
 	maxComments, maxFiles int
+
+	jobs     *activity.Jobs     // the server's job runner: Submit to GitHub and Reword run on it (postjob.go, rewordjob.go)
+	activity *activity.Activity // its store, where Accept all finds the rewordings' proposals
 
 	rewordTimeout           time.Duration // how long rewording a draft may take (reviewreword.go)
 	rewording, maxRewording int           // the drafts being reworded, and how many may be at once
@@ -326,7 +334,9 @@ type ReviewComment struct {
 	Round   int         `json:"round"` // the round it was sent with; 0 for a draft
 	Created time.Time   `json:"created"`
 	Updated time.Time   `json:"updated"`
-	GitHub  string      `json:"github,omitempty"` // a review space's draft posted to GitHub: the review's address, the comment resolved (reviewgithub.go)
+	GitHub  string      `json:"github,omitempty"`  // a review space's draft posted to GitHub: the review's address, the comment resolved (reviewgithub.go)
+	ReplyTo string      `json:"replyTo,omitempty"` // a reply's: the id of the comment sent before that it answers, at its place
+	Edited  time.Time   `json:"edited,omitzero"`   // when the words of a comment sent were last changed after it went (Z7-24)
 
 	// The triage of a draft (draftfields.go)
 	Triage     string           `json:"triage,omitempty"`   // you, agent or fyi
@@ -1379,11 +1389,15 @@ type ReviewRequest struct {
 	Outcome   string            `json:"outcome"` // what came of a round (roundoutcome.go)
 	Results   []RoundResult     `json:"results"` // its tests, QA and CI (roundoutcome.go)
 
-	// Rewording's (reviewreword.go): how to reword the draft id names
+	// Rewording's (reviewreword.go): how to reword the draft id names, and that way's name, as the
+	// page shows it (a preset's, or the words typed)
 	Instruction string `json:"instruction"`
+	Label       string `json:"label"`
 
 	// Submit to GitHub's (reviewgithub.go): the review of each PR; ids then name the drafts it posts
 	Reviews []github.GithubReviewAsk `json:"reviews"`
+	// Submit to GitHub's and Reword's: run as a job (postjob.go, rewordjob.go), answering 202 {job}
+	Job bool `json:"job"`
 
 	// Pull in latest main's (pullmain.go): each repo's choice, and Send Now
 	Repos map[string]MainChoice `json:"repos"`
@@ -1650,6 +1664,10 @@ func (rv *Reviews) add(w http.ResponseWriter, ws string, c ReviewComment) {
 		httpx.HTTPErr(w, http.StatusConflict, fmt.Errorf("a review keeps at most %d comments: resolve or delete some", rv.maxComments))
 		return
 	}
+	if c.ReplyTo != "" && !slices.ContainsFunc(next.Comments, func(o ReviewComment) bool { return o.ID == c.ReplyTo && o.Round > 0 }) {
+		httpx.HTTPErr(w, http.StatusBadRequest, fmt.Errorf("replyTo %q names no comment sent in this review", c.ReplyTo))
+		return
+	}
 	c.ID = next.newID()
 	next.Comments = append(next.Comments, c)
 	if err := rv.Put(next); err != nil {
@@ -1752,6 +1770,9 @@ func (rv *Reviews) handleUpdate(w http.ResponseWriter, r *http.Request) {
 		c.Media = m
 	}
 	if req.Body != nil {
+		if c.Round > 0 && body != c.Body {
+			c.Edited = rv.stamp()
+		}
 		c.Body = body
 	}
 	req.draftFields.edited(c, was, req.Author, req.Body)
@@ -2379,6 +2400,12 @@ func (rv *Reviews) settle(ws string, n int, mode string, conflict *tickettool.Su
 	next, now := cur.clone(), rv.stamp()
 	rd := &next.Rounds[i]
 	failed := err != nil || conflict != nil && !slices.Contains(transientConflicts, conflict.Reason)
+	// a claude that has not registered yet holds the round back for a while: no failure, but its
+	// reason stays on the round so Send now waits for it rather than being refused (Z7-09)
+	starting := ""
+	if conflict != nil && !failed && strings.HasSuffix(conflict.Detail, tickettool.NotRegistered) {
+		starting = conflict.Reason + ": " + conflict.Detail
+	}
 	switch {
 	case mode != "":
 		rd.Delivered, rd.DeliveredAt = mode, now
@@ -2401,7 +2428,14 @@ func (rv *Reviews) settle(ws string, n int, mode string, conflict *tickettool.Su
 				rd.LastError = conflict.Reason + ": " + cmp.Or(conflict.Detail, "the agent cannot take it")
 			}
 			rv.retryAt[ws] = rv.Now().Add(RetryDelay(rv.every, rd.Attempts))
+		} else if starting != "" {
+			rd.LastError = starting
 		}
+	case starting != "":
+		if rd.LastError == starting {
+			return
+		}
+		rd.LastError = starting
 	case rd.LastError != "":
 		// the round reached an agent that is only busy and takes it once idle: what failed the
 		// try before no longer holds, so the round waits and is no longer stuck
@@ -3042,6 +3076,9 @@ func feedbackComment(c ReviewComment, round int) []string {
 	}
 	if c.Round > 0 && c.Round < round {
 		notes = append(notes, fmt.Sprintf("Still open from round %d.", c.Round))
+	}
+	if c.ReplyTo != "" {
+		notes = append(notes, "A reply to the earlier comment on these lines and your answer to it.")
 	}
 	if len(notes) > 0 {
 		out = append(out, "_"+strings.Join(notes, " ")+"_")

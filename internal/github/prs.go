@@ -197,6 +197,7 @@ func (p *PROps) Routes(mux *http.ServeMux) {
 	mux.HandleFunc("GET /api/prs/workspace", p.o.Handle(p.handleWorkspace))
 	mux.HandleFunc("GET /api/prs/feedback", p.o.Handle(p.gh(p.handleFeedback)))
 	mux.HandleFunc("POST /api/prs/ready", p.o.Handle(p.handleReady))
+	mux.HandleFunc("POST /api/prs/ready-all", p.o.Handle(p.handleReadyAll))
 	p.writeRoutes(mux)
 }
 

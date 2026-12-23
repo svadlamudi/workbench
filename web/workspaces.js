@@ -400,7 +400,7 @@
   function follow() {
     const t = current && tab(current);
     persist(); render(); syncWait();
-    if (!t || t.state !== 'open' || target(t) === S.pid) { announce(); return undefined; }
+    if (!t || t.state !== 'open' || target(t) === projectHeading()) { announce(); return undefined; }
     return Promise.resolve(switchTo(target(t))).finally(announce);
   }
 
@@ -578,7 +578,7 @@
     if (!r.ok) {
       busy.delete(t.path);
       if (r.status === 409 && r.json && r.json.error === 'no-conversation') noConversation.add(s.id || name);
-      else toast(`Cannot resume ${name}: ${r.error}`, 6000);
+      else CB.notify.fail({ text: `Cannot resume ${name}: ${r.error}` });
       syncWait();
       return;
     }
@@ -596,8 +596,8 @@
     if (!r.ok) {
       busy.delete(t.path);
       syncWait();
-      if (r.status !== 409 || !name) { toast(`Cannot restart ${t.key}: ${r.error}`, 6000); return; }
-      if (r.json.dead !== false) { toast(`Cannot restart ${t.key}: the server kept its exited session ${name}`, 6000); return; }
+      if (r.status !== 409 || !name) { CB.notify.fail({ text: `Cannot restart ${t.key}: ${r.error}` }); return; }
+      if (r.json.dead !== false) { CB.notify.fail({ text: `Cannot restart ${t.key}: the server kept its exited session ${name}` }); return; }
       toast(`${t.key} already has a running session; showing it`);
     }
     if (name) callOut('term', 'show', name);
@@ -764,8 +764,8 @@
     // the project left reads nothing more while its tab gives way (app.js loadChanges)
     if ((t.state === 'open' ? target(t) : null) !== S.pid) S.leaving = S.pid;
     setShown(t.path);
-    if (t.state === 'open') { if (target(t) !== S.pid) await switchTo(target(t)); }
-    else if (S.pid != null) await switchTo(null);
+    if (t.state === 'open') { if (target(t) !== projectHeading()) await switchTo(target(t)); }
+    else if (projectHeading() != null) await switchTo(null);
     else renderProjectWidgets(); // from one workspace without a project to another: name this one
   }
 
@@ -1149,7 +1149,7 @@
     if (t && !booting) {
       // The workspace a ticket session was creating appeared, or the stack group shown went (split
       // off): switch to what the tab shows now
-      if (t.state === 'open' && target(t) !== S.pid && (!wasOpen || target(t) !== was || !proj())) switchTo(target(t));
+      if (t.state === 'open' && target(t) !== projectHeading() && (!wasOpen || target(t) !== was || !proj())) switchTo(target(t));
       // Its directory went away: leave the project the server dropped, as for a workspace to come
       else if (t.state !== 'open' && S.pid != null && !proj()) switchTo(null);
     }
@@ -1268,7 +1268,7 @@
       const key = wbutil.ticketKey(ticket);
       if (!key) return undefined;
       path = typeof path === 'string' && path.startsWith('/') ? path.replace(/(.)\/+$/, '$1') : wbutil.spacePath(key, dash, S.projects);
-      if (!path) { toast(`Cannot tell where the workspace of ${key} goes`); return undefined; }
+      if (!path) { CB.notify.fail({ text: `Cannot tell where the workspace of ${key} goes` }); return undefined; }
       const t = open.find(x => x.path === path);
       if (!t) addTab(path, key);
       else if (!S.projects.some(p => p.path === path)) { t.key = key; reconcile(); } // a gone tab waits again

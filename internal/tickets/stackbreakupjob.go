@@ -8,7 +8,7 @@ import (
 	"errors"
 	"fmt"
 	"log/slog"
-	"maps"
+	"math"
 	"net/http"
 	"os"
 	"path/filepath"
@@ -18,17 +18,29 @@ import (
 	"sync"
 	"sync/atomic"
 	"time"
+	"weak"
 
+	"github.com/svadlamudi/workbench/internal/activity"
 	"github.com/svadlamudi/workbench/internal/agentrun"
 	"github.com/svadlamudi/workbench/internal/httpx"
 	"github.com/svadlamudi/workbench/internal/textx"
 )
 
-// A proposal of pieces runs as a job (stackbreakup.go): the walkthrough's kind, its events kept and
-// replayed to every reader of GET /api/stacks/breakup/events, a step event as each of its steps
-// starts or learns more.
+// A proposal of pieces and the making of them are jobs of the activity store (design/bg-work/SPEC.md
+// round 2): breakup.propose asks Claude while the dialog is open or not, its events kept and replayed
+// to every reader of GET /api/stacks/breakup/events?job=<record id>, its step line the step events'
+// words, its result the pieces (kept 24 h, Spec.Review) and what was asked; breakup.create makes the
+// groups, a part and a count for each, Stop taken between two groups. One workspace's proposal and
+// making lock it, so that the two refuse each other; a second proposal joins the first.
 
-const breakupJobKeep = 10 * time.Minute // a finished proposal's events stay readable
+const (
+	breakupProposeJob     = "breakup.propose"
+	breakupCreateJob      = "breakup.create"
+	breakupProposeUsually = 75 * time.Second // measured 3.6 s and 71.9 s: Claude's call dominates
+	breakupCreateUsually  = 20 * time.Second
+	breakupJobKeep        = 10 * time.Minute // a proposal's events stay readable after it ends
+	breakupNoPieces       = "no pieces were proposed: "
+)
 
 // The steps of a proposal, in order.
 const (
@@ -38,93 +50,356 @@ const (
 	breakupStepCheck = "check"
 )
 
-// breakupJobs are the proposals: the running one of each workspace, and every one by id until keep
-// after it finished.
-type breakupJobs struct {
-	mu       sync.Mutex
-	keep     time.Duration
-	jobs     map[string]*agentrun.WalkJob
-	running  map[string]*agentrun.WalkJob // by workspace
-	stopping bool
+// errBreakupStopped is a making stopped between two groups.
+var errBreakupStopped = errors.New("stopped")
+
+// breakupAsk is what a proposal was asked: its result keeps it, so that the dialog reopens as asked.
+type breakupAsk struct {
+	Mode         string `json:"mode"`
+	Count        int    `json:"count"`
+	Instructions string `json:"instructions"`
 }
 
-func newBreakupJobs(keep time.Duration) *breakupJobs {
-	return &breakupJobs{keep: keep, jobs: map[string]*agentrun.WalkJob{}, running: map[string]*agentrun.WalkJob{}}
+// breakupLock is what a break-up of the workspace ws holds while it runs: the workspace, which the
+// refusal names.
+func breakupLock(ws string) []string { return []string{ws} }
+
+// breakupHolds is what a break-up job joins on and locks, from its kept request, for a Retry after a
+// restart: a proposal joins on its workspace, a making on nothing.
+func breakupHolds(joins bool) func(activity.Record, *activity.Request) (string, []string) {
+	return func(_ activity.Record, kept *activity.Request) (string, []string) {
+		var in breakupRequest
+		if kept == nil || json.Unmarshal(kept.Body, &in) != nil {
+			return "", nil
+		}
+		ws := filepath.Clean(in.WS)
+		if joins {
+			return ws, breakupLock(ws)
+		}
+		return "", breakupLock(ws)
+	}
 }
 
-// start runs a proposal for the workspace ws unless one runs already, which it returns instead. run
-// returns the done event; one that failed after a cancel ends as cancelled.
-func (bj *breakupJobs) start(ws string, run func(ctx context.Context, j *agentrun.WalkJob) agentrun.WalkEvent) (started, running *agentrun.WalkJob) {
-	bj.mu.Lock()
-	defer bj.mu.Unlock()
-	if j := bj.running[ws]; j != nil {
-		return nil, j
-	}
-	ctx, cancel := context.WithCancel(context.Background())
-	if bj.stopping {
-		cancel()
-	}
-	j := &agentrun.WalkJob{ID: textx.RandomHex(8), Kind: "breakup", Cancel: cancel, Changed: make(chan struct{})}
-	bj.jobs[j.ID], bj.running[ws] = j, j
-	go func() {
-		defer cancel()
-		done := run(ctx, j)
-		if ctx.Err() != nil && done.Error != "" {
+// proposeSpec is a proposal's job: about the workspace's key, on its Changes, joining the workspace's
+// proposal that runs, its result waiting to be looked at.
+func proposeSpec(ws, key string, ask breakupAsk) activity.Spec {
+	body, _ := json.Marshal(breakupRequest{WS: ws, Mode: ask.Mode, Count: ask.Count, Instructions: ask.Instructions})
+	return activity.Spec{Name: breakupProposeJob, Key: key, Place: &activity.Place{View: "changes", Ref: ws}, Text: "Suggesting groups", Usually: breakupProposeUsually,
+		Join: ws, Lock: breakupLock(ws), Review: true, Request: &activity.Request{Method: http.MethodPost, URL: "/api/stacks/breakup/propose", Body: body}}
+}
+
+// proposeRun is a proposal's work: its events opened under the record's id, each step's words its
+// step line.
+func (b *breakups) proposeRun(a agentrun.AgentHost, ws string, ask breakupAsk) activity.RunFunc {
+	return func(ctx context.Context, j *activity.Run) (activity.Result, error) {
+		w := b.walks.open(j.ID(), func(ev agentrun.WalkEvent) {
+			if ev.Type == "step" {
+				j.Step(ev.Text)
+			}
+		})
+		defer b.walks.close(w)
+		done := b.propose(ctx, w, a, ws, ask.Mode, ask.Count, ask.Instructions)
+		stopped := ctx.Err() != nil
+		if stopped && done.Error != "" {
 			done = breakupFailed(agentrun.ErrWalkCancelled)
 		}
-		bj.mu.Lock()
-		delete(bj.running, ws)
-		bj.mu.Unlock()
-		j.Emit(done)
-		time.AfterFunc(bj.keep, func() {
-			bj.mu.Lock()
-			delete(bj.jobs, j.ID)
-			bj.mu.Unlock()
+		w.Emit(done)
+		return proposalEnded(j.ID(), ws, ask, done)
+	}
+}
+
+// proposalEnded is how a proposal ended, as its record says it: "Suggested 3 groups", its pieces
+// and what was asked the result, Open the workspace (its dialog reopens them, CB.jobs.kind); "No groups suggested: <why>"; stopped,
+// "Stopped: no groups suggested".
+func proposalEnded(id, ws string, ask breakupAsk, done agentrun.WalkEvent) (activity.Result, error) {
+	if done.OK == nil || !*done.OK || done.Data == nil {
+		if done.Error == agentrun.ErrWalkCancelled.Error() {
+			return activity.Result{Text: "Stopped: no groups suggested"}, agentrun.ErrWalkCancelled
+		}
+		why := strings.TrimPrefix(done.Error, breakupNoPieces)
+		return activity.Result{Text: "No groups suggested: " + why}, errors.New(why)
+	}
+	var data map[string]json.RawMessage
+	if err := json.Unmarshal(*done.Data, &data); err != nil {
+		return activity.Result{}, fmt.Errorf("its pieces cannot be read: %w", err)
+	}
+	var pieces []json.RawMessage
+	_ = json.Unmarshal(data["pieces"], &pieces)
+	data["ask"], _ = json.Marshal(ask)
+	raw, _ := json.Marshal(data)
+	args, _ := json.Marshal(map[string]string{"path": ws, "breakup": id})
+	return activity.Result{Text: "Suggested " + textx.Counted(len(pieces), "group"), Result: raw, Go: &activity.Go{Label: "Open", View: "workspace", Args: args}}, nil
+}
+
+// proposeAgain is Retry of a proposal: its kept request checked again and asked again.
+func (b *breakups) proposeAgain(_ *http.Request, _ activity.Record, kept *activity.Request) (activity.RunFunc, error) {
+	var in breakupRequest
+	if err := json.Unmarshal(kept.Body, &in); err != nil {
+		return nil, fmt.Errorf("its request cannot be read again: %w", err)
+	}
+	a := agentrun.AgentHostOf(b.s)
+	if a == nil {
+		return nil, errors.New("the agent routes are off: no Claude to propose pieces with")
+	}
+	if _, _, _, err := b.where(in.WS); err != nil {
+		return nil, err
+	}
+	ws := filepath.Clean(in.WS)
+	return b.proposeRun(a, ws, breakupAsk{Mode: in.Mode, Count: in.Count, Instructions: in.Instructions}), nil
+}
+
+// createSpec is a making's job: about the workspace's key, on its stack, its request kept for Retry.
+func createSpec(m *breakupMaking, in breakupRequest) activity.Spec {
+	in.WS, in.Dry = m.sp.ws, false
+	body, _ := json.Marshal(in)
+	args, _ := json.Marshal(map[string]string{"path": m.sp.ws, "pane": "stacks"})
+	return activity.Spec{Name: breakupCreateJob, Key: m.sp.key, Place: &activity.Place{View: "stack", Ref: m.sp.root}, Text: "Making " + textx.Counted(len(m.plan.pieces), "group"),
+		Usually: breakupCreateUsually, Lock: breakupLock(m.sp.ws), Go: &activity.Go{Label: "Open stack", View: "workspace", Args: args},
+		Request: &activity.Request{Method: http.MethodPost, URL: "/api/stacks/breakup", Body: body}}
+}
+
+// breakupSteps hears a making's pieces: next before piece i starts, false to stop there; made once it
+// is made.
+type breakupSteps struct {
+	next func(i int) bool
+	made func(i int)
+}
+
+// createRun is a making's work: each group a part, counted as it is made; Stop waits for the group
+// being made and stops before the next. What it made goes through discovery and the build check, done
+// or stopped; a failure undid it, the group it failed on failed and the ones it had made undone.
+func (b *breakups) createRun(m *breakupMaking) activity.RunFunc {
+	return func(ctx context.Context, j *activity.Run) (activity.Result, error) {
+		defer m.release()
+		n := len(m.plan.pieces)
+		parts := make([]activity.Part, n)
+		for i, piece := range m.plan.pieces {
+			parts[i] = activity.Part{Key: piece.id, Text: piece.title, State: "queued"}
+		}
+		j.Parts(parts)
+		j.Count(0, n)
+		var mu sync.Mutex
+		at := -1
+		defer context.AfterFunc(ctx, func() {
+			mu.Lock()
+			defer mu.Unlock()
+			if at >= 0 && parts[at].State == "running" {
+				j.Step("Stopping after " + parts[at].Key + "…")
+			}
+		})()
+		ans := m.ans
+		notes := len(ans.Notes)
+		err := b.make(context.WithoutCancel(ctx), m.sp, m.plan, &ans, breakupSteps{
+			next: func(i int) bool {
+				mu.Lock()
+				defer mu.Unlock()
+				if ctx.Err() != nil {
+					return false
+				}
+				at, parts[i].State = i, "running"
+				j.Parts(parts)
+				j.Step("Making " + parts[i].Key + ": " + parts[i].Text)
+				return true
+			},
+			made: func(i int) {
+				mu.Lock()
+				defer mu.Unlock()
+				parts[i].State = "done"
+				j.Parts(parts)
+				j.Count(i+1, n)
+			},
 		})
-	}()
-	return j, nil
+		made := len(ans.Groups)
+		if err != nil && !errors.Is(err, errBreakupStopped) {
+			mu.Lock()
+			var undid []string
+			for i := range parts {
+				switch {
+				case i == at:
+					parts[i].State, parts[i].Error = "failed", err.Error()
+				case parts[i].State == "done":
+					undid = append(undid, parts[i].Key)
+					parts[i].State, parts[i].Text = "undone", parts[i].Text+" (undone)"
+				}
+			}
+			j.Parts(parts)
+			mu.Unlock()
+			ans.Error = err.Error()
+			raw, _ := json.Marshal(ans)
+			also := ans.Notes[notes:]
+			if len(undid) > 0 {
+				also = append([]string{"Undid " + textx.AndList(undid)}, also...)
+			}
+			return activity.Result{Text: "Not made: " + err.Error(), Also: strings.Join(also, "; "), Result: raw}, err
+		}
+		if made > 0 {
+			b.s.Discover()
+			for i := range ans.Groups {
+				ans.Groups[i].Project = b.spaces.ProjectOf(ans.Groups[i].Path)
+			}
+		}
+		raw, _ := json.Marshal(stackCheckAfterBreakup(b.s, ans))
+		if err != nil {
+			return activity.Result{Text: fmt.Sprintf("Stopped: made %d of %d groups", made, n), Result: raw}, err
+		}
+		return activity.Result{Text: "Made " + textx.Counted(made, "group"), Result: raw}, nil
+	}
 }
 
-func (bj *breakupJobs) job(id string) *agentrun.WalkJob {
-	bj.mu.Lock()
-	defer bj.mu.Unlock()
-	return bj.jobs[id]
+// createAgain is Retry of a making: its kept request checked again, and made again. Its run claims the
+// workspace, not the Retry: the runner may refuse the run, and a run that never starts never releases.
+func (b *breakups) createAgain(_ *http.Request, _ activity.Record, kept *activity.Request) (activity.RunFunc, error) {
+	var in breakupRequest
+	if err := json.Unmarshal(kept.Body, &in); err != nil {
+		return nil, fmt.Errorf("its request cannot be read again: %w", err)
+	}
+	in.Dry = true
+	m, no := b.ready(context.Background(), in)
+	if no != nil {
+		return nil, no
+	}
+	return func(ctx context.Context, j *activity.Run) (activity.Result, error) {
+		release, ok := b.claim(m.sp.ws)
+		if !ok {
+			return activity.Result{}, errBreakupClaimed
+		}
+		m.release = release
+		return b.createRun(m)(ctx, j)
+	}, nil
 }
 
-// stop cancels the proposals running, as Workbench stops, and waits until they ended, at most until
-// deadline; one started after it runs nothing.
-func (bj *breakupJobs) stop(deadline time.Time) {
-	bj.mu.Lock()
-	bj.stopping = true
-	jobs := slices.Collect(maps.Values(bj.running))
-	bj.mu.Unlock()
-	agentrun.StopJobs(jobs, deadline)
+// createNoRetry is why a making cannot run again: groups it made are there, stopped or cut off by a
+// restart (the one being made may be half made), and Retry makes every piece, the made ones refused
+// as there already. Making only the pieces
+// left would have to stack them on the groups made, which a plan of the workspace does not do.
+func createNoRetry(r activity.Record) string {
+	if r.Job == nil {
+		return ""
+	}
+	var made, half []string
+	for _, p := range r.Job.Parts {
+		switch p.State {
+		case "done":
+			made = append(made, p.Key)
+		case "running":
+			half = append(half, p.Key)
+		}
+	}
+	var whys []string
+	if len(made) > 0 {
+		whys = append(whys, textx.AndList(made)+" "+textx.Plural(len(made), "is", "are")+" made already")
+	}
+	if len(half) > 0 {
+		whys = append(whys, textx.AndList(half)+" may be half made, as Workbench stopped")
+	}
+	if len(whys) == 0 {
+		return ""
+	}
+	return strings.Join(whys, " and ") + ": break up what is left anew"
 }
 
+// breakupWalks keeps each proposal's events by its record's id: while it runs, and keep after.
+type breakupWalks struct {
+	mu   sync.Mutex
+	keep time.Duration
+	jobs map[string]*agentrun.WalkJob
+}
+
+func newBreakupWalks(keep time.Duration) *breakupWalks {
+	return &breakupWalks{keep: keep, jobs: map[string]*agentrun.WalkJob{}}
+}
+
+// open is the events of a run of the record id, heard as each is kept: the ones a reader is waiting
+// on already, or new ones (a Retry's run starts afresh).
+func (bw *breakupWalks) open(id string, heard func(agentrun.WalkEvent)) *agentrun.WalkJob {
+	bw.mu.Lock()
+	defer bw.mu.Unlock()
+	w := bw.jobs[id]
+	if w == nil || walkDone(w) {
+		w = &agentrun.WalkJob{ID: id, Kind: "breakup", Cancel: func() {}, Changed: make(chan struct{})}
+		bw.jobs[id] = w
+	}
+	w.Heard = heard
+	return w
+}
+
+// waiting is the events of the record id for a reader that comes before its run opened them.
+func (bw *breakupWalks) waiting(id string) *agentrun.WalkJob {
+	bw.mu.Lock()
+	defer bw.mu.Unlock()
+	if w := bw.jobs[id]; w != nil {
+		return w
+	}
+	w := &agentrun.WalkJob{ID: id, Kind: "breakup", Cancel: func() {}, Changed: make(chan struct{})}
+	bw.jobs[id] = w
+	return w
+}
+
+// ended closes the events of a proposal that ended without its run closing them (stopped before its
+// run began, or its run broke), so that no reader waits on them: done, failed with its words, or
+// cancelled. Events nobody asked for yet are kept so, for a reader that comes after; a walk its run
+// closed ignores this second done.
+func (bw *breakupWalks) ended(r activity.Record) {
+	w := bw.waiting(r.ID)
+	err := errors.New(r.Text)
+	if r.State == activity.StateStopped {
+		err = agentrun.ErrWalkCancelled
+	}
+	w.Emit(breakupFailed(err))
+	bw.close(w)
+}
+
+func walkDone(w *agentrun.WalkJob) bool {
+	_, _, done, _ := w.Since(math.MaxInt)
+	return done
+}
+
+// close keeps w's events readable for keep, then forgets them, unless a later run has the id's.
+func (bw *breakupWalks) close(w *agentrun.WalkJob) {
+	// the keep holds bw and w weakly: a test's server goes with its test, not a keep later
+	id, owner, walk := w.ID, weak.Make(bw), weak.Make(w)
+	time.AfterFunc(bw.keep, func() {
+		bw := owner.Value()
+		if bw == nil {
+			return
+		}
+		bw.mu.Lock()
+		defer bw.mu.Unlock()
+		if w := bw.jobs[id]; w != nil && w == walk.Value() {
+			delete(bw.jobs, id)
+		}
+	})
+}
+
+func (bw *breakupWalks) job(id string) *agentrun.WalkJob {
+	bw.mu.Lock()
+	defer bw.mu.Unlock()
+	return bw.jobs[id]
+}
+
+// handleEvents streams a proposal's events by its record's id: a proposal queued or running whose
+// run has not opened them yet is waited on.
 func (b *breakups) handleEvents(w http.ResponseWriter, r *http.Request) {
-	j := b.jobs.job(r.FormValue("job"))
+	id := r.FormValue("job")
+	j := b.walks.job(id)
+	if j == nil {
+		if rec, _, err := b.runner.Get(id); err == nil && rec.Job != nil && rec.Job.Name == breakupProposeJob {
+			switch rec.State {
+			case activity.StateQueued, activity.StateRunning:
+				j = b.walks.waiting(id)
+			case activity.StateStopped, activity.StateFailed:
+				// ended before its run opened its events, the runner not yet telling its end (Ended):
+				// they end as Ended will end them
+				b.walks.ended(rec)
+				j = b.walks.job(id)
+			}
+		}
+	}
 	if j == nil {
 		httpx.WriteJSONCode(w, http.StatusNotFound, breakupRefused{Error: "unknown job"})
 		return
 	}
 	agentrun.ServeEvents(w, r, j)
-}
-
-func (b *breakups) handleCancel(w http.ResponseWriter, r *http.Request) {
-	var in struct {
-		Job string `json:"job"`
-	}
-	if err := httpx.AskspaceDecode(r, &in); err != nil {
-		httpx.WriteJSONCode(w, http.StatusBadRequest, breakupRefused{Error: err.Error()})
-		return
-	}
-	j := b.jobs.job(in.Job)
-	if j == nil {
-		httpx.WriteJSONCode(w, http.StatusNotFound, breakupRefused{Error: "unknown job"})
-		return
-	}
-	j.Cancel()
-	httpx.WriteJSON(w, map[string]bool{"ok": true})
 }
 
 // propose is a proposal's job: it reads the workspace's changes, writes the prompt and each file's
@@ -168,7 +443,7 @@ func (b *breakups) propose(ctx context.Context, j *agentrun.WalkJob, a agentrun.
 		prop, err = breakupDecode(res.Text)
 	}
 	if err != nil {
-		return breakupFailed(fmt.Errorf("no pieces were proposed: %w", err))
+		return breakupFailed(fmt.Errorf(breakupNoPieces+"%w", err))
 	}
 	step(breakupStepCheck, "Checking the answer")
 	out, found := prop.check(sp.known(), mode)

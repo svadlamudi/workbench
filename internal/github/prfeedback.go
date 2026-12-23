@@ -1204,7 +1204,7 @@ func RepoWithoutOwner(nameWithOwner string) string {
 }
 
 // InboxBySrv holds each server's inbox.
-var InboxBySrv sync.Map // *server -> *InboxOps
+var InboxBySrv server.PerServer // *server -> *InboxOps
 
 const MaxAskspaceTitle = 200 // characters of a PR's title kept
 

@@ -3,7 +3,7 @@
 // and segradiosstub.js's server: Add PRs' reads, a Slack message (SLINK) with one pull request and
 // GitHub's row for it, and the writes of Add & start review (the looking reaction, the review space)
 // held in HELD, [route, answer] each, until a case answers them; WRITES logs those routes, and the add
-// Add PRs hands the server (POST /api/reviews/adds), answered as begun.
+// Add PRs hands the server (POST /api/reviews/adds), answered as begun: 202 with its job's record.
 (() => {
   const inner = window.fetch;
   window.HELD = [];
@@ -22,7 +22,10 @@
     if (key === 'GET /api/reviews/adds') return json({ adds: [] });
     if (key === 'POST /api/reviews/adds') {
       WRITES.push(key);
-      return json({ id: 'add' + WRITES.length, at: new Date().toISOString(), start: true, run: true, cards: [], joined: [] });
+      const id = 'add' + WRITES.length, record = 'j' + WRITES.length;
+      const job = { id: record, kind: 'job', state: 'running', key: 'NEW-9', text: 'Adding and starting 1 PR', at: Date.now(), changed: Date.now(), ended: 0, seen: false, can: { stop: true },
+        job: { name: 'review.add', step: 'reading NEW-9 from GitHub', n: 0, of: 0, usually: 60000, parts: [] } };
+      return json({ id, record, at: new Date().toISOString(), start: true, run: true, cards: [], joined: [], job }, 202);
     }
     if (HOLD.has(key)) {
       WRITES.push(key);

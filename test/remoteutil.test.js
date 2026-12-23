@@ -46,10 +46,10 @@ test('the menu says the permission mode the server runs in and where it comes fr
   assert.deepStrictEqual(u.headLines(st('plan', 'settings'), NOW), ['Remote Control is running in /w', 'Permission mode: plan · from Settings › Agent permissions']);
 });
 
-test('a restart warns of the sessions it ends', () => {
-  assert.deepStrictEqual(u.restartQuestion({ sessions: 3 }),
-    { title: 'Restart Remote Control?', text: 'It ends the 3 sessions running through it, here and on claude.ai/code.', ok: 'Restart', danger: true });
-  assert.strictEqual(u.restartQuestion({ sessions: 0 }).danger, false);
+test('a restart is a hold whose second line warns of the sessions it ends', () => {
+  assert.deepStrictEqual(u.restartWords({ sessions: 3 }),
+    { text: 'Restarting Remote Control', done: 'Remote Control restarted', failed: 'Not restarted', undone: 'Remote Control keeps running', also: 'It ends the 3 sessions running through it, here and on claude.ai/code.' });
+  assert.strictEqual(u.restartWords({ sessions: 0 }).also, 'claude.ai/code and the Claude app lose it until it is back.');
 });
 
 test('the status bar has the item, and the page loads its scripts after the terminals', () => {

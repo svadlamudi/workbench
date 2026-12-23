@@ -460,6 +460,7 @@ test('helpers: the foot, the outcome and the helper button word what a held roun
   const held = foot({ rounds: [{ n: 1, verdict: 'changes' }, { n: 2, verdict: 'approved' }], queued: [2], helpers: team });
   assert.strictEqual(held.why, 'Approved · goes to the agent once its 2 helpers finish (fable-handoff, fable-ops-skills)');
   // the held round can go now from the foot (Send now); nothing held, or held for a busy agent, offers none here
+  assert.strictEqual(held.sendNowTip, 'Sends round 2 to the agent now, without waiting for its helpers');
   assert.deepStrictEqual([held.sendNow, free.sendNow, foot({ queued: [2] }).sendNow, foot({ queued: [2], helpers: team, writing: 1 }).sendNow], [2, 0, 0, 0]);
   assert.deepStrictEqual(foot({}).helpers, []);
   const out = r.submitOutcome({ queued: true, round: 2, conflict: { error: 'helpers', detail: '2 helpers still running: designer, reviewer', name: 'PROJ-1' } }, 200, { key: 'PROJ-1', verdict: 'approve' });
@@ -484,10 +485,28 @@ test('Approve anyway: a helper that hangs cannot lock Approve, a quiet one shows
   assert.strictEqual(foot({ helpers: [self, ...team] }).anyway, 'Approve anyway…');
   // approved anyway and held for a turn at work: it says it waits for the turn alone, and can go now
   const held = foot({ rounds: [{ n: 1, verdict: 'changes' }, { n: 2, verdict: 'approved', pastHelpers: true }], queued: [2], helpers: [self, ...team] });
-  assert.deepStrictEqual([held.why, held.sendNow], ['Approved · goes to the agent once its turn ends, without waiting for its helpers', 2]);
+  assert.deepStrictEqual([held.why, held.sendNow, held.sendNowTip], ['Approved · goes to the agent once its turn ends, without waiting for its helpers', 2, 'Sends round 2 to the agent now: it takes it once its turn ends']);
   const heldNoHelpers = foot({ rounds: [{ n: 1, verdict: 'changes' }, { n: 2, verdict: 'approved', pastHelpers: true }], queued: [2], helpers: [self] });
   assert.deepStrictEqual([heldNoHelpers.why, heldNoHelpers.sendNow], ['Approved · goes to the agent once its turn ends, without waiting for its helpers', 2]);
   // the request says so only when anyway
   assert.strictEqual(r.submitBody({ verdict: 'approve', pastHelpers: true }).pastHelpers, true);
   assert.strictEqual('pastHelpers' in r.submitBody({ verdict: 'approve' }), false);
+});
+
+test('Send now while the agent is still starting: off with its reason, and the refusal names no session (Z7-09)', () => {
+  const held = { n: 3, queuedAt: 'x', lastError: 'busy: claude in PROJ-12-2 has not registered yet' };
+  assert.strictEqual(r.sendNowWhy(held), 'The agent is still starting: Send now works once it is up, and the round goes by itself then');
+  assert.strictEqual(r.sendNowWhy({ n: 3, queuedAt: 'x', lastError: '' }), '');
+  const o = r.sendNowOutcome({ round: 3, conflict: { error: 'busy', name: 'PROJ-12-2', detail: 'claude in PROJ-12-2 has not registered yet' } }, 200, { key: 'PROJ-12' });
+  assert.deepStrictEqual([o.ok, o.queued, o.text, /PROJ-12-2/.test(o.text)], [false, true, 'Round 3 stays queued: the agent is still starting, and it goes by itself once the agent is up', false]);
+});
+
+test('a draft left out goes with no round: Send round counts the rest and says how many are left out (A2-17)', () => {
+  const line = (id, more) => ({ id, file: 'a.go', side: 'new', start: 1, end: 1, body: id, status: 'draft', round: 0, ...more });
+  const st = { round: 3, rounds: [{ n: 1, verdict: 'changes', delivered: 'typed' }, { n: 2, verdict: 'changes', delivered: 'typed' }],
+    comments: [line('d1'), line('d2', { out: true }), ...Array.from({ length: 12 }, (_, i) => line('s' + i, { status: 'submitted', round: 2 }))] };
+  const p = r.submitPlan(st);
+  assert.deepStrictEqual([p.open, p.drafts, p.left], [13, 1, 1]);
+  assert.strictEqual(r.goesText(p.open, p.drafts, p.left), '13 comments go with it: your 1 draft and 12 sent before that are still open · 1 left out:');
+  assert.strictEqual(r.submitPlan(st, { approve: true }).left, 0, 'an approval resolves them all');
 });

@@ -2,7 +2,7 @@
 // shipcases.js: the browser test of shipping a ticket's PRs, run in ship.html (run.mjs): the PRs pane
 // maximized for a ticket's space is the same pane grown (its tabs and rows, no other screen): the PRs
 // in merge order, each with its CI and state, the commits not pushed and Push fix as the primary;
-// Mark N drafts ready for review… in the pane's ⋯ asks once for every draft, then marks each ready; with
+// Mark N drafts ready for review in the pane's ⋯ is one hold for every draft (Undo sends nothing), one request; with
 // all approved and green the pane turns to its Merge tab, whose server run merges in order and stops
 // on a CI failure, Retry going on once it is green; while it waits on a PR's CI, Pause after this PR
 // and Resume sit beside its sentence. The PR beside the rows is the first in view, never one in the
@@ -23,6 +23,8 @@
   const rows = () => [...pane.querySelectorAll('.pa-list .pp-pr')].map(r => [words($('.tp-id', r)), words($('.pp-ord', r)), $('.pa-g', r).dataset.st, words($('.tp-ev', r))]);
   const mrows = () => [...pane.querySelectorAll('.ps-row:not(.ps-step)')].map(r => [words($('.ps-ref', r)), words($('.ps-ci', r)), words($('.ps-chip', r))]);
   const acts = () => [...pane.querySelectorAll('.ps-head .ps-acts button')].map(words);
+  // off is why Merge in order is disabled (its title), '' while it can go
+  const off = () => { const b = pane.querySelector('.ps-head .ps-acts [data-ps="merge-start"]'); return b && b.disabled ? b.title : ''; };
   const steps = () => [...pane.querySelectorAll('.ps-row.ps-step')].map(r => [words($('.ps-ref', r)), r.dataset.state]);
   const menu = label => CB.prs.menu().find(i => i.html && i.html.includes(label));
   const posts = path => POSTS.filter(p => p.path === path).map(p => p.body);
@@ -48,7 +50,7 @@
       const todayWas = CB.today, fetchWas = window.fetch, asked = [];
       let open, gate = null;
       window.fetch = async (url, opts) => { const u = new URL(url, 'http://wb.test'); if (u.pathname === '/api/prs/feedback') { const urls = u.searchParams.getAll('url'); asked.push(urls.map(x => x.split('/')[4]).join(',') || 'all'); if (!urls.length && gate) await gate; } return fetchWas(url, opts); };
-      CB.today = { ...(todayWas || {}), inbox: () => ({ mine: [{ url: URLS.web, reasons: [{ code: 'new-comment' }] }] }) };
+      CB.today = { ...(inboxWas || {}), inbox: () => ({ mine: [{ url: URLS.web, reasons: [{ code: 'new-comment' }] }] }) };
       await CB.prs.feedback(URLS.lib);
       await until(() => asked.length >= 2 && !CB.prs.busy());
       await sleep(100);
@@ -194,24 +196,82 @@
     FB[URLS.lib] = [];
     await CB.prs.refresh();
     await until(() => !!$('.pa-scale.pp-two', pane) && !CB.prs.busy());
+    // the header's Push has the keyboard as it is pressed, as in the app
+    const head = document.createElement('button');
+    head.className = 'cseg';
+    head.textContent = 'Push fix to api#12';
+    document.body.append(head);
+    window.PUSH_REFUSE = 'api has uncommitted changes';
+    head.focus();
+    const refused = PRIMARIES['push-fix'].run(item);
+    await yes();
+    await refused;
+    check('a push refused is said, and the page is not left dimmed', [TOASTS.at(-1), $('#modalBack').classList.contains('hidden'), !!document.querySelector('.modal.pp-push')], ['Push refused: api has uncommitted changes', true, false]);
+    window.PUSH_REFUSE = null;
+    POSTS.splice(0, POSTS.length, ...POSTS.filter(p => p.path !== '/api/tickets/push')); // the refused one
+    head.focus();
+    CB.motion.reduced(false);
+    let release;
+    window.PUSH_GATE = new Promise(r => { release = r; });
     const pushing = PRIMARIES['push-fix'].run(item);
     await until(() => !!asked());
     check('r18j: Push fix asks first, listing each repo\'s commits, nothing pushed yet, the keyboard on Cancel',
       [words(asked().querySelector('.cf-title')), asked().querySelector('.cf-text').textContent, posts('/api/tickets/push').length, document.activeElement === asked().querySelector('.cf-cancel')],
       ['Push api to GitHub?', 'api · 1 commit\na1b2c3d Retry the export\n\nCI runs again; the reviewers see the new commits.', 0, true]);
     await yes();
+    const pushView = () => document.querySelector('.modal.pp-push');
+    check('W116 #5: from the confirm\'s answer to the push\'s view, the page stays dimmed', [!!posts('/api/tickets/push').length, $('#modalBack').classList.contains('hidden'), !!pushView()], [true, false, false]);
+    release();
+    window.PUSH_GATE = null;
     await pushing;
-    await until(() => !$('.pa-list .pa-note', pane));
-    check('Push fix pushes the repo, and the note goes', [posts('/api/tickets/push'), primary()], [[{ key: KEY, repos: ['api'] }], '']);
+    await until(() => pushView() && pushView().querySelector('.jb-line'));
+    check('W116 #5: the push\'s view takes the confirm\'s place: no fading copy of the confirm under it', document.querySelectorAll('.cf-dialog.mo-copy').length, 0);
+    CB.motion.reduced(null);
+    check('Push fix, said yes, sends one request and its job takes the confirm\'s place: its title, its line, Run in background alone and focused, the note still there',
+      [posts('/api/tickets/push'), !!asked(), words(pushView().querySelector('h2')), words(pushView().querySelector('.jb-line')).startsWith('Pushing api'),
+        [...pushView().querySelectorAll('.row-btns .btn')].map(b => b.textContent), document.activeElement === pushView().querySelector('.row-btns .btn'), !!$('.pa-list .pa-note', pane)],
+      [[{ key: KEY, repos: ['api'] }], false, `Push · ${KEY}`, true, ['Run in background'], true, true]);
+    document.activeElement.dispatchEvent(new KeyboardEvent('keydown', { key: 'Escape', bubbles: true, cancelable: true }));
+    check('W116 #1: Esc backgrounds the view, the keyboard back on the header\'s Push; the push runs on', [!!pushView(), document.activeElement === head, ACT.records[0].state], [false, true, 'running']);
+    check('W116 #4: Open on the push\'s record brings its view back, Run in background focused', [CB.activity.open(ACT.records[0].id), !!pushView() && !!pushView().querySelector('.jb-line'), document.activeElement === (pushView() && pushView().querySelector('.row-btns .btn'))], [true, true, true]);
+    pushView().querySelector('.row-btns .btn').click();
+    check('Run in background closes the view; the push runs on', [!!pushView(), ACT.records[0].state], [false, 'running']);
+    head.focus();
+    PRIMARIES['push-fix'].run(item);
+    await until(() => !!asked() || (pushView() && pushView().querySelector('.jb-line')));
+    check('W116 #1: the header\'s Push while that push runs asks nothing and sends nothing: its view comes back, focused',
+      [!!asked(), posts('/api/tickets/push').length, ACT.records.length, words(pushView() && pushView().querySelector('.jb-line')).startsWith('Pushing api'), [...(pushView() ? pushView().querySelectorAll('.row-btns .btn') : [])].map(b => b.textContent),
+        !!pushView() && document.activeElement === pushView().querySelector('.row-btns .btn'), PRIMARIES['push-fix'].consequence(item)],
+      [false, 1, 1, true, ['Run in background'], true, 'The push runs: shows it']);
+    if (asked()) asked().querySelector('.cf-cancel').click();
+    await endPush(ACT.records[0].id, 'done');
+    await until(() => pushView().dataset.state === 'done' && !$('.pa-list .pa-note', pane));
+    check('it ends in the dialog: how, with Done; the pane reads its commits again and the note goes', [words(pushView().querySelector('.jb-end .jb-t')), [...pushView().querySelectorAll('.row-btns .btn')].map(b => b.textContent), primary()],
+      ['Pushed api: CI runs again', ['Done'], '']);
+    pushView().querySelector('.row-btns .btn').click();
+    check('Done closes it', !!pushView(), false);
+    head.remove();
 
-    check('the pane\'s ⋯ marks every draft ready, copies the PR list and opens them all', [!!menu('Mark 2 drafts ready for review…'), !!menu('Open all 3 on GitHub'), CB.prs.menu().length >= 4], [true, true, true]);
-    menu('Mark 2 drafts ready for review…').action();
-    await until(() => $('.modal.cf-dialog'));
-    check('Ready for review asks once for every draft', [words($('.modal.cf-dialog h2')), words($('.modal.cf-dialog .cf-text'))],
-      ['Mark 2 drafts ready for review?', 'GitHub notifies the reviewers of api#12, web#30. Jira moves to code review once all are ready.']);
-    $('.modal.cf-dialog .ok').click();
-    await until(() => posts('/api/prs/ready').length === 2);
-    check('then marks each ready, in merge order', posts('/api/prs/ready'), [{ ws: SPACE, repo: 'acme/api', number: 12 }, { ws: SPACE, repo: 'acme/web', number: 30 }]);
+    check('the pane\'s ⋯ marks every draft ready, copies the PR list and opens them all', [!!menu('Mark 2 drafts ready for review'), !!menu('Open all 3 on GitHub'), CB.prs.menu().length >= 4], [true, true, true]);
+    // the drafts the pane holds, as its ⋯ offers to mark them ('' once none is left)
+    const offered = () => { const i = CB.prs.menu().find(x => x.html && /Mark (the draft|\d+ drafts) ready for review/.test(x.html)); return i ? /Mark (the draft|\d+ drafts)/.exec(i.html)[0] : ''; };
+    // the holds (notifystub.js): the first held long enough for its Undo, the second gone out at once
+    const holds = () => NOTES.filter(n => n.kind === 'hold'), had = holds().length;
+    window.HOLD_MS = 60000;
+    menu('Mark 2 drafts ready for review').action();
+    await until(() => holds().length === had + 1);
+    const undo = () => TOAST_ACTS.filter(a => a.label === 'Undo' && a.text === holds().at(-1).text).at(-1).run();
+    check('Undo on its hold marks nothing: no request, the drafts still drafts', [await (async () => { undo(); await sleep(50); return posts('/api/prs/ready-all').length; })(), !!$('.modal.cf-dialog'), offered()], [0, false, 'Mark 2 drafts']);
+    window.HOLD_MS = 0;
+    menu('Mark 2 drafts ready for review').action();
+    await until(() => holds().length === had + 2);
+    const held = holds().at(-1);
+    check('Ready for review for all is one hold, no confirm: its words, its place, one request for both drafts in merge order',
+      [!!$('.modal.cf-dialog'), held.key, held.place, held.text, held.done, held.failed, held.also, held.commit],
+      [false, KEY, { view: 'prs', ref: SPACE }, 'Marking 2 drafts ready for review', 'Marked 2 drafts ready for review', 'Not all marked ready', 'api#12, web#30',
+        { method: 'POST', url: '/api/prs/ready-all', body: { ws: SPACE, prs: [{ repo: 'acme/api', number: 12 }, { repo: 'acme/web', number: 30 }] } }]);
+    await until(() => offered() === '' && !CB.prs.busy(), 8000, 'the drafts shown ready');
+    check('gone out, it is one request, none one by one, and the pane holds no draft', [posts('/api/prs/ready-all').length, posts('/api/prs/ready').length, offered()], [1, 0, '']);
 
     ROWS[URLS.api] = { checks: 'red', failing: [{ name: 'lint' }] };
     ROWS[URLS.web] = {};
@@ -225,6 +285,38 @@
     CB.prs.tab('merge');
     await until(() => tab() === 'merge' && acts().length);
     check('the Merge tab has Merge 3 in order beside its sentence, a grey button, not the orange one', [acts(), $('.ps-acts button', pane).className], [['Merge 3 in order'], 'btn']);
+    // GitHub off: the button stays, disabled, its title the sentence's why (W116 #7)
+    const featureWas = wbprofile.feature;
+    wbprofile.feature = f => (f === 'github' ? false : featureWas(f));
+    await CB.prs.refresh();
+    await until(() => !!off());
+    check('GitHub off: Merge 3 in order stays, disabled, saying why, as the sentence does', [acts(), off(), words($('.ps-head .ps-dim', pane))],
+      [['Merge 3 in order'], 'GitHub is off here: merging needs it', 'GitHub is off here: merging needs it. The order and CI below come from the ledger']);
+    wbprofile.feature = featureWas;
+    await CB.prs.refresh();
+    await until(() => acts().length === 1 && !off());
+    // b8deep's holds walk: approved green drafts, the inbox (a server from before the fix) saying
+    // ready-to-merge beside draft, showed Approved with Merge on. Now: Draft, Merge disabled naming
+    // the drafts, and Ready for review beside it marking those
+    const inboxWas = CB.today, readyWas = posts('/api/prs/ready-all').length, holdsWas = NOTES.filter(n => n.kind === 'hold').length;
+    ROWS[URLS.api] = { draft: true };
+    ROWS[URLS.web] = { draft: true };
+    CB.today = { ...(inboxWas || {}), inbox: () => ({ mine: [URLS.lib, URLS.api, URLS.web].map(url => ({ url, draft: url !== URLS.lib, reasons: [{ code: 'ready-to-merge' }, ...(url === URLS.lib ? [] : [{ code: 'draft' }])] })) }) };
+    await CB.prs.refresh();
+    await until(() => acts().length === 2 && !CB.prs.busy());
+    check('drafts: Draft on their rows, Merge 3 in order stays, disabled, naming them, Ready for review beside it', [mrows().map(r => r[2]), acts(), off()],
+      [['Approved', 'Draft', 'Draft'], ['Ready for review', 'Merge 3 in order'], 'api#12 and web#30 are drafts']);
+    $('[data-ps="merge-ready"]', pane).click();
+    await until(() => NOTES.filter(n => n.kind === 'hold').length === holdsWas + 1);
+    const readyHold = NOTES.filter(n => n.kind === 'hold').at(-1);
+    check('Ready for review is the pane\'s Mark ready for all: its one hold, no confirm, for those two', [!!$('.modal.cf-dialog'), readyHold.text, readyHold.commit],
+      [false, 'Marking 2 drafts ready for review', { method: 'POST', url: '/api/prs/ready-all', body: { ws: SPACE, prs: [{ repo: 'acme/api', number: 12 }, { repo: 'acme/web', number: 30 }] } }]);
+    await until(() => posts('/api/prs/ready-all').length === readyWas + 1);
+    CB.today = inboxWas;
+    ROWS[URLS.api] = {};
+    ROWS[URLS.web] = {};
+    await CB.prs.refresh();
+    await until(() => acts().length === 1 && !off());
     // one merged already (N-S3): the header's primary and the tab's button count the PRs left, alike
     ROWS[URLS.lib] = { state: 'MERGED' };
     refresh();
@@ -258,10 +350,10 @@
     delete ROWS[URLS.lib];
     ROWS[URLS.web] = { title: 'PROJ-12: the button of its own', reviewDecision: 'REVIEW_REQUIRED' };
     await CB.prs.refresh();
-    await until(() => !acts().length);
-    check('a PR that cannot merge yet: no Merge, the sentence names it and why, and each row says its own title',
-      [acts(), lead(), !!$('.ps-shared', pane), titles(), $('.ps-row[data-url="' + URLS.web + '"] .ps-title', pane).title],
-      [[], 'Merge in order waits on web#30: not approved yet', false, ['PROJ-12: export links', 'PROJ-12: export links', 'PROJ-12: the button of its own'], 'Waits: not approved yet']);
+    await until(() => off());
+    check('a PR that cannot merge yet: Merge stays, disabled with why (W116 #7), the sentence names it and why, and each row says its own title',
+      [acts(), off(), lead(), !!$('.ps-shared', pane), titles(), $('.ps-row[data-url="' + URLS.web + '"] .ps-title', pane).title],
+      [['Merge 3 in order'], 'Not yet: it waits on web#30: not approved yet', 'Merge in order waits on web#30: not approved yet', false, ['PROJ-12: export links', 'PROJ-12: export links', 'PROJ-12: the button of its own'], 'Waits: not approved yet']);
     check('its one word says what holds it, never a bare Open', mrows()[2], ['web#30', 'CI', 'Not approved yet']);
     ROWS[URLS.web] = { title: 'PROJ-12: the button of its own', reviewDecision: 'CHANGES_REQUESTED' };
     await CB.prs.refresh();
@@ -270,20 +362,20 @@
       [['web#30', 'CI', 'Changes requested'], 'Merge in order waits on web#30: changes requested', 'bad']);
     // the server's own answer (the inbox Home's ladder reads) wins over the pane's rule, either way
     const todayWas = CB.today;
-    CB.today = { ...(todayWas || {}), inbox: () => ({ mine: [{ url: URLS.web, reasons: [{ code: 'ready-to-merge' }] }] }) };
+    CB.today = { ...(inboxWas || {}), inbox: () => ({ mine: [{ url: URLS.web, reasons: [{ code: 'ready-to-merge' }] }] }) };
     await CB.prs.refresh();
-    await until(() => acts().length === 1);
+    await until(() => acts().length === 1 && !off());
     check('the inbox says ready to merge where the pane\'s own rule would not: Merge is offered, as on Home', [acts(), mrows()[2]], [['Merge 3 in order'], ['web#30', 'CI', 'Ready']]);
     ROWS[URLS.web] = { title: 'PROJ-12: the button of its own', reviewDecision: 'APPROVED' };
-    CB.today = { ...(todayWas || {}), inbox: () => ({ mine: [{ url: URLS.web, reasons: [{ code: 'checks-red' }] }] }) };
+    CB.today = { ...(inboxWas || {}), inbox: () => ({ mine: [{ url: URLS.web, reasons: [{ code: 'checks-red' }] }] }) };
     await CB.prs.refresh();
-    await until(() => !acts().length);
-    check('the inbox says what holds a PR the pane\'s own rule would pass: no Merge, and the reason is the server\'s', [acts(), lead(), mrows()[2]],
-      [[], 'Merge in order waits on web#30: checks red', ['web#30', 'CI', 'Checks red']]);
+    await until(() => off());
+    check('the inbox says what holds a PR the pane\'s own rule would pass: Merge disabled, and the reason is the server\'s', [acts(), off(), lead(), mrows()[2]],
+      [['Merge 3 in order'], 'Not yet: it waits on web#30: checks red', 'Merge in order waits on web#30: checks red', ['web#30', 'CI', 'Checks red']]);
     CB.today = todayWas;
     ROWS[URLS.web] = {};
     await CB.prs.refresh();
-    await until(() => acts().length === 1 && !!$('.ps-shared', pane));
+    await until(() => acts().length === 1 && !off() && !!$('.ps-shared', pane));
     ROWS[URLS.api] = { checks: 'running' };
     // r18h: one click on Merge in order opens the question and posts nothing; Cancel merges nothing
     $('[data-ps="merge-start"]', pane).click();
@@ -481,6 +573,87 @@
         [reads('/api/prs?'), reads('/api/workspace/ahead?'), pane.textContent.includes('kept title'), PRIMARIES['push-fix'].applies(four)], [['1', ''], ['1', ''], false, false]);
       STALE.prs = false;
       STALE.ahead = null;
+      WS = SPACE;
+      CB.emit('workspace', { path: SPACE });
+      await sleep(50);
+    }
+
+    {
+      // W116: approved PRs whose CI runs, and an inbox read then (as Home's is, every 5 minutes while
+      // it does not show): the pane reads the PRs again while CI runs, and once their checks are green
+      // Merge in order is offered, with no refresh, as the details read after the inbox outrank it
+      const key = 'PROJ-17', path = '/ws/PROJ-17', urls = [PR('lib/pull/8'), PR('api/pull/43')], inboxAt = '2026-12-23T03:05:46Z';
+      SPACES[path] = { workspace: path, kind: 'ticket', key, title: 'Follow CI', session: '', recorded: urls.map(url => ({ repo: url.split('/')[4], url })), prs: urls };
+      RUNS[key] = null;
+      ROWS[urls[0]] = { fetchedAt: '2026-12-23T03:05:50Z' };
+      ROWS[urls[1]] = { checks: 'running', fetchedAt: '2026-12-23T03:05:50Z' };
+      const todayWas = CB.today;
+      CB.today = { ...(todayWas || {}), inbox: () => ({ fetchedAt: inboxAt, mine: [{ url: urls[0], reasons: [{ code: 'ready-to-merge' }] }, { url: urls[1], state: 'OPEN', checks: 'running', reviewDecision: 'APPROVED', mergeState: 'BLOCKED', reasons: [{ code: 'checks-running' }] }] }) };
+      ACTIVE = 'prs';
+      WS = path;
+      CB.emit('workspace', { path });
+      await sleep(50);
+      CB.prs.tab('merge');
+      CB.rpTabs.prs.show();
+      await until(() => tab() === 'merge' && /waits on api#43/.test(lead()) && mrows().length === 2 && mrows()[1][1] === 'CI' && !!off());
+      // the inbox saw the PR as the details do: its reason stands (in words, the code's here: the page has no todayutil)
+      check('W116: CI running holds Merge in order (disabled, W116 #7), and the sentence says it is the checks', [acts(), off(), lead(), mrows()[1]],
+        [['Merge 2 in order'], 'Not yet: it waits on api#43: checks running', 'Merge in order waits on api#43: checks running', ['api#43', 'CI', 'Checks running']]);
+      // away past a read (CI_POLL) and back within a minute: the details are fresh enough to show as
+      // they are, and the pane still follows CI from there
+      WS = SPACE;
+      CB.emit('workspace', { path: SPACE });
+      await sleep(16000);
+      WS = path;
+      CB.emit('workspace', { path });
+      await sleep(50);
+      CB.rpTabs.prs.show();
+      await until(() => /waits on api#43/.test(lead()));
+      const from = GETS.length;
+      ROWS[urls[1]] = { fetchedAt: '2026-12-23T03:07:10Z' };
+      await until(() => acts().length === 1 && !off(), 25000, 'Merge in order offered once CI is green, with no refresh');
+      check('W116: green again, read again by the pane itself (fresh) with no refresh: Merge 2 in order, the inbox read before it outranked',
+        [acts(), off(), mrows()[1], GETS.slice(from).filter(g => g.startsWith('/api/prs?') && new URL(g, 'http://wb.test').searchParams.get('fresh') === '1').length >= 1],
+        [['Merge 2 in order'], '', ['api#43', 'CI', 'Approved'], true]);
+      const after = GETS.length;
+      await sleep(16000);
+      check('W116: nothing running, the pane stops reading', GETS.slice(after).filter(g => g.startsWith('/api/prs?')).length, 0);
+      CB.today = todayWas;
+      WS = SPACE;
+      CB.emit('workspace', { path: SPACE });
+      await sleep(50);
+    }
+
+    {
+      // W116 mgred: a run under way stops at a PR whose CI turned red after the rows were read: the
+      // pane reads its PRs anew as the run moves, so the row's CI says red, not the green it was
+      const key = 'PROJ-18', path = '/ws/PROJ-18', urls = [PR('lib/pull/9'), PR('api/pull/44')];
+      SPACES[path] = { workspace: path, kind: 'ticket', key, title: 'Stop mid-way', session: '', recorded: urls.map(url => ({ repo: url.split('/')[4], url })), prs: urls };
+      RUNS[key] = { key, method: 'squash', paused: false, done: false, started: '2026-12-17T14:02:00Z', failed: null,
+        steps: [{ url: urls[0], state: 'merging', detail: 'merged; waiting for GitHub to report it' }, { url: urls[1], state: 'pending' }] };
+      ROWS[urls[0]] = {};
+      ROWS[urls[1]] = {};
+      ACTIVE = 'prs';
+      WS = path;
+      CB.emit('workspace', { path });
+      await sleep(50);
+      CB.prs.tab('merge');
+      CB.rpTabs.prs.show();
+      await until(() => tab() === 'merge' && mrows().length === 2 && mrows()[1][1] === 'CI');
+      const ciOf = url => ($(`.pp-merge .ps-row[data-url="${url}"] .ps-ci`, pane) || { dataset: {} }).dataset.ci;
+      check('W116 mgred: under way, the second PR\'s CI as first read', ciOf(urls[1]), 'green');
+      const from = GETS.length;
+      ROWS[urls[0]] = { state: 'MERGED' };
+      ROWS[urls[1]] = { checks: 'red', failing: [{ name: 'test' }] };
+      RUNS[key] = { ...RUNS[key], failed: { url: urls[1], reason: 'CI failed on acme/api#44 (test)' },
+        steps: [{ url: urls[0], state: 'merged' }, { url: urls[1], state: 'failed', detail: 'CI failed on acme/api#44 (test)' }] };
+      await until(() => !!$('.ps-note.ps-bad', pane) && ciOf(urls[1]) === 'red', 10000, 'the stopped run\'s red PR reads red');
+      check('W116 mgred: stopped, the reason said and the PRs read anew: the red PR\'s CI red',
+        [words($('.ps-note.ps-bad', pane)), ciOf(urls[1]), GETS.slice(from).some(g => g.startsWith('/api/prs?') && new URL(g, 'http://wb.test').searchParams.get('fresh') === '1')],
+        ['Stopped: CI failed on acme/api#44 (test). Try again merges from that PR on.', 'red', true]);
+      const after = GETS.length;
+      await sleep(7000);
+      check('W116 mgred: the run still, the PRs are not read again', GETS.slice(after).filter(g => g.startsWith('/api/prs?')).length, 0);
       WS = SPACE;
       CB.emit('workspace', { path: SPACE });
       await sleep(50);

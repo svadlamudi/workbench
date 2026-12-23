@@ -66,10 +66,10 @@ The foot of the Changes view holds **Approve & open draft PRs…** (or **Submit 
 
 - **Not handed off yet.** Research, planning or implementing with no round sent: "The agent hasn't handed this off for review yet". With the agent idle at its prompt, **Ask for hand-off** sends its session one line asking it to hand off, after a 5 s Undo.
 - **The agent or its helpers are working.** A small spinner button sits beside it. Click it for the list of what blocks review: **Agent (this session)** while its turn runs, then its teammates, background agents and workflows, each with how long it has run. One that has written nothing for 10 minutes or more says so ("quiet 25 min"), so a stuck one shows. A background shell does not block. Once the last one ends, the spinner fades and Approve comes on.
-- **Approve anyway.** While helpers hold it, the list has **Approve anyway…** (**Submit anyway…** once PRs are open). It opens the Approve dialog, which names who still works on top: they may still change files after it. The approval does not wait for them. It still waits for the agent's own turn if that is running, and the foot says so with **Send now**.
+- **Approve anyway.** While helpers hold it, the list has **Approve anyway…** (**Submit anyway…** once PRs are open). It opens the Approve dialog, which names who still works on top: they may still change files after it. The approval does not wait for them. It still waits for the agent's own turn if that is running, and the foot says so with **Send now**, which types it into that turn: the agent takes it once the turn ends.
 - **A round held for helpers.** A round that reached the queue while helpers ran says what it waits for; **Send now** beside it sends it at once.
 
-Helpers of a claude that is gone hold nothing. After a crash or a restart, the conversation's new claude does not count the teammates its old process left.
+Helpers of a claude that is gone hold nothing. After a crash or a restart, the conversation's new claude does not count the teammates its old process left, unless they are still writing: a teammate in a tmux pane of its own outlives a restart of its lead, and still holds.
 
 ## Follow the rounds
 

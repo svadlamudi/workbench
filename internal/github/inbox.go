@@ -97,6 +97,7 @@ const (
 	inboxWhyStaleApproval = "stale-approval"
 	inboxWhyReady         = "ready-to-merge"
 	inboxWhyWaiting       = "waiting-review"
+	inboxWhyChecksRunning = "checks-running"
 	inboxWhyDraft         = "draft"
 	inboxWhyRequested     = "requested"
 	inboxWhyReRequested   = "re-requested"
@@ -891,7 +892,8 @@ func inboxSince(row InboxRow) string {
 
 // inboxMineRow is one of your open PRs and what it waits for: you, when it has unanswered threads,
 // changes requested, a new comment, red checks, a conflict, a base it is behind, an approval of an
-// older commit, or when it is ready to merge; its reviewers otherwise.
+// older commit, or when it is ready to merge; its CI, approved with checks still running; its
+// reviewers otherwise.
 func inboxMineRow(n *inboxNode, me string) InboxRow {
 	row := inboxRowOf(n)
 	add := func(r inboxReason) { row.Reasons = append(row.Reasons, r) }
@@ -947,14 +949,19 @@ func inboxMineRow(n *inboxNode, me string) InboxRow {
 		add(stale)
 	}
 	row.Approved = n.ReviewDecision == InboxApproved || n.ReviewDecision == "" && approvals > 0
+	ready := row.Approved && (row.Checks == InboxChecksGreen || row.Checks == inboxChecksNone) && slices.Contains(inboxMergeable, n.MergeStateStatus)
 	switch {
 	case len(row.Reasons) > 0:
-	case row.Approved && (row.Checks == InboxChecksGreen || row.Checks == inboxChecksNone) && slices.Contains(inboxMergeable, n.MergeStateStatus):
+	case ready && n.IsDraft:
+		// an approved draft is not ready to merge: marking it ready is all that is left, yours (draft below)
+	case ready:
 		add(inboxReason{Code: inboxWhyReady, At: latestApproval})
+	case row.Approved && row.Checks == inboxChecksRunning:
+		add(inboxReason{Code: inboxWhyChecksRunning})
 	default:
 		add(inboxReason{Code: inboxWhyWaiting, Who: inboxReviewersAsked(n)})
 	}
-	yours := !slices.ContainsFunc(row.Reasons, func(r inboxReason) bool { return r.Code == inboxWhyWaiting })
+	yours := !slices.ContainsFunc(row.Reasons, func(r inboxReason) bool { return r.Code == inboxWhyWaiting || r.Code == inboxWhyChecksRunning })
 	if n.IsDraft {
 		add(inboxReason{Code: inboxWhyDraft})
 	}
@@ -1202,6 +1209,8 @@ const InboxChanges = "CHANGES_REQUESTED"
 const InboxChecksFailed = "red"
 
 const InboxChecksGreen = "green" // ChecksOf's words
+
+const inboxChecksRunning = "running"
 
 const InboxPullsURL = "https://github.com/pulls?q="
 

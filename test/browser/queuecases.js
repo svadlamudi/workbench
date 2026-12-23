@@ -1,9 +1,9 @@
 'use strict';
 // queuecases.js: the browser tests of the Queue view's parking (web/queue.js), run in queue.html
-// (run.mjs): the Parked card apart from the line, each parked ticket's since when, Resume…, Resume at
+// (run.mjs): the Parked card apart from the line, each parked ticket's since when, Resume, Resume at
 // the front and Remove; Park on a waiter, and P on its row, parking it at once (POST
-// /api/devenv/queue/park); Park… on the holder asking first, saying who gets the lock, and parking it
-// with the revoke (to parked) only once answered yes; Resume… asking before it resumes at the back,
+// /api/devenv/queue/park); Park on the holder a hold (CB.notify) saying who gets the lock, and parking it
+// with the revoke (to parked) only once the hold ends, its Undo sending nothing; Resume a hold before it resumes at the back,
 // Shift+R resuming at the front at once; the message line saying how the notice went, with Copy the
 // notice for a session it could not tell; CB.queue's park and resume, which off the Queue view toast how
 // they went, a refusal too; and a parked ticket the ticket tool would not resume, its row saying why and
@@ -19,7 +19,9 @@
   const words = el => (el ? el.textContent.replace(/\s+/g, ' ').trim() : '');
   const key = (el, k, o = {}) => el.dispatchEvent(new KeyboardEvent('keydown', { key: k, bubbles: true, cancelable: true, ...o }));
   const posted = async n => { await until(() => POSTS.length >= n); await sleep(30); return POSTS.slice(n - 1); };
-  const answer = async ok => { await until(() => !!q('.cf-dialog')); const d = q('.cf-dialog'), said = [words(q('.cf-title', d)), words(q('.cf-text', d))]; q(ok ? '.cf-dialog .cf-ok' : '.cf-dialog .cf-cancel').click(); await until(() => !q('.cf-dialog')); return said; };
+  // held is the hold the last action started (CB.notify, notifystub.js), undoLast its Undo
+  const held = () => { const n = NOTES[NOTES.length - 1]; return n && n.kind === 'hold' ? n : null; };
+  const undoLast = () => { const a = TOAST_ACTS.filter(x => x.label === 'Undo').pop(); if (a) a.run(); };
 
   // motion (CB.motion): the run asks for reduced motion and draws no frames; motionOn lifts both the
   // helper's reading and the sheets' reduced-motion rules for a case, settle ends what runs, and
@@ -49,10 +51,10 @@
     check('the Parked card lists the parked apart from the line, with since when and its actions',
       [words(q('#qParkHead')), [...document.querySelectorAll('.q-parkedrow')].map(r => r.dataset.key), /parked \S/.test(words(q('.q-parkedrow .q-meta'))),
         [...document.querySelectorAll('.q-parkedrow button.tbtn')].map(words), q('.q-parkcard').classList.contains('hidden')],
-      ['Parked', ['PROJ-1037'], true, ['Resume…', 'Resume at the front', 'Remove'], false]);
+      ['Parked', ['PROJ-1037'], true, ['Resume', 'Resume at the front', 'Remove'], false]);
     check('the line numbers the waiters alone, each with Park', [[...document.querySelectorAll('.q-waiter')].map(r => `${r.dataset.pos} ${r.dataset.key}`),
       [...document.querySelectorAll('.q-waiter [data-q="park"]')].map(b => b.dataset.key)], [['1 PROJ-1035', '2 PROJ-1036'], ['PROJ-1035', 'PROJ-1036']]);
-    check('the holder has Park… beside Release…', [...document.querySelectorAll('.q-holding .q-acts button')].map(words), ['Park…', 'Release…']);
+    check('the holder has Park beside Release…', [...document.querySelectorAll('.q-holding .q-acts button')].map(words), ['Park', 'Release…']);
 
     q('[data-q="park"][data-key="PROJ-1035"]').click();
     check('Park on a waiter parks it at once', await posted(1), [{ path: '/api/devenv/queue/park', body: { key: 'PROJ-1035' } }]);
@@ -66,20 +68,26 @@
     key(row, 'p');
     check('P on a waiter\'s row parks it', await posted(2), [{ path: '/api/devenv/queue/park', body: { key: 'PROJ-1036' } }]);
 
+    window.HOLD_MS = 60000;
     q('[data-q="park-holder"][data-key="PROJ-1024"]').click();
-    const said = await answer(false);
+    const parking = held();
+    check('Park on the holder is a hold, asking nothing, saying who gets the lock, its row busy meanwhile',
+      [parking && [parking.key, parking.text, parking.also, parking.undone], !!q('.cf-dialog'), q('.q-holding').getAttribute('aria-busy')],
+      [['PROJ-1024', 'Taking the dev lock from PROJ-1024 and parking it', 'The lock goes to PROJ-1035, next in the queue, and PROJ-1024 is parked in the queue, apart from the line: its session is told to stop using dev and to keep waiting, and it gets no turn until you resume it.', 'PROJ-1024 keeps the dev lock'], false, 'true']);
+    check('its failure would read Not parked', parking && parking.failed, 'Not parked');
+    undoLast();
+    await until(() => !q('.q-holding[aria-busy]'));
     await sleep(50);
-    check('Park… on the holder asks first, saying who gets the lock; Cancel parks nothing', [said, POSTS.length],
-      [['Park PROJ-1024 in the dev queue?', 'The lock goes to PROJ-1035, next in the queue, and PROJ-1024 is parked in the queue, apart from the line: its session is told to stop using dev and to keep waiting, and it gets no turn until you resume it.'], 2]);
+    check('Undo on the hold parks nothing', POSTS.length, 2);
+    window.HOLD_MS = 0;
     q('[data-q="park-holder"][data-key="PROJ-1024"]').click();
-    await answer(true);
-    check('answered Park, the revoke parks the holder', await posted(3), [{ path: '/api/devenv/revoke', body: { key: 'PROJ-1024', to: 'parked' } }]);
+    check('once the hold ends, the revoke parks the holder', await posted(3), [{ path: '/api/devenv/revoke', body: { key: 'PROJ-1024', to: 'parked' } }]);
 
-    await until(() => !q('.q-parkedrow[aria-busy]'));
+    await until(() => !q('.q-parkedrow[aria-busy]') && !q('.q-holding[aria-busy]'));
     q('[data-q="resume"][data-key="PROJ-1037"]').click();
-    const asked = await answer(true);
-    check('Resume… asks, then resumes at the back', [asked[0], await posted(4)],
-      ['Resume PROJ-1037 in the dev queue?', [{ path: '/api/devenv/queue/resume', body: { key: 'PROJ-1037', to: 'back' } }]]);
+    const resuming = held();
+    check('Resume is a hold, asking nothing, then resumes at the back', [resuming && [resuming.text, resuming.also.startsWith('It rejoins the line at the back'), resuming.undone], !!q('.cf-dialog'), await posted(4)],
+      [['Resuming PROJ-1037 at the back', true, 'PROJ-1037 stays parked'], false, [{ path: '/api/devenv/queue/resume', body: { key: 'PROJ-1037', to: 'back' } }]]);
 
     await until(() => !q('.q-parkedrow[aria-busy]'));
     const parked = q('.q-parkedrow[data-key="PROJ-1037"]');
@@ -89,10 +97,14 @@
       [[{ path: '/api/devenv/queue/resume', body: { key: 'PROJ-1037', to: 'front' } }], false]);
 
     await until(() => !q('.q-parkedrow[aria-busy]'));
+    window.HOLD_MS = 60000;
     key(q('.q-parkedrow[data-key="PROJ-1037"]'), 'Delete');
-    const removing = await answer(false);
-    check('Del on a parked row asks, as Remove does, that it loses its parked place', removing,
-      ['Take PROJ-1037 out of the dev queue?', 'It loses its parked place: its session\'s wait ends, saying PROJ-1037 is no longer in the queue, and it waits again only once told to.']);
+    const removing = held();
+    check('Del on a parked row is a hold, as Remove is, saying it loses its parked place', [removing && [removing.text, removing.also, removing.undone], !!q('.cf-dialog')],
+      [['Taking PROJ-1037 out of the dev queue', 'It loses its parked place: its session\'s wait ends, saying PROJ-1037 is no longer in the queue, and it waits again only once told to.', 'it keeps its place'], false]);
+    undoLast();
+    await until(() => !q('.q-parkedrow[aria-busy]'));
+    window.HOLD_MS = 0;
 
     CB.queue.park('PROJ-1099');
     CB.queue.resume('PROJ-1035');
@@ -135,7 +147,7 @@
     stuck.focus();
     key(stuck, 'r');
     await sleep(50);
-    check('Resume… and R on it ask nothing and send nothing, the message line saying why', [!!q('.cf-dialog'), POSTS.length, words(q('.q-msgtext'))],
+    check('Resume and R on it ask nothing and send nothing, the message line saying why', [!!q('.cf-dialog'), POSTS.length, words(q('.q-msgtext'))],
       [false, 7, `Cannot resume PROJ-1038 yet: ${why}`]);
     VIEW = 'board';
     TOASTS.length = 0;

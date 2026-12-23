@@ -128,10 +128,10 @@
 
       // Close says what it did, with Undo (A1-60)
       CB.shell.menus.items('workspace', P.nt).find(i => i && i.label === 'Close').run();
-      const closeToast = $1('#toast'), closePill = [...document.querySelectorAll('#toast > .nb:not(.mo-ghost)')].find(p => /^Closed /.test(p.querySelector('.nb-t').textContent)), closeUndo = closePill && closePill.querySelector('[data-nb="ta"]');
-      check('Close hides the workspace from the rail and says so with Undo', [CB.inventory.get(P.nt).hidden, !!closePill, closeUndo && closeUndo.textContent, closeToast.classList.contains('hidden')], [true, true, 'Undo', false]);
+      const closeToast = $1('#toast'), closePill = $1('#toast > .nb[data-kind="undo"]'), closeUndo = closePill && closePill.querySelector('.nb-undo');
+      check('Close hides the workspace from the rail and says so with Undo', [CB.inventory.get(P.nt).hidden, !!closePill && /^Closed /.test(closePill.querySelector('.nb-t').textContent), closeUndo && closeUndo.firstChild.textContent.trim(), closeToast.classList.contains('hidden')], [true, true, 'Undo', false]);
       closeUndo.click();
-      check('Undo lists it in the rail again', [!!CB.inventory.get(P.nt).hidden, closePill.isConnected && !closePill.classList.contains('mo-ghost')], [false, false]);
+      check('Undo lists it in the rail again', [!!CB.inventory.get(P.nt).hidden, !!$1('#toast > .nb[data-kind="undo"]:not(.mo-ghost)')], [false, false]);
 
       CB.prefs.set('ui.density', 'compact');
       CB.prefs.set('ui.density', 'comfortable', { workspace: P.a12 });
@@ -241,9 +241,9 @@
       let opened = 0;
       CB.notify.result({ text: 'Saved the layout', go: { label: 'Open', run: () => { opened++; } } });
       const one = toastBox().querySelector(':scope > .nb[data-kind="result"]');
-      check('every pill has the one anatomy: its mark, its words, its actions, and ✕ (an icon, no words); neutral, no band',
-        [[...one.children].map(e => e.className), one.querySelector('.nb-x').textContent, !!one.querySelector('.nb-x svg'), getComputedStyle(one).boxShadow.includes('inset')],
-        [['mk done', 'nb-w', 'nb-act', 'nb-x'], '', true, false]);
+      check('every pill has the one anatomy: its mark, its words, then its actions and ✕ (an icon, no words) as one group; neutral, no band',
+        [[...one.children].map(e => e.className), [...one.querySelector('.nb-acts').children].map(e => e.className), one.querySelector('.nb-x').textContent, !!one.querySelector('.nb-x svg'), getComputedStyle(one).boxShadow.includes('inset')],
+        [['mk done', 'nb-w', 'nb-acts'], ['nb-act', 'nb-x'], '', true, false]);
       one.querySelector('[data-nb="go"]').click();
       check('its action runs and it leaves', [opened, !one.isConnected || one.classList.contains('mo-ghost')], [1, true]);
       await clearToasts();
@@ -312,6 +312,18 @@
       await sent;
       check('a button whose click sends a change is busy until the answer comes and takes no second click; one that only reads is not busy',
         [saving, saved, looking], [[1, 'true'], null, null]);
+      // a click that only sets off bookkeeping (the activity marked seen, as arriving in a workspace does)
+      // leaves its button free, a second click going through; a write sent apart is no button's either
+      const go = tray.appendChild(Object.assign(document.createElement('button'), { type: 'button', className: 'tbtn', textContent: 'Go' }));
+      let goes = 0, marked = null;
+      go.onclick = () => { goes++; marked = goes === 1 ? CB.activity.seen(['bz-seen']) : CB.busy.apart(() => fetch('/api/nothing', { method: 'POST', body: '{}' })); };
+      go.click();
+      const marking = go.getAttribute('aria-busy');
+      go.click();
+      const apartBusy = go.getAttribute('aria-busy');
+      await Promise.resolve(marked).catch(() => {});
+      check('a click that only marks records seen leaves its button free, a second click going through; a write sent apart (CB.busy.apart) is no button\'s',
+        [marking, goes, apartBusy], [null, 2, null]);
       tray.remove();
 
       // ---- a dialog's page repaints its footer, turning off the control the keyboard is on, then calls

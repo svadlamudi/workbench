@@ -49,7 +49,7 @@
       return c;
     },
     'POST /api/reviews/comments': b => {
-      const c = draft('n' + (REVIEW.comments.length + 1), b.file, b.start, { body: b.body, anchor: b.anchor });
+      const c = draft('n' + (REVIEW.comments.length + 1), b.file, b.start, { body: b.body, anchor: b.anchor, ...(b.replyTo ? { replyTo: b.replyTo } : {}) });
       REVIEW.comments.push(c);
       return c;
     },
@@ -60,6 +60,7 @@
       for (const c of REVIEW.comments) if (c.round === b.round) Object.assign(c, { round: 0, status: 'draft' });
       return { n: b.round };
     },
+    'POST /api/reviews/rounds/cancel': () => ({ ok: true }),
   };
   const answer = (body, status = 200) => new Response(JSON.stringify(body), { status, headers: { 'Content-Type': 'application/json' } });
   window.fetch = async (url, opts = {}) => {

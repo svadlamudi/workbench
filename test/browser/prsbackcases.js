@@ -128,19 +128,20 @@
       await shot('5-comments-thread-open', '#rpanel');
 
       // Reply on GitHub: one click, held 5s with Undo; Undo keeps the words; then it posts
-      check('a reply waits 5s before it posts', CB.prFeedback.replyHold.ms, 5000);
-      CB.prFeedback.replyHold.ms = location.hash === '#shots' ? 30000 : 600;
+      check('a reply is a hold: it waits 5s before it posts', notifyutil.LIFE.hold, 5000);
+      notifyutil.LIFE.hold = location.hash === '#shots' ? 30000 : 600;
       q('[data-cm="reply"]', open).click();
       await until(() => field());
       field().value = 'Closed it in the defer';
       cmdEnter(field());
       await until(() => toastWith('Posting your reply on api#41') && q('.cm-ghbusy', row('gh:T1')), 3000, 'the hold\'s toast, the thread busy');
-      check('held: nothing posted yet, its toast offers Undo, the thread reads busy', [posted('POST /api/github/pr/thread/reply').length, words(q('button', toastWith('Posting your reply'))), !!q('.cm-ghbusy', row('gh:T1'))], [0, 'Undo', true]);
+      const replyRec = CB.notify._store().all().filter(r => r.kind === 'hold' && /^Posting your reply/.test(r.text)).at(-1) || {};
+      check('its record carries the workspace\'s key and the PR\'s row as its place, as Ready for review\'s does', [replyRec.key, replyRec.place], ['ACME-12', { view: 'prs', ref: 'api#41' }]);
+      check('held: nothing posted yet, its toast offers Undo, the thread reads busy', [posted('POST /api/github/pr/thread/reply').length, words(q('.nb-undo', toastWith('Posting your reply')).firstChild), !!q('.cm-ghbusy', row('gh:T1'))], [0, 'Undo', true]);
       await shot('6-reply-held', '#rpanel');
-      q('button', toastWith('Posting your reply')).click();
+      q('.nb-undo', toastWith('Posting your reply')).click();
       await sleep(900);
       await until(() => field(), 3000, 'the box back after Undo');
-      CB.prFeedback.replyHold.ms = 600;
       check('Undo: nothing posted, the words still in the box', [posted('POST /api/github/pr/thread/reply').length, field() && field().value], [0, 'Closed it in the defer']);
       cmdEnter(field());
       await until(() => posted('POST /api/github/pr/thread/reply').length === 1, 5000, 'the reply posts after its hold');

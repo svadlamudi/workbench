@@ -1196,6 +1196,20 @@
     const hollow = $('.dk-att .bf-pr .ci-dot', cardOf('SBX-90')), hcs = hollow && getComputedStyle(hollow);
     check('r22 dock: a PR whose checks have no result yet still has its CI mark, a hollow grey dot',
       [hollow && hollow.dataset.ci, hcs && hcs.backgroundColor, hcs && hcs.boxShadow !== 'none'], ['none', 'rgba(0, 0, 0, 0)', true]);
+    // polish1 C4: one mark of a meaning on a card: a merged PR's icon and count are as neutral as an
+    // open one's, its green the CI dot's alone
+    const paint = v => { const p = document.createElement('i'); p.style.color = v; document.body.append(p); const c = getComputedStyle(p).color; p.remove(); return c; };
+    const merged = $('.dk-att .bf-pr', cardOf('SBX-86')), mergedIcon = merged && $('svg', merged), mergedDot = merged && $('.ci-dot', merged);
+    check('polish1 C4: a merged PR on a card: its icon and count in the neutral of an open one, only its CI dot green',
+      [merged && merged.dataset.state, merged && getComputedStyle(merged).color === paint('var(--text-dim)'), mergedIcon && getComputedStyle(mergedIcon).stroke === paint('var(--text-dim)'), mergedDot && getComputedStyle(mergedDot).backgroundColor === paint('var(--done)')],
+      ['merged', true, true, true]);
+    // polish1 C3: Your turn is one look app-wide: the drawer's session row too, a filled dot, no ring
+    CB.dash.details('SBX-83');
+    await until(() => !!$('.dd:not(.hidden) .bs-row'), 4000, 'SBX-83\'s drawer with its session row');
+    const turnRow = $('.dd:not(.hidden) .bs-row'), turnDot = turnRow && $('.cb-dot', turnRow), turnWord = turnRow && $('.bs-state', turnRow);
+    check('polish1 C3: a drawer\'s session row at its turn: the dot filled orange, no ring, and the words Your turn',
+      [turnDot && turnDot.dataset.state, turnDot && getComputedStyle(turnDot).backgroundColor === paint('var(--you)'), turnDot && getComputedStyle(turnDot).boxShadow, turnWord && turnWord.textContent], ['turn', true, 'none', 'Your turn']);
+    if ($('.dd:not(.hidden) .dd-close')) { $('.dd:not(.hidden) .dd-close').click(); await until(() => !$('.dd:not(.hidden)'), 2000, false); }
     CB.hoverCards = hoverKept;
     Object.assign(DASHBOARD, JSON.parse(keep));
     width(1400); resized();
@@ -1219,6 +1233,11 @@
     const found = await until(() => ids.every(id => $(`#host .bcard[data-id="${id}"]`)));
     check('the drag cases\' four cards are on the Board', ids.filter(id => !$(`#host .bcard[data-id="${id}"]`)), []);
     if (!found) return;
+    // polish1 C3: a session card at its turn says it as a ticket card's dock does: a filled dot, Your turn
+    const you = (() => { const p = document.createElement('i'); p.style.color = 'var(--you)'; document.body.append(p); const c = getComputedStyle(p).color; p.remove(); return c; })();
+    const adhoc = $('#host .bcard[data-id="s:adhoc-1"]'), adhocDot = $('.bc-state .cb-dot', adhoc), adhocWord = $('.bc-state .bs-state', adhoc);
+    check('polish1 C3: a session card at its turn: the dot filled orange, no ring, and the words Your turn',
+      [adhocDot.dataset.state, getComputedStyle(adhocDot).backgroundColor === you, getComputedStyle(adhocDot).boxShadow, adhocWord.textContent], ['turn', true, 'none', 'Your turn']);
     const markOf = c => (c.classList.contains('drop-ok') ? 'ok' : c.classList.contains('drop-refused') ? 'refused' : c.classList.contains('drop-no') ? 'no' : '');
     const left = () => [document.querySelectorAll('#host .drop-ok, #host .drop-refused, #host .drop-no, #host .drop-over').length, document.querySelectorAll('#host [data-drop]').length,
       document.querySelectorAll('#host .lane-head[data-drop-title]').length];

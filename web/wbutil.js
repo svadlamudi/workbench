@@ -200,24 +200,6 @@ const wbutil = (() => {
   // told that the session ended (it says so) and carrying the deep link, so signing in returns there.
   const signInPath = hash => '/login.html?signedout=1' + str(hash);
 
-  // toastDrops are the toasts that leave as a new one arrives: the one of the same tag (its words, or
-  // what it is about: the new one renews it), then the oldest ones past TOAST_MAX, plain ones before
-  // failures (a failure stays until dismissed; only three failures make the oldest go). live: the
-  // toasts showing, oldest first, as their tags or as {tag, sticky}.
-  const TOAST_MAX = 3;
-  function toastDrops(live, msg) {
-    const rest = list(live).map((m, i) => (m && typeof m === 'object' ? { tag: m.tag, sticky: !!m.sticky, i } : { tag: m, sticky: false, i }));
-    const same = rest.filter(x => x.tag === msg), kept = rest.filter(x => x.tag !== msg);
-    const byAge = [...kept.filter(x => !x.sticky), ...kept.filter(x => x.sticky)];
-    return [...same, ...byAge.slice(0, Math.max(0, kept.length + 1 - TOAST_MAX))].map(x => x.i);
-  }
-
-  // toastTone is a toast's tone: 'error' when its caller says so, or when its words say something
-  // failed (callers pass err.message in a plain toast) and it offers no action (Undo, Open): a failure
-  // with an action is one its caller names.
-  const FAILED = /^(Cannot |Could not |Couldn't |Failed |Invalid |Error)| failed/;
-  const toastTone = (msg, tone = '', hasAction = false) => (tone === 'error' || (!hasAction && FAILED.test(String(msg == null ? '' : msg))) ? 'error' : '');
-
   // addMenuItems name the items of the strip's + menu, in order, 'sep' between groups, Settings… last: a PR's
   // workspace and a review workspace only while GitHub is on, which fetches the pull requests.
   const addMenuItems = () => ['workspace', 'main', ...(P.feature('github') ? ['pr', 'review'] : []), 'sep', 'ticket', 'terminal', 'sep', 'settings'];
@@ -966,7 +948,7 @@ const wbutil = (() => {
   const clearKey = e => !!e && e.keyCode === 76 && !!e.ctrlKey && !e.metaKey && !e.altKey && !e.shiftKey && !e.isComposing;
 
   return {
-    keyTip, keyText, signInPath, TOAST_MAX, toastDrops, toastTone, overflowTab, clearKey, isNoTicketKey, ticketKey, spaceKey, spacePath, cleanTabs, stackGroups, stackHome, foldStacks, reconcileTabs, storedTabs, storedShown, keyLabel, ariaKeys, addMenuItems, NEW_ITEMS, newMenuItems, newTicketTitle, shownTerms, rememberShown, boardTerm, closedTerms, keepClosed, insertTab, neighbour, placeTab, cycle, overflow,
+    keyTip, keyText, signInPath, overflowTab, clearKey, isNoTicketKey, ticketKey, spaceKey, spacePath, cleanTabs, stackGroups, stackHome, foldStacks, reconcileTabs, storedTabs, storedShown, keyLabel, ariaKeys, addMenuItems, NEW_ITEMS, newMenuItems, newTicketTitle, shownTerms, rememberShown, boardTerm, closedTerms, keepClosed, insertTab, neighbour, placeTab, cycle, overflow,
     aggregate, isAgent, inWorkspace, sessionsOf, workspaceStatus, ticketTitle, pendingState, cleanedText, exitText, spacesSig, finishedWork,
     repoOf, groupChanges, sharedBranch, changesSummary, inRepo, reviewCounts, changeRows, filesUnder, stepRow, sideStep, noChangesText,
     onlyFiles, commentsChip,

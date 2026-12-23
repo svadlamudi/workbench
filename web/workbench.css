@@ -116,15 +116,11 @@ body.ws-dragging, body.ws-dragging * { cursor: grabbing !important; }
 .cv-dim { flex: none; color: var(--text-dim); }
 .cv-sum { margin-left: auto; padding-left: 6px; max-width: 100%; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
 .cv-off .cv-seg, .cv-off .cv-bar { opacity: .5; pointer-events: none; }
-/* Pull in latest main, beside the branch and its base in a ticket's workspace, here and in the top bar
-   (#tbPull, which app.css narrows as the bar does), badged with the commits behind origin/main as of
-   the last fetch; a narrow sidebar keeps its icon and badge */
-.cv-pull { flex: 0 1 auto; display: flex; align-items: center; gap: 5px; min-width: 0; height: var(--h-row, 22px); padding: 0 6px; border-radius: 4px; color: var(--text-dim); white-space: nowrap; }
-.cv-pull:hover { background: var(--hover); color: var(--text); }
-.cv-pull svg { flex: none; }
+/* Pull in latest main, in the Changes head after the branch and its base (#tbPull, changespane.css):
+   "Pull" and a neutral count of the commits behind origin/main as of the last fetch; a narrow pane
+   keeps its icon and count */
 .cv-pull-label { min-width: 0; overflow: hidden; text-overflow: ellipsis; }
-.cv-pull-n { flex: none; min-width: 16px; height: 16px; padding: 0 4px; border-radius: 8px; background: color-mix(in srgb, var(--wait) 22%, transparent); color: var(--wait-text); font: 600 var(--fs-2xs, 11px)/calc(16px * var(--k, 1)) var(--ui-font); text-align: center; }
-.cv-pull.queued .cv-pull-label, .tb-pull.queued .cv-pull-label { color: var(--wait-text); }
+.cv-pull-n { flex: none; font-variant-numeric: tabular-nums; }
 .tb-pull { gap: 5px; color: var(--text-dim); }
 .tb-pull:hover { color: var(--text); }
 /* Clean Up… in a ticket's workspace, at the right of the top bar: the ticket's Clean Up dialog */

@@ -62,10 +62,11 @@ test('newestUndoable: what ⌘Z takes back, the newest hold, undo or Undo of a v
 test('pillFor: one pill for a record that ended unseen; none watched, auto, taken back, an ask or poured into a job', () => {
   const end = o => ({ id: 'e', kind: 'job', state: 'done', key: 'PROJ-1', text: 'Made its workspace', seen: false, ...o });
   for (const [name, r, want] of [
-    ['job done', end({ go: { label: 'Open workspace' } }), { kind: 'end', id: 'end-e', text: 'Made its workspace', key: 'PROJ-1', action: 'Open workspace' }],
-    ['stopped', end({ state: 'stopped' }), { kind: 'end', id: 'end-e', text: 'Made its workspace', key: 'PROJ-1', action: '' }],
-    ['failed, can retry', end({ state: 'failed', text: 'Not cleaned', can: { retry: true } }), { kind: 'fail', id: 'end-e', text: 'Not cleaned', key: 'PROJ-1', action: 'Retry' }],
-    ['restart', end({ kind: 'hold', state: 'failed', text: 'Not sent: Workbench restarted', can: { retry: true } }), { kind: 'fail', id: 'end-e', text: 'Not sent: Workbench restarted', key: 'PROJ-1', action: 'Send again' }],
+    ['job done', end({ go: { label: 'Open workspace' } }), { kind: 'end', id: 'end-e', text: 'Made its workspace', key: 'PROJ-1', action: 'Open workspace', go: '' }],
+    ['stopped', end({ state: 'stopped' }), { kind: 'end', id: 'end-e', text: 'Made its workspace', key: 'PROJ-1', action: '', go: '' }],
+    ['failed, can retry', end({ state: 'failed', text: 'Not cleaned', can: { retry: true } }), { kind: 'fail', id: 'end-e', text: 'Not cleaned', key: 'PROJ-1', action: 'Retry', go: '' }],
+    ['failed, keeps its Open', end({ state: 'failed', text: 'Not written', go: { label: 'Open walkthrough', view: 'workspace' } }), { kind: 'fail', id: 'end-e', text: 'Not written', key: 'PROJ-1', action: '', go: 'Open walkthrough' }],
+    ['restart', end({ kind: 'hold', state: 'failed', text: 'Not sent: Workbench restarted', can: { retry: true } }), { kind: 'fail', id: 'end-e', text: 'Not sent: Workbench restarted', key: 'PROJ-1', action: 'Send again', go: '' }],
     ['seen', end({ seen: true }), null],
     ['auto', end({ auto: true }), null],
     ['undone', end({ state: 'undone' }), null],
@@ -75,7 +76,7 @@ test('pillFor: one pill for a record that ended unseen; none watched, auto, take
     ['running', end({ state: 'running' }), null],
   ]) {
     const p = n.pillFor(r);
-    assert.deepStrictEqual(p && { kind: p.kind, id: p.id, text: p.text, key: p.key, action: p.action }, want, name);
+    assert.deepStrictEqual(p && { kind: p.kind, id: p.id, text: p.text, key: p.key, action: p.action, ...(p.kind === 'fail' || p.kind === 'end' ? { go: (p.go && p.go.label) || '' } : {}) }, want, name);
   }
 });
 
@@ -101,8 +102,22 @@ test('spoken: read once, with the seconds and the key that undoes a timed one', 
     [{ kind: 'hold', key: 'PROJ-1', text: 'Sending round 2', secs: 5 }, 'PROJ-1: Sending round 2, in 5 seconds. Undo: Command Z'],
     [{ kind: 'undo', text: 'Archived', secs: 0, undoKey: 'Control Z' }, 'Archived. Undo: Control Z'],
     [{ kind: 'fail', key: 'PROJ-8', text: 'Not cleaned' }, 'PROJ-8: Not cleaned'],
+    [{ kind: 'result', key: 'nt-proj14-tax-api', text: 'Split G1 off to nt-proj14-tax-api' }, 'Split G1 off to nt-proj14-tax-api'],
     [{ kind: 'say', text: 'Copied' }, 'Copied'],
   ]) assert.strictEqual(n.spoken(args), want);
+});
+
+test('keyLead: a pill leads with its key unless its words name it', () => {
+  for (const [key, text, want] of [
+    ['PROJ-1', 'Made its workspace', 'PROJ-1'],
+    ['nt-proj14-tax-api', 'Split G1 off to nt-proj14-tax-api', ''],
+    ['PROJ-12', 'Archived PROJ-12', ''],
+    ['PROJ-1', 'Archived PROJ-12', 'PROJ-1'],
+    ['PROJ-1', "PROJ-1's agent was not asked", ''],
+    ['a.b', 'Made axb', 'a.b'],
+    ['', 'Copied', ''],
+    ['PROJ-1', null, 'PROJ-1'],
+  ]) assert.strictEqual(n.keyLead(key, text), want, `${key} / ${text}`);
 });
 
 test('failed: the words toast() is handed that say something did not work', () => {

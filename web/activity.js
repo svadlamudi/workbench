@@ -6,7 +6,8 @@
 // what it read to the other tabs, which never poll it. With nothing in those states nobody polls: an
 // /api answer's X-WB-Activity header with a new revision reads the list once. A change made here
 // (put, an action) reads it at once and tells the others. A tab in sight reads it once just after a
-// hold's until, for how it went. Each change fires cb:activity on document
+// hold's until, for how it went. Marking records seen is bookkeeping, sent apart from the click that
+// set it off (CB.busy.apart), so no button waits on it. Each change fires cb:activity on document
 // with { changed: [ids], ended: [records that just reached done, failed, stopped or undone] }.
 (() => {
   const U = activityutil, raw = window.fetch.bind(window);
@@ -37,7 +38,7 @@
   window.CB = window.CB || {};
   CB.activity = {
     all: c.all, of: c.of, sections: c.sections, now: c.now, rev: c.rev,
-    seen: c.seen, forget: c.forget, stop: c.stop, retry: c.retry, undo: c.undo, pause: c.pause,
+    seen: which => (window.CB.busy && CB.busy.apart ? CB.busy.apart(() => c.seen(which)) : c.seen(which)), forget: c.forget, stop: c.stop, retry: c.retry, undo: c.undo, pause: c.pause,
     put: c.put, refresh: c.refresh, polling: c.polling,
   };
   c.refresh();

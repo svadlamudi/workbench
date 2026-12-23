@@ -5,8 +5,9 @@
 // screen's one orange button), a hairline, then Pause while the agent works and Message agent as
 // quiet icons (menu 'agent') and ⋯ (menu 'workspace'). A no-ticket workspace shows its title alone.
 // No avatar and no persona: the rail's tab says which workspace this is. The git tools left the
-// header with their ids: the branch, the compare base and Pull sit in the status bar (#sbGit), the
-// change filter and navigation in the Changes pane (#cvNav), Clean up… in ⋯. The 'crew' inventory
+// header with their ids: the branch sits in the status bar (#sbGit); the compare base is the Changes
+// head's menu and Pull its count (changes.js), the change filter and navigation in the Changes pane
+// (#cvNav), Clean up… in ⋯. The 'crew' inventory
 // enricher adds the step notes, Next and the status from the session's activity
 // (GET /api/sessions/activity), and CB.crew holds Pause / Stop, the chip and what the agent writes.
 // The chip's action is the workspace's step (item.step, steputil.js): the header never derives its own.
@@ -188,7 +189,8 @@
 
   const sbGit = Object.assign(document.createElement('span'), { id: 'sbGit', className: 'sb-git' });
   const cvNav = Object.assign(document.createElement('span'), { id: 'cvNav', className: 'cv-nav' });
-  const HOMES = [[sbGit, ['tbBranch', 'tbBase', 'tbPull']], [cvNav, ['chgFilter', 'tbNav']]];
+  // #tbBase stays where the markup has it, never shown: the Changes head's menu picks the base
+  const HOMES = [[sbGit, ['tbBranch']], [cvNav, ['chgFilter', 'tbNav']]];
 
   function moveWidgets() {
     const crumbs = document.getElementById('sbCrumbs'), bar = document.querySelector('#viewChanges .cv-bar');
@@ -199,16 +201,13 @@
       for (const id of ids) { const el = document.getElementById(id); if (el && el.parentElement !== home) home.append(el); }
     }
     syncBase();
-    if (CB.reorder && CB.reorder.apply) CB.reorder.apply('header.tools');
   }
 
-  // The base, Pull and the change navigation show only while the workspace compares with a base,
-  // as the box they left (#tbChanges, app.js) says.
+  // The change navigation shows only while the workspace compares with a base, as the box it left
+  // (#tbChanges, app.js) says.
   const changesBox = document.getElementById('tbChanges');
   function syncBase() {
-    const off = !changesBox || changesBox.classList.contains('hidden');
-    sbGit.toggleAttribute('data-nobase', off);
-    cvNav.toggleAttribute('data-nobase', off);
+    cvNav.toggleAttribute('data-nobase', !changesBox || changesBox.classList.contains('hidden'));
   }
   if (changesBox && typeof MutationObserver !== 'undefined') new MutationObserver(syncBase).observe(changesBox, { attributes: true, attributeFilter: ['class'] });
 
@@ -456,7 +455,7 @@
       holds.set(it.key, it.state === 'work' ? 'pausing' : 'paused');
       toast(`${it.key} pauses after this step`);
       CB.inventory.refresh();
-    } catch (err) { toast('Cannot pause: ' + err.message); }
+    } catch (err) { CB.notify.fail({ text: 'Cannot pause: ' + err.message }); }
   }
 
   // unpause is Continue: it takes the pause back and, only when the agent sits idle or paused, tells
@@ -468,10 +467,10 @@
       holds.set(it.key, 'off');
       if (plan.message) {
         const told = await postJSON('sessions/paste', { name: nameOf(s), text: plan.message + '\r' }).then(() => true, () => false);
-        if (!told) toast(`Could not reach ${it.key}'s agent: open its terminal (Message agent ▾)`, 6000);
+        if (!told) CB.notify.fail({ text: `Could not reach ${it.key}'s agent: open its terminal (Message agent ▾)` });
       } else toast(it.agentWorking ? `${it.key} keeps going: the pause is off` : `${it.key}: the pause is off`);
       CB.inventory.refresh();
-    } catch (err) { toast('Cannot continue: ' + err.message); }
+    } catch (err) { CB.notify.fail({ text: 'Cannot continue: ' + err.message }); }
   }
 
   // ---- writing to the agent. What the agent's session itself asks at its prompt (a question, a
@@ -536,7 +535,7 @@
       if (opts.send) return !!(await opts.send(text, { start }));
       if (ask && CB.asks) return ['delivered', 'queued'].includes(((await CB.asks.answer(ask, { text })) || {}).status);
       if (live) return postJSON('sessions/paste', { name, text: text + '\r' }).then(() => true, () => false);
-      return postJSON('tickets/message', { key: it.key, text, fresh: true }).then(() => true, err => { toast(`Could not start ${it.key}'s agent: ${err.message}`, 6000); return false; });
+      return postJSON('tickets/message', { key: it.key, text, fresh: true }).then(() => true, err => { CB.notify.fail({ text: `Could not start ${it.key}'s agent: ${err.message}` }); return false; });
     };
     const send = async () => {
       const text = box.value.trim();
@@ -549,7 +548,7 @@
       } else {
         sendBtn.disabled = false;
         box.focus();
-        if (!opts.send && (live || ask)) toast('Not delivered: open its terminal', 6000);
+        if (!opts.send && (live || ask)) CB.notify.fail({ key: it.key || '', text: 'Not delivered: open its terminal' });
       }
     };
     // the words asked for show even where no session can take them yet: what to send once one runs
@@ -578,7 +577,7 @@
       await postJSON('sessions/interrupt', { name: nameOf(s), twice });
       toast(twice ? 'Stopped the agent (Esc Esc)' : 'Sent Esc to the agent');
       return true;
-    } catch (err) { toast('Cannot stop: ' + err.message); return false; }
+    } catch (err) { CB.notify.fail({ text: 'Cannot stop: ' + err.message }); return false; }
   }
 
   function openTerminal(it, name = '') {
@@ -739,22 +738,20 @@
     return info && info.path && !info.empty ? Math.max(1, info.b - info.a + 1) : 0;
   }
 
-  // said is a failed request's reason: the server's {detail} or {error}, else its words.
-  const said = err => { try { const j = JSON.parse(err.message); return j.detail || j.error || err.message; } catch { return err.message; } };
-
-  // relaunch restarts the session's claude with a model or permission mode, once the user agrees:
-  // claude takes both only when it starts.
+  // relaunch restarts the session's claude with a model or permission mode, as claude takes both only
+  // when it starts: a hold (CB.notify), asking nothing, as it ends the running claude; the relaunch
+  // goes out once the hold ends, its Undo sending nothing. It answers whether claude restarted.
   async function relaunch(it, kind, value) {
     const s = sessionOf(it), name = nameOf(s), t = launches.get(name) || {};
     const label = (C().launchChoices(kind, kind === 'model' ? C().MODELS : C().PERMISSIONS, value, name).find(c => c.value === value) || {}).label || value;
     const what = kind === 'model' ? `the ${label} model` : `${label} permissions`;
-    const ok = await CB.confirm({ title: `Restart ${name} with ${what}?`, text: `claude takes its ${kind === 'model' ? 'model' : 'permissions'} when it starts. This ends the running claude${it.agentWorking ? ', mid-step,' : ''} and resumes the same conversation in the same terminal.`, ok: 'Restart', icon: 'bot' });
-    if (!ok) return false;
     // a model change names no mode: the server keeps the session's own pick, else Settings' as it is
     // now; Permissions names one, the session's own from then on
     const body = { name, model: kind === 'model' ? value : t.model || '', permissionMode: kind === 'permissions' ? value : '' };
-    try { await postJSON('sessions/relaunch', body); } catch (err) { toast(`Cannot restart ${name}: ${said(err)}`, 8000); return false; }
-    toast(`${name} restarted with ${what}`);
+    const o = await CB.notify.hold({ key: (it && it.key) || '', text: `Restarting ${name} with ${what}`, failed: 'Not restarted', done: `${name} restarted with ${what}`, undone: `${name} keeps running as it was`,
+      also: `This ends the running claude${it.agentWorking ? ', mid-step,' : ''} and resumes the same conversation in the same terminal.`,
+      commit: { method: 'POST', url: '/api/sessions/relaunch', body } });
+    if (o.state !== 'done') return false;
     askLaunch(name, true);
     if (CB.dash && CB.dash.refresh) CB.dash.refresh();
     return true;
@@ -830,7 +827,7 @@
     if (rc && !rc.classList.contains('hidden')) out.push({ label: 'Remote Control…', hint: 'this session from your phone', run: () => rc.click() });
     out.push('sep');
     if (CB.pullMain && builder) {
-      const n = (document.querySelector('#tbPull .cv-pull-n') || {}).textContent || '';
+      const n = CB.pullMain.behind ? CB.pullMain.behind() : '';
       out.push({ label: 'Pull in latest main…', hint: n ? `${n} behind` : '', title: 'Pull in latest main, with each repo’s rebase, squash and push', run: () => CB.pullMain.open(it.path) });
     }
     out.push('sep');
@@ -956,6 +953,11 @@
     right.style.setProperty('--wh-lead', least + 'px');
     const tools = tsep ? right.getBoundingClientRect().right - tsep.getBoundingClientRect().left + parseFloat(getComputedStyle(tsep).marginRight || 0) : 0;
     if (cd) cd.classList.remove('cd-gone');
+    if (cw) cw.classList.remove('cw-gone');
+    const seg = sc.querySelector('.cseg'), act = chip.action, back = line1.querySelector(':scope > .tab-back');
+    if (back) back.classList.remove('wh-back-short');
+    sc.classList.remove('sc-tight');
+    if (seg && act && seg.dataset.short) { seg.textContent = act.label; seg.title = seg.dataset.tipWas || ''; delete seg.dataset.short; delete seg.dataset.tipWas; }
     if (cd && chip.long) cd.textContent = chip.detail;
     sc.style.flexShrink = '0';
     sc.style.maxWidth = 'none';
@@ -972,12 +974,28 @@
     }
     const gone = !!cd && !wordShows(cd);
     if (gone) cd.classList.add('cd-gone');
+    // never a cut word: a segment's label with no room for the whole of it swaps to its short form
+    // (chiputil.verb: "Push", "Start…"), and a state word with no room is dropped, the dot left; the
+    // tooltips keep the whole of both
+    if (seg && act && cut(seg)) {
+      const short = chiputil.verb(act.label);
+      if (short !== seg.textContent) { seg.dataset.short = '1'; seg.dataset.tipWas = seg.title; seg.title = act.tip && act.tip !== act.label ? `${act.label}: ${act.tip}` : act.label; seg.textContent = short; }
+      // the short form still cut (a phone's header with the way back in it): the way back drops its
+      // word for its arrow, its name kept in its label and tooltip; still cut, the chip draws tight
+      // (its segment's padding and its clearances halved)
+      if (cut(seg) && back) back.classList.add('wh-back-short');
+      if (cut(seg)) sc.classList.add('sc-tight');
+    }
+    const wordGone = !!cw && cut(cw);
+    if (wordGone) cw.classList.add('cw-gone');
     const bar = line1.getBoundingClientRect(), from = right.getBoundingClientRect().left, width = sc.getBoundingClientRect().width;
     const prev = right.previousElementSibling, ends = prev && prev.getBoundingClientRect();
     const leftEnd = ends && ends.width ? ends.right : from, rightStart = tsep ? tsep.getBoundingClientRect().left : right.getBoundingClientRect().right;
-    right.style.setProperty('--wh-lead', Math.max(least, chiputil.place(bar, leftEnd, rightStart, width) - from).toFixed(2) + 'px');
+    right.style.setProperty('--wh-lead', Math.max(sc.classList.contains('sc-tight') ? Math.min(least, 4) : least, chiputil.place(bar, leftEnd, rightStart, width) - from).toFixed(2) + 'px');
     const part = !!cd && !!chip.whole && cd.textContent !== chip.long;
-    if (chip.why || chip.tail || part || gone || cut(cd) || cut(cw) || (!cd && !!chip.detail)) sc.title = chip.tip; else sc.removeAttribute('title');
+    // (a part the header's width hides, its container queries, is hidden as much as a cut one)
+    const unseen = e => !!e && !e.getClientRects().length;
+    if (chip.why || chip.tail || part || gone || wordGone || cut(cd) || cut(cw) || unseen(cw) || (unseen(cd) && !!chip.detail) || (!cd && !!chip.detail)) sc.title = chip.tip; else sc.removeAttribute('title');
     fitted = { path: drawn && drawn.path, sc, box: boxOf(sc) };
     if (was) easeChip(was);
   }

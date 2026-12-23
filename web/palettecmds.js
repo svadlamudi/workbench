@@ -60,7 +60,7 @@
         CB.ws.setScope(scope);
         if (CB.ws.nav() === 'grid') CB.overview.show();
         else if (CB.wsTree.folded()) CB.wsTree.toggle();
-        if (was !== scope && typeof toastAction === 'function') toastAction(SCOPE_SAID[scope], 'Undo', () => CB.ws.setScope(was));
+        if (was !== scope) CB.notify.undo({ text: SCOPE_SAID[scope], undo: () => CB.ws.setScope(was) });
       },
     });
   }

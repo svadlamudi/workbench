@@ -49,7 +49,7 @@
     ok.click();
     await until(() => WRITES.slice(writes).includes('POST /api/reviews/adds') && !!m.dataset.add, 5000, `${name}: Add & start review hands the server the add`);
     const now = $1('.row-btns .ok', m);
-    check(`${name}: Add & start review keeps the dialog, the add's now: no button left busy`, [!!$1('.modal.rb-paste:not(.mo-ghost)'), !!$1('.rb-job', m), now && now.getAttribute('aria-busy')], [true, true, null]);
+    check(`${name}: Add & start review keeps the dialog, the add's now: no button left busy`, [!!$1('.modal.rb-paste:not(.mo-ghost)'), !!$1('.jb-job', m), now && now.getAttribute('aria-busy')], [true, true, null]);
     m.dispatchEvent(new KeyboardEvent('keydown', { key: 'Escape', bubbles: true, cancelable: true }));
   }
 

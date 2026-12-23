@@ -79,6 +79,7 @@ window.fetch = async (url, opts = {}) => {
   return new Response(JSON.stringify(json), { status: answers[path] ? 200 : 404, headers: { 'Content-Type': 'application/json' } });
 };
 </script>
+<script src="notifystub.js"></script>
 <!-- The profile, as every page of the browser tests sets it (web/profile.js and the example's) -->
 <script src="../../web/profile.js"></script>
 <script>

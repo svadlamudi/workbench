@@ -271,12 +271,3 @@ test('summaryLine: the collapsed line of the pane', () => {
   assert.match(S.summaryLine(groups, new Map()), /^3 groups · 2 PRs open$/);
   assert.strictEqual(S.summaryLine([], new Map()), '');
 });
-
-test('splitToast: the news, then the steps that did not finish in plain words as an error, the raw text its tooltip', () => {
-  const o = notes => u.splitOutcome({ ok: true, status: 200, json: { key: 'ACME-9', notes } });
-  assert.deepStrictEqual(u.splitToast(o([]), 'G1'), { text: 'G1 split off to ACME-9', error: false, title: '' });
-  assert.deepStrictEqual(u.splitToast(o(['ended the terminals ACME-12-sh']), 'G1'), { text: 'G1 split off to ACME-9', error: false, title: '' }, 'news of what it did is no failure');
-  const bad = u.splitToast(o(['ended the terminals ACME-12-sh', 'tix set ACME-9 notes x failed: tix: bad field', 'go.work: no such file']), 'G1');
-  assert.deepStrictEqual(bad, { text: 'G1 split off to ACME-9, but a ticket tool command failed and the Go workspace file was not updated. Hover for what it said.', error: true,
-    title: 'tix set ACME-9 notes x failed: tix: bad field\ngo.work: no such file' });
-});

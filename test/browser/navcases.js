@@ -1392,7 +1392,7 @@
         if (del) del.click();
         const gone = !CB.ws.groups.list().some(g => g.id === gid);
         const told = $all('#toast > .nb:not(.mo-ghost)').reverse().find(x => /Deleted group/.test(x.textContent));
-        const undo = told && told.querySelector('[data-nb="ta"]'), said = told ? told.querySelector('.nb-t').textContent : '';
+        const undo = told && told.querySelector('.nb-undo'), said = told ? told.querySelector('.nb-t').textContent : '';
         if (undo) undo.click();
         check('a right-click on a group\'s rail label opens the group\'s menu; Delete Group deletes it with an Undo that puts it back as it was (Z4-12)',
           [['Rename…', 'Colour', 'Open all', 'Close all', 'Delete group'].filter(l => !gRows.includes(l)), gone, said.includes(`Deleted group ${gname}`), !!undo, JSON.stringify(CB.ws.groups.list()) === before], [[], true, true, true, true]);

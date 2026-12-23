@@ -19,6 +19,7 @@ import (
 	"sync"
 	"time"
 
+	"github.com/svadlamudi/workbench/internal/activity"
 	"github.com/svadlamudi/workbench/internal/fsx"
 	"github.com/svadlamudi/workbench/internal/github"
 	"github.com/svadlamudi/workbench/internal/httpx"
@@ -153,9 +154,11 @@ type mergeRuns struct {
 	prsOf func(key string) ([]string, int, error) // the ticket's PRs, an HTTP status for an error
 	space func(key string) string                 // the ticket's workspace, "" for none
 	send  func(ctx context.Context, key, text string) error
-	now   func() time.Time
-	after func(time.Duration) <-chan time.Time
-	poll  time.Duration
+	// publish says each saved run's record to the activity store (mergejob.go); nil says nothing
+	publish func(ref string, r activity.Record)
+	now     func() time.Time
+	after   func(time.Duration) <-chan time.Time
+	poll    time.Duration
 
 	ctx    context.Context
 	cancel context.CancelFunc
@@ -177,7 +180,7 @@ func newMergeRuns(dir string, gh mergeGitHub) *mergeRuns {
 
 // ---- the server's runs
 
-var mergeRunsBySrv sync.Map // *serverpkg.Server -> *mergeRuns
+var mergeRunsBySrv serverpkg.PerServer // *serverpkg.Server -> *mergeRuns
 
 func init() {
 	serverpkg.RouteRegistrars = append(serverpkg.RouteRegistrars, registerMergeRuns)
@@ -200,6 +203,7 @@ func registerMergeRuns(s *serverpkg.Server, mux *http.ServeMux) {
 	}
 	of := func() *mergeRuns { return mergeRunsOf(s) }
 	routeMergeRuns(mux, of)
+	publishMergeRuns(s)
 }
 
 // startMergeRuns makes the server's runs once every route is registered, ends them as Workbench
@@ -226,6 +230,7 @@ func startMergeRuns(s *serverpkg.Server) {
 	}
 	m.space = func(key string) string { return ticketSpace(o, key) }
 	m.send = func(ctx context.Context, key, text string) error { return sendToTicketAgent(ctx, o, key, text) }
+	m.publish = mergePublisher(s)
 	mergeRunsBySrv.Store(s, m)
 	s.OnStop(m.stop)
 	if mergeRunResume {
@@ -339,6 +344,9 @@ func (m *mergeRuns) save(r *MergeRun) {
 	data, _ := json.MarshalIndent(stored, "", "  ")
 	if err := fsx.WriteFileAtomic(m.path(r.Key), append(data, '\n')); err != nil {
 		slog.Warn("merge run not saved", "key", r.Key, "error", err)
+	}
+	if m.publish != nil {
+		m.publish(mergeRef(r), mergeRecord(r, m.space(r.Key)))
 	}
 }
 

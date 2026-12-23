@@ -1704,6 +1704,13 @@ Object.assign(dashutil, (() => {
     return [...t].slice(0, MAX_TITLE).join('');
   }
 
+  // createSub is Create workspace's line under its title, saying which conversation it is for: its
+  // name and what it is about (workspaceTitle), else the directory it runs in; never its bare id.
+  function createSub(s, prompt = '', where = '') {
+    const words = [sessionName(s), workspaceTitle(s, prompt)].filter(Boolean).join(' · ');
+    return words || (where ? `A claude session in ${where}` : 'A claude session');
+  }
+
   // repoRow is the Repos row of New ticket workspace: with more clones than fit a line (REPO_ROW + 1),
   // the REPO_ROW picked last (lastPicked: {name: time}; before any pick, the first listed) and any
   // picked now, in the listed order, and how many "More…" opens; all of them once it is open.
@@ -1784,7 +1791,7 @@ Object.assign(dashutil, (() => {
   }
 
   return { cardSummary,
-    rowAction, sessionActs, sessionBadge, sessionMenu, placeOf, attachTip, resumeTip, moveKind, moveOffer, createOffer, busyNote, cdCommand, moveProblem, workspaceTitle,
+    rowAction, sessionActs, sessionBadge, sessionMenu, placeOf, attachTip, resumeTip, moveKind, moveOffer, createOffer, busyNote, cdCommand, moveProblem, workspaceTitle, createSub,
     REPO_ROW, repoRow, baseChoices, workspaceRequest, submitOutside, strandedSessions,
   };
 })());
@@ -2658,13 +2665,13 @@ Object.assign(dashutil, (() => {
     return `${plural(n, 'issue')} in Jira${order}`;
   }
 
-  // takeOver asks before Assign to me takes an issue over from its assignee: {title, text}, as
-  // CB.confirm takes them.
-  const takeOver = name => ({ title: 'Take it over?', text: `Assigned to ${name} in Jira.` });
+  // takeOverWords are the words of the hold that takes issue key over from name, its assignee in Jira:
+  // {text, done, failed, undone}, as CB.notify.hold takes them.
+  const takeOverWords = (key, name) => ({ text: `Taking ${key} from ${name}`, done: `Took ${key} from ${name}: it is yours in Jira`, failed: 'Not taken over', undone: `${name} keeps ${key}` });
 
   // assignOutcome is what an answer of POST /api/jira/assign for key (r: {ok, status, json, text})
   // comes to: {ok, text, theirs}, text its toast, theirs whose the issue is when that left it alone
-  // (409), which taking it over asks about (takeOver); else the server's words of what failed.
+  // (409), which the board's failure offers to take over (takeOverWords); else the server's words of what failed.
   function assignOutcome(key, r) {
     const j = (r && r.json) || {};
     if (r && r.ok && j.assigned === true) return { ok: true, theirs: '', text: `Assigned ${j.key || key} to you${j.team ? ' and set its team' : ''}` };
@@ -2673,7 +2680,7 @@ Object.assign(dashutil, (() => {
     return { ok: false, theirs: '', text: /^could not /.test(why) ? why.charAt(0).toUpperCase() + why.slice(1) : `Cannot assign ${key} to you: ${why}` };
   }
 
-  return { JIRA_SEARCH_MIN, HIT_ACTS, jiraQuery, searchOutcome, hitActs, assigneeLabel, jiraFound, takeOver, assignOutcome };
+  return { JIRA_SEARCH_MIN, HIT_ACTS, jiraQuery, searchOutcome, hitActs, assigneeLabel, jiraFound, takeOverWords, assignOutcome };
 })());
 
 // Moving a ticket's card (POST /api/tickets/status): moved to the merged lane, a Jira ticket's issue
@@ -2754,8 +2761,8 @@ Object.assign(dashutil, (() => {
   // moveOutcome is what an answer of POST /api/tickets/status moving key to status (r: {ok, status,
   // json, text}) comes to: {ok, text, refused}, text its toast, which says what was done in Jira first
   // (jiraMerged), or why the ticket did not move. refused is why Jira could not take the issue to the
-  // lane's Jira status (a 502 carrying the step that failed), which mergeAnyway asks about, the ticket
-  // having stayed where it was; '' otherwise.
+  // lane's Jira status (a 502 carrying the step that failed), which the board's failure offers to move
+  // past (Move anyway), the ticket having stayed where it was; '' otherwise.
   function moveOutcome(key, status, r) {
     const j = (r && r.json) || {}, step = j.jira || null, did = jiraMerged(step), jira = did ? ` · Jira: ${did}` : '';
     if (r && r.ok && j.ok !== false) return { ok: true, refused: '', text: `${key} moved to ${P.statusLabel(status)}${jira}` };
@@ -2766,12 +2773,6 @@ Object.assign(dashutil, (() => {
     const why = firstText(j.output || j.error) || (r && !r.json && firstText(r.text)) || 'the request failed';
     return { ok: false, refused: '', text: `Cannot move ${key}: ${why}${jira}` };
   }
-
-  // mergeAnyway asks, once Jira could not take a ticket's issue to the Jira status of the lane of
-  // status (why, moveOutcome's refused), whether to move its card there all the same, leaving Jira as
-  // it is: {title, text}, as CB.confirm takes them.
-  const mergeAnyway = (key, why, status = MERGED) => ({ title: `Move the card to ${P.statusLabel(status)} anyway and leave Jira as it is?`,
-    text: `Jira could not move ${key}${toGoal(status)}: ${why}.` });
 
   // toGoal names where a move to status walks a Jira ticket's issue, ' to <status>'; '' for nowhere.
   const toGoal = status => (goalOf(status) ? ' to ' + goalOf(status) : '');
@@ -2809,7 +2810,7 @@ Object.assign(dashutil, (() => {
     return { ok: false, text: `Cannot move ${key} in Jira: ${why}` };
   }
 
-  return { statusBody, jiraFollows, moveTip, mergeFirst, cleanRun, jiraMerged, moveOutcome, mergeAnyway, moveOnItsWay, jiraBehind, mergeNoteText, jiraMergedOutcome };
+  return { statusBody, jiraFollows, moveTip, mergeFirst, cleanRun, jiraMerged, moveOutcome, moveOnItsWay, jiraBehind, mergeNoteText, jiraMergedOutcome };
 })());
 
 // The details drawer's other host: the right panel's Ticket tab beside a workspace (app.js), which
@@ -3351,7 +3352,7 @@ Object.assign(dashutil, (() => {
     return { title: `Park ${key} in the ${env().name} queue?`, text: revokePlan(data, key, 'parked').text };
   }
 
-  // resumeText is what Resume… asks before putting the parked key back in line at the back, {title, text}
+  // resumeText is what Resume says (a hold's second line) before putting the parked key back in line at the back, {title, text}
   // as CB.confirm takes them: its place, after those who waited meanwhile, its session told, and the lock
   // going to the first waiter when nobody holds it.
   function resumeText(data, key) {
@@ -3495,7 +3496,8 @@ Object.assign(dashutil, (() => {
     const kills = list(line.sessions);
     const ends = endLines(line.belongings).filter(l => l.kind !== 'terminals').map(l => (l.goes ? `ends ${l.text}` : `keeps ${l.text}${l.why ? ` (${l.why})` : ''}`));
     const goes = [...items, ...(kills.length ? [`kills ${kills.join(', ')}`] : []), ...ends];
-    return { ok: true, goes: goes.length ? goes.join('\n') : 'nothing to remove', then: line.markDone ? 'marks it done' : cleanupStays(t, line) };
+    const tool = items.filter(x => x !== 'nothing to remove').length; // its first lines are the tool's own, shown as it wrote them
+    return { ok: true, goes: goes.length ? goes.join('\n') : 'nothing to remove', then: line.markDone ? 'marks it done' : cleanupStays(t, line), tool };
   }
 
   // cleanupKilled says which terminals of a ticket not cleaned up its cleanup killed before the step

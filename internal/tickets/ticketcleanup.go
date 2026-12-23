@@ -36,6 +36,7 @@ const (
 type cleanupRequest struct {
 	Keys   []string `json:"keys"`
 	DryRun bool     `json:"dryRun"`
+	Job    bool     `json:"job"` // a run as a job, answered 202 {job} at once (cleanupjob.go)
 }
 
 // cleanupLine is a ticket's line of POST /api/tickets/cleanup's answer: what its dry run found, or
@@ -51,6 +52,9 @@ type cleanupLine struct {
 	// a dry run's: what else the ticket leaves, which goes with it (ticketEnds.preview); a run's: what
 	// became of it, once the ticket tool's clean went through
 	Belongings []tickettool.Belonging `json:"belongings"`
+	// left alone as it keeps no workspace: cleaned up already (a run cut off by a restart after its
+	// clean went through, run again)
+	Already bool `json:"already,omitempty"`
 }
 
 // handleCleanup is POST /api/tickets/cleanup {keys, dryRun?}, as JSON (else 415; 400 for a body that
@@ -58,7 +62,8 @@ type cleanupLine struct {
 // keys). It answers application/x-ndjson, a cleanupLine per ticket in the order asked, each written
 // as it lands: ok, or why the ticket was left alone (it is no longer a candidate, its dry run refuses,
 // a terminal of it is at work, a claude works on it elsewhere, a submit of it runs) or its cleanup
-// stopped. A client that leaves does not stop it halfway.
+// stopped. A client that leaves does not stop it halfway. A run with job set answers 202 {job} instead
+// and runs as a job (cleanupjob.go).
 func (o *TicketOps) handleCleanup(w http.ResponseWriter, r *http.Request) {
 	if mt, _, _ := mime.ParseMediaType(r.Header.Get("Content-Type")); mt != "application/json" {
 		httpx.HTTPErr(w, http.StatusUnsupportedMediaType, errors.New("send {keys, dryRun} as JSON"))
@@ -90,6 +95,10 @@ func (o *TicketOps) handleCleanup(w http.ResponseWriter, r *http.Request) {
 	}
 	if len(keys) > maxCleanupKeys {
 		httpx.HTTPErr(w, http.StatusBadRequest, fmt.Errorf("%d tickets, at most %d at once", len(keys), maxCleanupKeys))
+		return
+	}
+	if in.Job && !in.DryRun && o.jobs != nil {
+		o.startCleanup(w, keys)
 		return
 	}
 	done := 0 // the keys answered
@@ -152,6 +161,7 @@ func (o *TicketOps) cleanupTicket(ctx context.Context, key string, dryRun bool) 
 	t = o.Jira.WithRead(t)
 	w := o.S.Cfg.EffectiveJiraWorkflow()
 	if line.Reason = o.cleanupRefused(t, w); line.Reason != "" {
+		line.Already = finishedColumn(config.BoardColumn(t, w)) && !o.keepsWorkspace(t)
 		return line
 	}
 	line.MarkDone = w.CleanupMarksDone(t)

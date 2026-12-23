@@ -41,7 +41,7 @@ type NameCounts struct {
 }
 
 // NamesBySrv holds each server's counts, which both its terminals and its ticket routes name from.
-var NamesBySrv sync.Map // *server -> *NameCounts
+var NamesBySrv serverpkg.PerServer // *server -> *NameCounts
 
 // SessionNamesOf is a server's counts, kept next to its config file; a server without one keeps them
 // in memory.

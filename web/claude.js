@@ -87,7 +87,7 @@
     sessions().catch(() => {});
     if (!L.list || L.off) return '';
     const s = U.claudeTarget(L.list, { shown: shownName(), workspace: workspaceOf(info) });
-    return s ? U.sessionLabel(s) : 'start a session…';
+    return s ? U.sessionLabel(s) : 'a new session';
   }
 
   async function postJSON(path, body) {
@@ -118,13 +118,17 @@
     return `Cannot send to ${who}: ${(r.json && r.json.error) || r.text || 'error ' + r.status}`;
   }
 
-  // startClaude starts a claude session in the workspace (terminal.js shows it) and returns its name.
+  // startClaude starts a claude session in the workspace (terminal.js shows it): {name}, or {error}
+  // saying why it did not start, which its caller tells.
   async function startClaude(ws) {
-    if (CB.term && typeof CB.term.newSession === 'function') return CB.term.newSession('claude');
+    if (CB.term && typeof CB.term.newSession === 'function') {
+      let error = '';
+      const name = await CB.term.newSession('claude', { failed: why => { error = why; } });
+      return name ? { name } : { error: error || 'it did not start' };
+    }
     const size = CB.term && typeof CB.term.size === 'function' ? CB.term.size() : {};
     const r = await postJSON('sessions', { kind: 'claude', workspace: ws, cols: size.cols || 120, rows: size.rows || 30 });
-    if (!r.ok) { say('Cannot start Claude Code: ' + ((r.json && r.json.error) || r.text), 6000); return null; }
-    return r.json.name;
+    return r.ok ? { name: r.json.name } : { error: (r.json && r.json.error) || r.text || 'error ' + r.status };
   }
 
   // send pastes the selection of ed into a claude session's prompt and shows that terminal.
@@ -146,31 +150,38 @@
   }
 
   // deliver pastes text(session) into the claude session of the workspace ws (target's rules),
-  // offering to start one when none runs (CB.confirm; another send to ws meanwhile does nothing), and
-  // shows that terminal.
-  const offering = new Set();
+  // starting one when none runs, asking nothing (another send to ws meanwhile does nothing), and
+  // shows that terminal. A start that fails is a failure with Try again, nothing sent; a send to the
+  // session it started that fails says the session runs and the message was not sent.
+  const starting = new Set();
   async function deliver(ws, text, { what, label }) {
-    if (offering.has(ws)) return null;
+    if (starting.has(ws)) return null;
     let s;
     try { s = await target({ root: ws }); } catch (err) {
       say(L.off ? 'There are no terminals here, so no Claude Code sessions either' : 'Cannot list the terminal sessions: ' + err.message, 6000);
       return null;
     }
     let started = false;
+    const where = ws ? U.basename(ws) : 'this workspace';
     if (!s) {
-      if (offering.has(ws)) return null;
-      offering.add(ws);
-      const start = await CB.confirm({ title: `No Claude Code session runs in ${ws ? U.basename(ws) : 'this workspace'}`, text: `Start one and send ${what} to it?`, ok: 'Start and send', icon: 'bot' });
-      offering.delete(ws);
-      if (!start) return null;
-      const name = await startClaude(ws);
-      if (!name) return null;
-      s = { name, kind: 'claude', cwd: ws, workspace: ws };
+      if (starting.has(ws)) return null;
+      starting.add(ws);
+      const out = await startClaude(ws).finally(() => starting.delete(ws));
+      if (!out.name) {
+        CB.notify.fail({ text: `Could not start Claude Code in ${where}: ${out.error}`, also: `${what[0].toUpperCase()}${what.slice(1)} was not sent.`, retry: () => deliver(ws, text, { what, label }) });
+        return null;
+      }
+      s = { name: out.name, kind: 'claude', cwd: ws, workspace: ws };
       started = true;
     }
     const body = text(s);
     if (U.utf8Length(body) > PASTE_MAX) { say(`${what[0].toUpperCase()}${what.slice(1)} is too large to send (512 KiB at most)`, 5000); return null; }
     const r = await paste(s.name, body, started ? START_WAIT : 0);
+    if (!r.ok && started) {
+      const gone = r.status === 404 || (r.json && r.json.reason === 'dead');
+      CB.notify.fail({ text: `${gone ? 'Started Claude Code' : 'Claude Code is running'} in ${where}, but ${what} was not sent`, also: `${refusal(s, r)}.` });
+      return null;
+    }
     if (!r.ok) { say(refusal(s, r), 6000); return null; }
     L.at = 0; // the next menu asks for the list again
     if (CB.term && typeof CB.term.show === 'function') await CB.term.show(s.name);

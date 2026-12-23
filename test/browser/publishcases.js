@@ -3,8 +3,8 @@
 // run in publish.html (run.mjs). An outdated draft makes the header's primary Move 1 draft, which moves
 // it to the suggested line; then Submit review, at the foot of the drafts pane (and the header's
 // primary), opens the Submit dialog in place: a row per PR with its verdict and kinds, the summary, a
-// preview of exactly what posts; Submit to GitHub (⌘↵) posts what it shows, busy while it posts,
-// keeping the dialog with each PR's outcome when one is refused, else closing it with a toast per PR. Once published, the Rounds pane shows each thread with
+// preview of exactly what posts; Submit to GitHub (⌘↵) posts what it shows as a job, the dialog its
+// view (round 4): its line, then how it went, Try again for a PR refused. Once published, the Rounds pane shows each thread with
 // what the author did; Verify checks one, and the primary approves the PRs whose threads are done. It
 // writes {cases: [{label, ok, got, want}], error} into #out.
 (() => {
@@ -36,6 +36,20 @@
       await until(() => qa('.cm-move .btn').length === 3);
       check('an outdated draft offers Move to new line k, Rewrite and Drop', [words(q('.cm-move-note')), qa('.cm-move .btn').map(words)],
         ['your draft was on the old line 42', ['Move to new line 5', 'Rewrite', 'Drop']]);
+      {
+        // Drop (CONTRACT section 9): an undo with no question; its Undo writes the draft again where it was
+        const undoWas = notifyutil.LIFE.undo, o1 = { ...REVIEW.comments.find(c => c.id === 'o1') };
+        notifyutil.LIFE.undo = 60000;
+        const dropPill = () => qa('#toast > .nb:not(.mo-ghost)').find(t => t.textContent.includes('Draft dropped'));
+        qa('.cm-move .btn').find(b => words(b) === 'Drop').click();
+        await until(() => !!dropPill() && !!dropPill().querySelector('.nb-undo') && !qa('.cm-move .btn').length, 3000);
+        check('Drop asks nothing: the draft goes at once, with Undo', [!!q('.modal'), lastPost('/api/reviews/comments/delete'), REVIEW.comments.some(c => c.id === 'o1')], [false, { workspace: SPACE, id: 'o1' }, false]);
+        dropPill().querySelector('.nb-undo').click();
+        await until(() => qa('.cm-move .btn').length === 3, 5000);
+        check('its Undo writes the draft again where it was, with its words', lastPost('/api/reviews/comments'),
+          { workspace: SPACE, file: o1.file, side: 'new', start: 42, end: 42, anchor: 'x', body: o1.body });
+        notifyutil.LIFE.undo = undoWas;
+      }
       let pr = primary();
       check('an outdated draft still in makes the primary Move 1 draft', pr && [pr.id, pr.label, pr.consequence],
         ['move-drafts', 'Move 1 draft', 'Moves 1 outdated draft to the suggested lines on the new code; nothing posts']);
@@ -143,29 +157,38 @@
       check('the header\'s primary opens the same dialog, the summary typed kept', [!!dlg(), words(q('.pb-sum'))], [true, 'Summary on api#308: “One blocker.” Edit']);
       check('each row opens its own summary', qa('.pb-pr [data-act="sumof"]').map(words), ['Summary ✓', 'Summary ✓']);
 
-      // a PR GitHub refuses: the dialog stays, each PR's outcome in it
+      // round 4: the post is a job and the dialog its view, the line while it posts; a PR GitHub
+      // refuses ends it failed, what went and what did not, with Try again
       GH_FAIL.add(WEB);
-      dlg().dispatchEvent(new KeyboardEvent('keydown', { key: 'Enter', metaKey: true, bubbles: true, cancelable: true }));
-      await until(() => POSTS.some(x => x[0] === '/api/reviews/github') && !dlg().querySelector('.row-btns .ok').getAttribute('aria-busy') && qa('.pb-notes .warn').length > 0);
-      check('⌘↵ submits; a PR refused keeps the dialog open with each PR\'s outcome', [!!dlg(), qa('.pb-notes > div').filter(n => /api#308|web#44/.test(words(n))).map(n => [n.className, words(n)])],
-        [true, [['ok', 'Requested changes on acme/api#308: 1 comment inline'], ['warn', 'acme/web#44: the pull request is locked']]]);
-      GH_FAIL.clear();
-
       let release;
       GH_HOLD = new Promise(r => { release = r; });
-      q('.pb-dialog .row-btns .ok').click();
-      await until(() => dlg().querySelector('.row-btns .ok').getAttribute('aria-busy') === 'true');
-      check('while it posts the button is busy, saying Posting to GitHub…', [words(dlg().querySelector('.row-btns .ok')), dlg().querySelector('.row-btns .ok').getAttribute('aria-busy'), dlg().querySelector('.row-btns .cancel').disabled], ['Posting to GitHub…', 'true', true]);
+      dlg().dispatchEvent(new KeyboardEvent('keydown', { key: 'Enter', metaKey: true, bubbles: true, cancelable: true }));
+      await until(() => !!dlg() && !!dlg().querySelector('.jb-line'));
+      const first = lastPost('/api/reviews/github');
+      check('⌘↵ submits the drafts and a review per PR, as a job', first && [first.job, first.ids, first.reviews],
+        [true, ['d2', 'o1', 'd1', 'd3'], [{ url: API, event: 'request_changes', body: 'One blocker.' }, { url: WEB, event: 'comment', body: 'Copy reads well.' }]]);
+      const btns = () => qa('.pb-dialog .row-btns button').map(words);
+      check('while it posts the dialog is its job: the line, that it keeps going, Run in background alone and focused',
+        [/Posting reviews to GitHub/.test(words(dlg().querySelector('.jb-line'))), words(dlg().querySelector('.jb-keep')), btns(), document.activeElement === dlg().querySelector('.row-btns .ok'), !!dlg().querySelector('.pb-prs')],
+        [true, 'Usually a minute or so. It keeps going if you leave.', ['Run in background'], true, false]);
       release();
       GH_HOLD = null;
+      await until(() => !!dlg() && dlg().dataset.state === 'failed');
+      check('a PR refused ends it failed in the dialog: what went and what did not, each PR a part, Close and Try again',
+        [words(dlg().querySelector('.jb-end .jb-t')), qa('.pb-dialog .jb-part').map(x => [x.dataset.state, words(x.querySelector('.jb-name')), words(x.querySelector('.jb-words'))]), btns()],
+        ['Not all posted: 1 of 2 posted · web#44: the pull request is locked', [['done', 'api#308', 'changes requested'], ['failed', 'web#44', 'the pull request is locked']], ['Close', 'Try again']]);
+      GH_FAIL.clear();
+      // Try again takes no click for its first 500 ms
+      await until(() => { const b = dlg() && dlg().querySelector('.row-btns [data-act="retry"]'); if (b) b.click(); return !!dlg() && dlg().dataset.state !== 'failed'; });
+      await until(() => !!dlg() && dlg().dataset.state === 'done');
+      check('Try again asks the server to post again what did not go; it ends done in the dialog, with Done',
+        [POSTS.filter(x => /\/api\/activity\/[^/]+\/retry$/.test(x[0])).length, words(dlg().querySelector('.jb-end .jb-t')), btns(), POSTS.filter(x => x[0] === '/api/reviews/github').length],
+        [1, 'Posted reviews on web#44', ['Done'], 1]);
+      dlg().querySelector('.row-btns .ok').click();
       await until(() => !dlg());
-      const posted = lastPost('/api/reviews/github');
-      check('Submit posts the drafts left and a review per PR, as the dialog shows', posted && [posted.ids, posted.reviews],
-        [['d3'], [{ url: WEB, event: 'comment', body: 'Copy reads well.' }]]);
-      const toasts = qa('#toast > .nb:not(.mo-ghost)').filter(x => x.querySelector('[data-nb="ta"]'));
-      check('once all went it closes, a toast per PR with View on GitHub; the pane and the editor stay put',
-        [!!dlg(), toasts.map(x => [words(x.querySelector('.nb-t')), words(x.querySelector('[data-nb="ta"]'))]).filter(x => x[0]), CB.panes.active('right'), CB.panes.maximized('right')],
-        [false, [['Reviewed acme/web#44: 1 comment inline', 'View on GitHub']], ...paneWas]);
+      const toasts = qa('#toast > .nb:not(.mo-ghost)').filter(x => /Posted|Reviewed/.test(words(x)));
+      check('Done closes it; watched to its end, it raises no toast; the pane and the editor stay put',
+        [!!dlg(), toasts.length, CB.panes.active('right'), CB.panes.maximized('right')], [false, 0, ...paneWas]);
       for (const c of REVIEW.comments) if (c.status !== 'resolved') { c.status = 'resolved'; c.github = c.file.startsWith('web') ? WEB : API; }
 
       for (const c of REVIEW.comments) { c.status = 'resolved'; c.github = c.file.startsWith('web') ? WEB : API; }
@@ -225,29 +248,44 @@
       check('Verify keeps your check', lastPost('/api/reviews/comments/checked'), { workspace: SPACE, id: 'd3', checked: true });
       check('then both PRs can be approved', primary().label, 'Approve api + web on GitHub · posts an approval');
       const approvals = () => POSTS.filter(x => x[0] === '/api/reviews/github').length, before = approvals();
-      // r18i: approving on GitHub asks first, the PRs listed, the keyboard on Cancel
-      const asked = () => q('.cf-dialog:not(.mo-copy)');
-      const answer = async ok => { await until(() => !!asked()); asked().querySelector(ok ? '.cf-ok' : '.cf-cancel').click(); await until(() => !asked()); };
+      // r18i: approving on GitHub asks first, the PRs listed, the keyboard on Cancel; round 4: in a
+      // dialog of its own, which then shows the approval as a job
+      const asked = () => q('.modal.rf-post');
+      const askBtns = () => qa('.modal.rf-post .row-btns button').map(words);
       let run = primary().run();
       await until(() => !!asked());
       check('Approve asks first: the PRs, that the authors are notified, the keyboard on Cancel',
-        [words(asked().querySelector('.cf-title')), asked().querySelector('.cf-text').textContent, words(asked().querySelector('.cf-ok')), document.activeElement === asked().querySelector('.cf-cancel'), approvals() - before],
+        [words(asked().querySelector('h2')), asked().querySelector('.rf-post-q').textContent, words(asked().querySelector('.row-btns .ok')), document.activeElement === asked().querySelector('.row-btns .cancel'), approvals() - before],
         ['Approve 2 PRs on GitHub?', '1. api #308, Report full mailboxes\n2. web #44, Show full mailboxes\n\nPosts an approval as you; their authors are notified.', 'Approve 2', true, 0]);
-      await answer(false);
+      asked().querySelector('.row-btns .cancel').click();
+      await until(() => !asked());
       await run;
       check('Cancel approves nothing', [approvals() - before, primary().id], [0, 'approve-gh']);
       run = primary().run();
-      await answer(true);
+      await until(() => !!asked());
+      asked().querySelector('.row-btns .ok').click();
+      await until(() => !!asked() && !!asked().querySelector('.rs-out.warn'));
+      check('a PR the space has not caught up with is never approved, nor updated on its own: the question stays, saying so, with Close',
+        [approvals() - before, lastPost('/api/askspaces'), askBtns()], [0, null, ['Close']]);
+      asked().querySelector('.row-btns .cancel').click();
+      await until(() => !asked());
       await run;
-      check('a PR the space has not caught up with is never approved, nor updated on its own', [approvals() - before, lastPost('/api/askspaces')], [0, null]);
       MARK.prs[0].head = 'c'.repeat(40);
+      const paneBefore = CB.panes.active('right');
       run = primary().run();
-      await answer(true);
+      await until(() => !!asked());
+      asked().querySelector('.row-btns .ok').click();
+      await until(() => !!asked() && asked().dataset.state === 'done', 30000);
       await run;
       const approved = lastPost('/api/reviews/github');
-      check('approving posts an approval per PR and no drafts', approved && [approved.ids, approved.reviews], [[], [{ url: API, event: 'approve', body: '' }, { url: WEB, event: 'approve', body: '' }]]);
-      await until(() => CB.inventory.get(SPACE).reviewStage === 'approve' && !!q('.ap-page'), 30000);
-      check('the header and the page follow the approval just posted, not the board\'s next read', [CB.inventory.get(SPACE).reviewStage, CB.panes.active('right'), words(q('.ap-page h2')), (primary() || {}).id || ''],
+      check('approving posts an approval per PR and no drafts, as a job', approved && [approved.ids, approved.reviews, approved.job],
+        [[], [{ url: API, event: 'approve', body: '' }, { url: WEB, event: 'approve', body: '' }], true]);
+      check('the question becomes the approval: ✓ what went, Open PRs and Done; nothing moves by itself',
+        [words(asked().querySelector('h2')), words(asked().querySelector('.jb-end .jb-t')), askBtns(), CB.panes.active('right')],
+        ['Approve on GitHub · PROJ-12', 'Approved api#308, web#44', ['Open PRs', 'Done'], paneBefore]);
+      asked().querySelector('.row-btns [data-act="open"]').click();
+      await until(() => !asked() && CB.inventory.get(SPACE).reviewStage === 'approve' && !!q('.ap-page'), 30000);
+      check('Open PRs: the header and the page follow the approval just posted, not the board\'s next read', [CB.inventory.get(SPACE).reviewStage, CB.panes.active('right'), words(q('.ap-page h2')), (primary() || {}).id || ''],
         ['approve', 'prs', 'Approved · PROJ-12', 'review-cleanup']);
       // D38: your approval is the review's end state: Done, a green Approved chip, Clean up… in its quiet segment
       const chip = () => q('#wsheadLine1 .sc');

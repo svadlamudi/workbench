@@ -273,7 +273,7 @@
     TOASTS.length = 0;
     q('.modal.rb-paste .add').click();
     await until(() => !!q('.modal.rb-paste') && q('.modal.rb-paste').dataset.state === 'done' && !!card('NEW-7') && !card('NEW-7').dataset.add && card('NEW-7').querySelectorAll('.rb-pr').length === 2);
-    check('Add keeps the dialog, the add\'s now, which says it added them; it starts no review', [words(q('.modal.rb-paste .rb-jt')), REVIEW_DIALOGS.length], ['Added 2 PRs to the review board', 0]);
+    check('Add keeps the dialog, the add\'s now, which says it added them; it starts no review', [words(q('.modal.rb-paste .jb-t')), REVIEW_DIALOGS.length], ['Added 2 PRs to the review board', 0]);
     key(q('.modal.rb-paste'), 'Escape');
     const addPost = POSTS.filter(x => x.path === '/api/reviews/adds').pop();
     check('Add keeps it in the store as a card of its PRs, which the server reads in the background, no toast; a PR GitHub has none at is added as a link',
@@ -312,7 +312,7 @@
     await until(() => !!wcard() && wcard().dataset.add === 'failed' && dlg.dataset.state === 'failed');
     const startWhy = 'The review could not start: your clone ~/code/worker does not point at GitHub, so its pull request cannot be fetched. Point its origin at the GitHub repo, then start again.';
     check('a start that failed, watched, is said in the dialog with Close and Try again, no second dialog and no toast; on its card in plain words with what to do, Retry and Remove',
-      [words(dlg.querySelector('.rb-jt')), [...dlg.querySelectorAll('.row-btns .btn')].map(words), REVIEW_DIALOGS.length - dialogsWas, words(wcard().querySelector('.rb-addwhy')), [...wcard().querySelectorAll('.rb-addacts .tbtn')].map(words), TOASTS, TOAST_ACTS.map(x => x.label)],
+      [words(dlg.querySelector('.jb-t')), [...dlg.querySelectorAll('.row-btns .btn')].map(words), REVIEW_DIALOGS.length - dialogsWas, words(wcard().querySelector('.rb-addwhy')), [...wcard().querySelectorAll('.rb-addacts .tbtn')].map(words), TOASTS, TOAST_ACTS.map(x => x.label)],
       [`Review please: ${startWhy}`, ['Close', 'Try again'], 0, startWhy, ['Retry', 'Remove'], [], []]);
     key(dlg, 'Escape');
     check('Esc is Close', [!!q('.modal.rb-paste'), q('#modalBack').classList.contains('hidden')], [false, true]);
@@ -322,7 +322,7 @@
     check('its Retry starts it: the card named by its PR as it has no key, its review under a no-ticket key, no reviewer while unticked', [
       words(wcard().querySelector('.bc-title')), STARTED.slice(startedWas).map(r => [r.key, r.urls]), REVIEW_DIALOGS.length - dialogsWas, RUNS.length - runsWas],
     ['Review please', [['nt-review-please', ['https://github.com/acme/worker/pull/11']], ['nt-review-please', ['https://github.com/acme/worker/pull/11']]], 0, 0]);
-    await until(() => TOASTS.some(t => /^Started/.test(t)));
+    await until(() => CB.activity.of({ kind: 'job', name: 'review.add' }).every(r => r.state === 'done'));
     STARTED.length = startedWas;
     TOASTS.length = 0;
     menuOf('NEW-7').find(i => i.label === 'Remove from Review board').action();
@@ -344,9 +344,9 @@
       { tile: true, title: true, x: true, red: false, buttons: [['Cancel', 'cancel', 'Esc'], ['Add only', 'secondary', '⇧⌘↵'], ['Add & start review', 'action', '⌘↵']], coloured: 1, width: 480, inside: true, centred: true });
     const slackToasts = TOASTS.length;
     q('.modal.rb-paste .add').click();
-    await until(() => !!card('NEW-9') && !!q('.modal.rb-paste .rb-jreact'));
+    await until(() => !!card('NEW-9') && !!q('.modal.rb-paste .jb-also'));
     check('Add hands the server the message read, its cards keeping the link, and the reaction it asked for; a reaction refused is said in the dialog watching it, the card stays', [
-      POSTS.slice(posts).map(x => [x.path, x.body.link || x.body.slack]), POSTS.slice(posts).pop().body.react, words(q('.modal.rb-paste .rb-jreact')), store.get('reviews.pasted').find(g => g.key === 'NEW-9'),
+      POSTS.slice(posts).map(x => [x.path, x.body.link || x.body.slack]), POSTS.slice(posts).pop().body.react, words(q('.modal.rb-paste .jb-also')), store.get('reviews.pasted').find(g => g.key === 'NEW-9'),
       card('NEW-9').querySelector('.rb-slack').getAttribute('href'), TOASTS.slice(slackToasts), REVIEW_DIALOGS.length],
     [[['/api/reviews/slack', SLINK], ['/api/reviews/adds', SLINK]], true, 'The cards are on the board, but cannot add :eyes: to the Slack message: missing_scope',
       { key: 'NEW-9', title: 'From chat', urls: ['https://github.com/acme/lib/pull/5'], at: store.get('reviews.pasted').find(g => g.key === 'NEW-9').at, slack: SLINK },
@@ -398,7 +398,7 @@
     q('.modal.rb-paste .ok').click();
     await until(() => STARTED.length >= 2 && RUNS.length >= runs + 2 && !!card('NEW-11') && !!card('NEW-12') && !card('NEW-11').dataset.add && !card('NEW-12').dataset.add && q('.modal.rb-paste').dataset.state === 'done');
     check('a message announcing two tickets is a card each, both keeping the link, and Add & Start Review starts each one\'s review space and reviewer without the dialog; web#12, on ABC-12\'s card by the list, moves to NEW-12\'s as the dialog showed it', [
-      store.get('reviews.pasted').filter(g => /^NEW-1[12]$/.test(g.key)).map(g => [g.key, g.title, g.urls, g.slack]), words(q('.modal.rb-paste .rb-jt')) === 'Started 2 reviews: NEW-11, NEW-12',
+      store.get('reviews.pasted').filter(g => /^NEW-1[12]$/.test(g.key)).map(g => [g.key, g.title, g.urls, g.slack]), words(q('.modal.rb-paste .jb-t')) === 'Started 2 reviews: NEW-11, NEW-12',
       STARTED.map(r => [r.key, r.urls]), RUNS.slice(runs), REVIEW_DIALOGS.length, extraAsks <= EXTRA_ASKS.length],
     [[['NEW-11', 'First thing', ['https://github.com/acme/lib/pull/11'], SLINK], ['NEW-12', 'Second thing', ['https://github.com/acme/lib/pull/12', 'https://github.com/acme/web/pull/12'], SLINK]],
       true, [['NEW-11', ['https://github.com/acme/lib/pull/11']], ['NEW-12', ['https://github.com/acme/lib/pull/12', 'https://github.com/acme/web/pull/12']]],
@@ -634,7 +634,7 @@
     q('.modal.rb-paste .add').click();
     await until(() => q('.modal.rb-paste').dataset.state === 'done');
     check('Add keeps its card and stays where it was; ended, the dialog says so, offering Show on Board as the board is out of view, no toast',
-      [store.get('reviews.pasted').some(g => g.key === 'NEW-8'), words(q('.modal.rb-paste .rb-jt')), qa('.modal.rb-paste .row-btns .btn').map(words), TOASTS, away()],
+      [store.get('reviews.pasted').some(g => g.key === 'NEW-8'), words(q('.modal.rb-paste .jb-t')), qa('.modal.rb-paste .row-btns .btn').map(words), TOASTS, away()],
       [true, 'Added 1 PR to the review board', ['Show on Board', 'Done'], [], ['implementation', 0]]);
     key(q('.modal.rb-paste'), 'Escape');
     check('Esc is Done: it leaves you where you were', [!!q('.modal.rb-paste'), away()], [false, ['implementation', 0]]);

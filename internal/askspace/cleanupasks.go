@@ -4,7 +4,6 @@ import (
 	"path/filepath"
 	"slices"
 	"strings"
-	"sync"
 	"time"
 
 	"github.com/svadlamudi/workbench/internal/asks"
@@ -19,7 +18,7 @@ import (
 const CleanupAskPrefix = "review-cleanup:"
 
 // askspacesBySrv is each server's ask spaces, for the asks.
-var askspacesBySrv sync.Map
+var askspacesBySrv serverpkg.PerServer
 
 func init() { asks.Sources = append(asks.Sources, cleanupAsks) }
 

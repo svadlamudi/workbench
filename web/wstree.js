@@ -39,7 +39,7 @@
   let shut = new Set(store.get(STORE_SHUT, []).filter(x => typeof x === 'string')); // the folded sections, '' for Ungrouped
   let folded = store.get(STORE_FOLD, true) === true; // the pane folded to its rail
   let by = CB.ws ? CB.ws.groupBy() : 'groups'; // what the sections are
-  let lastBody = '', lastBadge = '', lastScopes = '', lastChips = '', dragging = null, tickTimer = 0;
+  let lastBody = '', lastMaking = '', lastBadge = '', lastScopes = '', lastChips = '', dragging = null, tickTimer = 0;
   let stale = true; // the rows were not drawn on screen since they last changed (the pane hidden or folded): the next draw is a first paint
   let filtersOn = false; // One tree keeps the filter and the chips behind the head's filter button
 
@@ -56,6 +56,8 @@
   // the top views, anvilcard.js); the search (⌘K) and the gear sit in the head, the gear in One
   // tree's foot.
   const ANVIL = anvilutil.markHTML();
+  // BELL is the bell (bell.js) beside each of the Tree's gears: the head's, One tree's foot's, the folded rail's
+  const BELL = cls => (CB.bell ? CB.bell.buttonHTML(cls) : '');
   el.innerHTML = `<div class="wn-pane">
       <div class="wn-head">
         <div class="wn-dash" data-act="dash" data-anvil-home tabindex="0" role="button" aria-expanded="false" aria-label="Home">${ANVIL}<span class="wn-dash-name">Home</span><span class="ws-badge hidden"></span></div>
@@ -64,20 +66,21 @@
         <button class="ib wn-chiptoggle" data-act="chips" aria-pressed="false" title="Filter by who acts">${ICON_FILTER}</button>
         <button class="ib" data-act="new-group" title="New group: drag workspaces into it">${ICON_GROUP}</button>
         <button class="ib" data-act="add" data-menu title="New: ticket, scratch space, review…">${ICON_PLUS}</button>
-        <button class="ib" data-act="settings" title="Settings: how to navigate the workspaces">${ICON_GEAR}</button>
+        ${BELL('wn-bell')}<button class="ib" data-act="settings" title="Settings: how to navigate the workspaces">${ICON_GEAR}</button>
         <button class="ib" data-act="fold" title="${wbutil.keyTip('Collapse to rail (Ctrl+Alt+W)')}">${ICON_FOLD}</button>
       </div>
       <div class="wn-ctl">
         <div class="wn-chips" role="toolbar" aria-label="Show only"></div>
         <div class="wn-search"><input class="wn-filter" type="search" spellcheck="false" autocomplete="off" placeholder="Filter  /" aria-label="Filter workspaces by name"><button class="wn-by" data-act="by" data-menu></button></div>
       </div>
+      <div class="wn-making hidden" role="group" aria-label="Being made"></div>
       <div class="wn-body" role="tree" aria-label="Workspaces"></div>
       <div class="wn-foot" role="toolbar" aria-label="Panes">
         <button class="ib" data-act="strip" data-strip="[data-lpane=&quot;find&quot;]" title="${wbutil.keyTip('Find: usages, history, blame (Ctrl+Shift+F)')}">${icon('search')}</button>
         <span class="spacer"></span>
         <button class="ib" data-act="strip" data-strip="[data-bpane=&quot;agent&quot;]" title="Agent">${icon('bot')}</button>
         <button class="ib" data-act="strip" data-strip="[data-bpane=&quot;terminal&quot;]" title="${wbutil.keyTip('Terminals (Alt+F12)')}">${icon('terminal')}</button>
-        <button class="ib" data-act="settings" title="Settings">${ICON_GEAR}</button>
+        ${BELL('wn-bell')}<button class="ib" data-act="settings" title="Settings">${ICON_GEAR}</button>
       </div>
     </div>
     <div class="wn-rail">
@@ -86,10 +89,11 @@
       <span class="wn-rneeds hidden" data-act="fold"></span>
       <span class="spacer"></span>
       <button class="ib" data-act="add" data-menu title="New: ticket, scratch space, review…">${ICON_PLUS}</button>
-      <button class="ib" data-act="settings" title="Settings">${ICON_GEAR}</button>
+      ${BELL('wn-bell')}<button class="ib" data-act="settings" title="Settings">${ICON_GEAR}</button>
     </div>
     <div class="wn-resize" title="Drag to resize, double-click to reset"></div>`;
   const chipsEl = $('.wn-chips', el);
+  const making = $('.wn-making', el);
   const body = $('.wn-body', el), input = $('.wn-filter', el), dashRow = $('.wn-dash', el), needs = $('.wn-rneeds', el), scopeEls = [...el.querySelectorAll('.wn-scopes')];
   const chipToggle = $('.wn-chiptoggle', el);
   const byBtn = $('.wn-by', el), newGroupBtn = $('.wn-head [data-act="new-group"]', el);
@@ -118,6 +122,7 @@
     chipToggle.setAttribute('aria-pressed', String(filtersOn));
     chipToggle.classList.toggle('narrowed', chip !== 'all' || !!text);
     el.classList.toggle('filters-on', filtersOn);
+    renderMaking();
     const html = bodyHTML(listed.filter(c => keeps(chip, c)));
     if (html === lastBody) { placeOne(); return; }
     const f = document.activeElement && body.contains(document.activeElement) ? focusKey(document.activeElement) : null;
@@ -299,6 +304,41 @@
       + '</div>';
   }
 
+  // The spaces being made (pendingspaceutil, from their jobs' records): a row each above the
+  // workspaces, its spinner turning until the inventory has the space's own row. A failed one stays,
+  // "Not made", with Retry where its record offers it, and a stopped one, until its ✕ (or the bell's)
+  // forgets it. A click brings its dialog back (CB.jobs.open). The filter narrows them as the rows.
+  const makingRows = () => {
+    const A = CB.activity;
+    if (!A || typeof pendingspaceutil === 'undefined') return [];
+    return pendingspaceutil.rows(A.of ? A.of({ kind: 'job' }) : A.all(), CB.inventory ? CB.inventory.all() : []);
+  };
+  function makingHTML(m) {
+    const ended = m.state !== 'running', said = `${m.name}: ${m.words}`;
+    const mark = ended ? shellutil.dotHTML(m.state === 'failed' ? 'fail' : 'idle') : '<span class="ld-spin" aria-hidden="true"></span>';
+    return `<div class="wn-row wn-mrow" data-act="job-open" data-job="${esc(m.id)}" data-state="${m.state}" role="button" tabindex="0"${ended ? '' : ' data-spins'} aria-label="${esc(said)}" title="${esc(m.tip || said)}">`
+      + mark + `<span class="wn-name">${esc(m.name)}</span><span class="wn-step">${esc(m.words)}</span>`
+      + (m.retry ? '<button class="wn-mretry" data-act="job-retry" title="Try again">Retry</button>' : '')
+      + (ended ? `<button class="wn-close" data-act="job-forget" title="Forget it: it leaves the bell too" aria-label="Forget ${esc(m.name)}">${ICON_CLOSE}</button>` : '')
+      + '</div>';
+  }
+  function renderMaking() {
+    const q = text.toLowerCase();
+    const html = makingRows().filter(m => !q || m.name.toLowerCase().includes(q)).map(makingHTML).join('');
+    if (html === lastMaking) return;
+    const f = document.activeElement && making.contains(document.activeElement) ? document.activeElement.closest('[data-job]') : null;
+    lastMaking = html;
+    making.innerHTML = html;
+    making.classList.toggle('hidden', !html);
+    if (f) { const n = making.querySelector(`[data-job="${CSS.escape(f.dataset.job)}"]`); if (n) n.focus({ preventScroll: true }); }
+  }
+  making.addEventListener('keydown', e => {
+    const row = e.target.closest && e.target.closest('.wn-mrow');
+    if (!row || e.target !== row) return;
+    if (e.key === 'Enter' || e.key === ' ') { e.preventDefault(); if (CB.jobs) CB.jobs.open(row.dataset.job); }
+    else if (e.key === 'Delete' && row.dataset.state !== 'running') { e.preventDefault(); if (CB.activity) CB.activity.forget([row.dataset.job]); }
+  });
+
   // countHTML is a head's count of rows, of how many while a filter hides some.
   const countHTML = s => `<span class="wn-scount" title="${s.all} workspace${s.all === 1 ? '' : 's'}">${s.cards.length === s.all ? s.all : `${s.cards.length}/${s.all}`}</span>`;
 
@@ -434,7 +474,7 @@
   function deleteGroup(g) {
     const was = CB.ws.groups.list();
     CB.ws.groups.remove(g.id);
-    if (typeof toastAction === 'function') toastAction(`Deleted group ${g.name}`, 'Undo', () => CB.ws.groups.restore(was), 8000);
+    CB.notify.undo({ text: `Deleted group ${g.name}`, undone: `Group ${g.name} is back`, undo: () => CB.ws.groups.restore(was) });
   }
 
   // groupMenu is a group's menu, from its ⋯, a right-click on its head or on its rail label.
@@ -578,6 +618,9 @@
       case 'strip': { const b = document.querySelector('#toolstrip ' + a.dataset.strip); if (b) b.click(); break; }
       case 'by': byMenu(a); break;
       case 'close': { const row = a.closest('.wn-row'); if (row) closePath(row.dataset.path); break; }
+      case 'job-open': if (CB.jobs) CB.jobs.open(a.dataset.job); break;
+      case 'job-retry': if (CB.activity) CB.activity.retry(a.closest('[data-job]').dataset.job); break;
+      case 'job-forget': if (CB.activity) CB.activity.forget([a.closest('[data-job]').dataset.job]); break;
       case 'stack': {
         // the menu of the row's workspace, below its chip where it stood: the workspace switches
         // only when a row of the menu is picked (Z4-05), and the Tree drawing again meanwhile takes
@@ -746,6 +789,7 @@
   // events mark the Tree, drawn once a frame (CB.draws, perf r33)
   const view = CB.draws ? CB.draws.surface('wstree', () => render()) : { mark: () => render() };
   for (const ev of ['dashboard', 'projects', 'ws-groups', 'askspaces', 'changes', 'workspace', 'dash', 'inventory', 'asks', 'tab']) CB.on(ev, view.mark);
+  document.addEventListener('cb:activity', view.mark); // a space being made comes, ends or goes (the rail with it: render marks it)
   CB.on('ws-nav', () => { layout(); tick(); });
   CB.on('ws-groupby', d => { by = d && d.by === 'epic' ? 'epic' : 'groups'; lastBody = ''; render(); });
   CB.on('ws-epics', () => render());

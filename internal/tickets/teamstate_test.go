@@ -1,6 +1,7 @@
 package tickets
 
 import (
+	"cmp"
 	"os"
 	"path/filepath"
 	"testing"
@@ -33,7 +34,8 @@ func (e *dashEnv) team(t *testing.T, id string, ago time.Duration) {
 // background work on every surface that reads the session's state; once they are done, or silent
 // past the transcript package's TeamStale (20 minutes), the detail is the user's turn. A claude
 // started after its conversation's last turn ended (a crash or a restart: the process that ran the
-// team is gone) holds none of them either (bghold-escape); one started before keeps them.
+// team is gone) holds none of them either (bghold-escape), unless they wrote since it started (W116);
+// one started before keeps them.
 func TestDashboardLeadOfAWorkingTeam(t *testing.T) {
 	t.Parallel()
 	for _, tc := range []struct {
@@ -42,16 +44,23 @@ func TestDashboardLeadOfAWorkingTeam(t *testing.T) {
 		started       time.Time     // when the claude process started (its registry's startedAt), zero for unknown
 		state, detail string
 		helpers       int
+		kind          string // the registry entry's kind, interactive by default
 	}{
-		{"teammates working", time.Minute, time.Time{}, keyspkg.DashIdle, "background: 3 teammates, 1 agent", 4},
-		{"teammates silent for TeamStale", 20 * time.Minute, time.Time{}, keyspkg.DashIdle, "background: 3 teammates, 1 agent", 4},
-		{"teammates silent past TeamStale", 21 * time.Minute, time.Time{}, keyspkg.DashIdle, "your turn", 0},
-		{"a claude that ran the team since its start", time.Minute, time.Date(2020, 1, 1, 0, 0, 0, 0, time.UTC), keyspkg.DashIdle, "background: 3 teammates, 1 agent", 4},
-		{"a claude restarted after the turn ended", time.Minute, time.Now(), keyspkg.DashIdle, "your turn", 0},
+		{"teammates working", time.Minute, time.Time{}, keyspkg.DashIdle, "background: 3 teammates, 1 agent", 4, ""},
+		{"teammates silent for TeamStale", 20 * time.Minute, time.Time{}, keyspkg.DashIdle, "background: 3 teammates, 1 agent", 4, ""},
+		{"teammates silent past TeamStale", 21 * time.Minute, time.Time{}, keyspkg.DashIdle, "your turn", 0, ""},
+		{"a claude that ran the team since its start", time.Minute, time.Date(2020, 1, 1, 0, 0, 0, 0, time.UTC), keyspkg.DashIdle, "background: 3 teammates, 1 agent", 4, ""},
+		{"a claude restarted after the turn ended", time.Minute, time.Now(), keyspkg.DashIdle, "your turn", 0, ""},
+		// W116: teammates in tmux panes of their own outlive a lead restarted after the turn ended (the
+		// fixture's turn ends 2026-10-20 09:00:09); written since the restart, they still work
+		{"teammates writing since a lead restarted after the turn", testkit.DashNow.Sub(time.Date(2026, 10, 20, 10, 0, 0, 0, time.UTC)), time.Date(2026, 10, 20, 9, 30, 0, 0, time.UTC), keyspkg.DashIdle, "background: 3 teammates, 1 agent", 4, ""},
+		// W116: a background session's entry may carry procStart alone; its process (started today,
+		// after the fixture's turn) is the one that counts
+		{"a background session restarted after the turn, procStart alone", time.Minute, time.Time{}, keyspkg.DashIdle, "your turn", 0, "bg"},
 	} {
 		e := newDashEnv(t)
 		pid, start := testkit.StartSleeper(t)
-		ledger.WriteProc(t, e.sessions, pid, ledger.ClaudeProc{PID: pid, SessionID: testkit.SidE, ProcStart: start, StartedAt: msOf(tc.started), Kind: "interactive", Status: terminal.ClaudeIdle})
+		ledger.WriteProc(t, e.sessions, pid, ledger.ClaudeProc{PID: pid, SessionID: testkit.SidE, ProcStart: start, StartedAt: msOf(tc.started), Kind: cmp.Or(tc.kind, "interactive"), Status: terminal.ClaudeIdle})
 		e.transcript(t, "team.jsonl", testkit.SidE, testkit.DashNow.Add(-time.Minute))
 		e.team(t, testkit.SidE, tc.ago)
 		e.panes = []board.TmuxPane{{Socket: "cbt-test", Session: "DEMO-3-claude", PaneID: "%1", PanePID: pid, Kind: "claude", ClaudeSession: testkit.SidE, Active: true}}

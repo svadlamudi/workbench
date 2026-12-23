@@ -197,6 +197,17 @@
       const tinted = M().tint(ring, { borderColor: 'rgb(0, 0, 255)' });
       check('tint eases a colour from the one a box had to its own over --motion-fast; nothing when it is the same',
         [unchanged.length, tinted.map(timing), tinted[0] && tinted[0].effect.getKeyframes()[0].borderColor], [0, [120], 'rgb(0, 0, 255)']);
+      const jobLine = document.createElement('div');
+      jobLine.textContent = 'Merging 1 of 1';
+      host.append(jobLine);
+      const spots = M().spot(jobLine);
+      check('spot, the arrival cue, holds the selection fill a moment and eases back to the box\'s own over seven page beats',
+        [spots.map(timing), spots.map(a => a.id), spots[0] && spots[0].effect.getKeyframes().map(k => [k.computedOffset, k.backgroundColor])],
+        [[1540], ['mo-spot'], [[0, 'rgb(64, 64, 64)'], [0.35, 'rgb(64, 64, 64)'], [1, 'rgba(0, 0, 0, 0)']]]);
+      const lineAnew = document.createElement('div');
+      jobLine.replaceWith(lineAnew);
+      M().carry(jobLine, lineAnew);
+      check('the line drawn anew in its place takes the cue on', [lineAnew.getAnimations().includes(spots[0]), jobLine.getAnimations().length], [true, 0]);
       const pop = document.createElement('b');
       host.append(pop);
       const popped = M().enter(pop, { grow: false, dy: 0, scale: 0.6 });
@@ -213,9 +224,10 @@
       check('text with html sets markup and cross-fades it; the same markup again is no change', [sameHTML.length, newHTML.map(timing), marks.innerHTML], [0, [100], '<i>a</i> c']);
       M().reduced(true);
       check('under reduced motion tint makes nothing', M().tint(ring, { borderColor: 'rgb(0, 255, 0)' }).length, 0);
+      check('under reduced motion spot makes nothing', M().spot(lineAnew).length, 0);
       M().reduced(false);
       await settle();
-      for (const el of [ring, pop, drawnAnew, marks]) el.remove();
+      for (const el of [ring, lineAnew, pop, drawnAnew, marks]) el.remove();
 
       // ---- a box changed under reduced motion is seen: turned on later, its next change animates
       const late = document.createElement('span');

@@ -175,6 +175,19 @@
       CB.reviews.open = openWas;
       check('a click on a comment goes to its line in the editor and opens it in place with Reopen: no Show in editor button', [went, [...crow('c1').querySelectorAll('.tp-crx .tp-btn')].map(words)], [[['api/store.go', 'c1']], ['Reopen']]);
       check('opened, what came of it is rendered as a comment\'s words are', !!crow('c1').querySelector('.tp-crx .cm-words.cm-md'), true);
+      {
+        // Reopen goes at once, asking nothing, as the Comments pane's does; its Undo puts the status back
+        const updates = [], updateWas = CB.reviews.update;
+        CB.reviews.update = (ws, id, patch) => { updates.push([id, patch]); return Promise.resolve({}); };
+        crow('c1').querySelector('.tp-crx [data-rd="reopen"]').click();
+        const pillOf = text => [...document.querySelectorAll('#toast > .nb:not(.mo-ghost)')].find(t => t.textContent.includes(text));
+        await until(() => !!pillOf('Comment reopened'), 3000);
+        check('Reopen reopens at once with an Undo, asking nothing', [updates, !!q('.cf-dialog'), !!pillOf('Comment reopened').querySelector('.nb-undo')], [[['c1', { status: 'open' }]], false, true]);
+        pillOf('Comment reopened').querySelector('.nb-undo').click();
+        await until(() => updates.length === 2, 3000);
+        check('its Undo puts back the status it had', updates[1], ['c1', { status: 'resolved' }]);
+        CB.reviews.update = updateWas;
+      }
       key(document.activeElement, 'Escape');
       check('Esc closes the open row first, the detail staying', [!!crow('c1').querySelector('.tp-crx'), !!view().isConnected && root().dataset.paDrill], [false, 'push']);
       chip('changes').click();

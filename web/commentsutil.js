@@ -528,13 +528,20 @@ const commentsutil = (() => {
 
   const draftFields = (c, body = c.body) => {
     const f = { file: c.file || '', side: c.side || '', start: c.start || 0, end: c.end || 0, anchor: c.anchor || '', body };
-    for (const k of ['kind', 'media', 'doc', 'hunk', 'severity', 'triage']) if (c[k]) f[k] = c[k];
+    for (const k of ['kind', 'media', 'doc', 'hunk', 'severity', 'triage', 'replyTo']) if (c[k]) f[k] = c[k];
     return f;
   };
+  // replyFields are a reply to c, a comment sent: a draft at its place that names it (replyTo), so it
+  // shows under c's thread and says in Drafts what it answers (Z6-06)
+  const replyFields = (c, body) => ({ ...draftFields(c, body), ...(c.round > 0 ? { replyTo: c.id } : {}) });
+  // replyOf is the comment a reply answers, of the comments listed; null for any other comment.
+  // repliesOf are the drafts that answer c.
+  const replyOf = (c, comments) => (c && c.replyTo ? list(comments).find(x => x.id === c.replyTo) || null : null);
+  const repliesOf = (c, comments) => (c ? list(comments).filter(x => x.replyTo === c.id && x.status === 'draft') : []);
 
   return { sendOf, ANSWERED,
     roundSaid,
-    TABS, SOURCES, ghComments, ghIdOf, ghLife, ghFoldMeta, openLine, lifeOf, whoOf, tabsModel, firstTab, collapsedLine, foldOpen, foldGlyph, commonWord, bandOf, draftingMeta, outsideMeta, going, LABELS, labelOf, rowActs, rowMenu, keyAct, linkOf, draftFields, draftMeta, openShape,
+    TABS, SOURCES, ghComments, ghIdOf, ghLife, ghFoldMeta, openLine, lifeOf, whoOf, tabsModel, firstTab, collapsedLine, foldOpen, foldGlyph, commonWord, bandOf, draftingMeta, outsideMeta, going, LABELS, labelOf, rowActs, rowMenu, keyAct, linkOf, draftFields, replyFields, replyOf, repliesOf, draftMeta, openShape,
     GROUPS, OUTDATED, KEPT, keptOf, tickTip, triageWord, triageChip, moveTargets, TRIAGE_OF, SEVERITY_MARK, isDraft, pending, severityOf, triageOf, included, editedByYou, placeOf, tagOf, plainLine, sentenceOf, summaryOf, groups, order, positionOf, step,
     sectionOf, sectionsOf, heads, shortPlace,
     counts, going, groupTitle, footer, badge, sendLabel, sendConsequence, startConsequence, publishLabel, publishConsequence, queuedRounds, queuedDrafts, queuedTitle, clock, chatText,

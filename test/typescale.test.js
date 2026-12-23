@@ -22,6 +22,8 @@ const FIXED = [
   ['artifacts.css', '.af-dot', 'a digit in a fixed 14px comment pin over a capture'],
   ['artifacts.css', '.af-fig.small .af-tag', 'a tag laid over a fixed-size thumbnail'],
   ['artifacts.css', '.af-thumb .af-tag', 'a tag laid over a fixed-size thumbnail'],
+  ['bell.css', '.bell[data-bell] > .bell-n', 'count digits in the bell\'s fixed 16px pill'],
+  ['bell.css', '.bl-cd', 'a countdown\'s second in a fixed 20px ring'],
   ['dashboard.css', '.bd-tab-badge', 'count digits in a fixed 16px pill'],
   ['dashboard.css', '.bf-avatar', 'initials in a fixed 22px avatar'],
   ['look.css', ':root :is(.tab .tab-badge, .vs-count, .ep-count, .bd-tab-badge, .anv-badge)', 'count digits in the one fixed 16px pill (Z8-19)'],

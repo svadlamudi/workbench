@@ -59,25 +59,12 @@
       check('Pause and Message agent are quiet icons beside ⋯, after the chip and a hairline', [...$1('#wsheadLine1 .wh-right').children].map(e => (e.classList.contains('sc') ? 'chip' : e.classList.contains('wh-vsep') ? 'hairline' : e.dataset.wh) + (e.classList.contains('wh-ib') ? ':icon' : '')), ['chip', 'hairline', 'pause:icon', 'agent:icon', 'more:icon']);
       check('a gap and the hairline keep the icons off the chip', Math.round($1('#wshead [data-wh="pause"]').getBoundingClientRect().left - $1('#wshead .sc').getBoundingClientRect().right) >= 12, true);
       check('the icons name themselves', [$1('#wshead [data-wh="pause"]').getAttribute('aria-label'), $1('#wshead [data-wh="agent"]').getAttribute('aria-label'), text('#wshead [data-wh="agent"]')], ['Pause', 'Message agent', '']);
-      check('the git tools left the header with their ids: branch, base and Pull in the status bar, the change nav in the Changes pane',
-        [['tbBranch', 'tbBase', 'tbPull'].map(id => $1('#sbGit').contains(document.getElementById(id))), ['chgFilter', 'tbNav'].map(id => $1('#cvNav').contains(document.getElementById(id))), $1('#statusbar').contains($1('#sbGit')), $1('#viewChanges').contains($1('#cvNav'))],
-        [[true, true, true], [true, true], true, true]);
-      check('the status bar hides an empty branch slot, says Compare with, marks the base menu with the filled caret and labels Pull for its dialog',
-        [$1('#tbBranch').classList.contains('hidden') === !$1('#tbBranchName').textContent, $1('#tbBranch').style.visibility, $1('#tbBase .tb-dim').textContent, !!$1('#tbBase [data-ic="caret-down"]'), !!$1('#tbBase .chev-d'), /^Pull (main…|queued)$/.test($1('#tbPull .cv-pull-label').textContent)],
-        [true, '', 'Compare with', true, false, true]);
-      check('the status bar\'s Compare and Pull are drawn the bar\'s 22 (the pill 20 inside a clear edge) and take 24px of clicks standing on their foot, none below the window (N-R9, r13fable-3, W65-7)',
-        ['tbBase', 'tbPull'].map(id => { const b = document.getElementById(id), c = getComputedStyle(b), a = getComputedStyle(b, '::after'); return [c.height, c.borderTopWidth, c.borderBottomWidth, c.backgroundClip, c.overflow, a.content, a.position, a.height, a.bottom]; }),
-        ['tbBase', 'tbPull'].map(() => ['22px', '1px', '1px', 'padding-box', 'visible', '""', 'absolute', '24px', '-1px']));
-      {
-        // at text size 12 the bar's rows are 20px, and Compare with and Pull main still take 24px of clicks (Z4-23)
-        const sizeWas = CB.prefs.get('ui.textSize');
-        CB.prefs.set('ui.textSize', 12);
-        await sleep(100);
-        const at12 = ['tbBase', 'tbPull'].map(id => { const b = document.getElementById(id), a = getComputedStyle(b, '::after'); return [parseFloat(getComputedStyle(b).height) < 22, a.content, a.position, a.height]; });
-        CB.prefs.set('ui.textSize', sizeWas == null ? 13 : sizeWas);
-        await sleep(50);
-        check('at text size 12 Compare with and Pull main are drawn under 22 and still take 24px of clicks (Z4-23)', at12, ['tbBase', 'tbPull'].map(() => [true, '""', 'absolute', '24px']));
-      }
+      check('the git tools left the header with their ids: the branch in the status bar, Compare with in no bar (the Changes head\'s menu picks the base), Pull out of the bar (the Changes head\'s), the change nav in the Changes pane',
+        [$1('#sbGit').contains($1('#tbBranch')), $1('#statusbar').contains($1('#tbBase')), $1('#tbBase').getClientRects().length, $1('#statusbar').contains($1('#tbPull')), ['chgFilter', 'tbNav'].map(id => $1('#cvNav').contains(document.getElementById(id))), $1('#statusbar').contains($1('#sbGit')), $1('#viewChanges').contains($1('#cvNav'))],
+        [true, false, 0, false, [true, true], true, true]);
+      check('the status bar hides an empty branch slot, and Pull is labelled for its dialog',
+        [$1('#tbBranch').classList.contains('hidden') === !$1('#tbBranchName').textContent, $1('#tbBranch').style.visibility, /^(Pull|Pull queued|Pulling…)$/.test($1('#tbPull .cv-pull-label').textContent)],
+        [true, '', true]);
       {
         // only a ticket or a pull request's review walks a pipeline: a scratch space, a folder and a
         // main space have no lane, only their chip (Z4-11)

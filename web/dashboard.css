@@ -6,7 +6,7 @@
    ended, which waits for a reply unlike an idle shell */
 .cb-dot { width: 8px; height: 8px; border-radius: 50%; flex: none; background: var(--text-dimmer); }
 .cb-dot[data-state="waiting"] { background: var(--you); }
-.cb-dot[data-state="turn"] { background: transparent; box-shadow: inset 0 0 0 1.5px var(--you); }
+.cb-dot[data-state="turn"] { background: var(--you); } /* Your turn is one look app-wide: a filled dot, as a card's dock says it */
 .cb-dot[data-state="working"] { background: var(--work); animation: cb-pulse var(--motion-pulse) ease-in-out infinite; } /* pulse */
 .cb-dot[data-state="starting"] { background: transparent; box-shadow: inset 0 0 0 1.5px var(--work); }
 .cb-dot[data-state="exited"] { background: var(--fail); }
@@ -302,6 +302,15 @@ button.dk-st:focus-visible { outline: 1px solid var(--accent); outline-offset: 1
 .bc-key.bc-none { color: var(--text-dim); font-weight: 400; }
 /* a session of no ticket: its state and why, above its footer */
 .bc-state { display: flex; align-items: center; gap: 6px; min-width: 0; font-size: var(--fs-sm, 12px); }
+/* a session's Create Workspace job on its card (dashboard.js createLine): neutral while it runs, the
+   fail text once it failed, with Retry; its words wrap under the spinner's line rather than cut off in
+   a narrow column */
+.bc-jobrow { display: flex; align-items: flex-start; gap: 6px; min-width: 0; font-size: var(--fs-sm, 12px); }
+.bc-job { display: inline-flex; align-items: flex-start; gap: 6px; min-width: 0; padding: 0; border: 0; background: none; color: var(--text-dim); font: inherit; line-height: 1.4; text-align: left; cursor: pointer; }
+.bc-job > .ld-spin { flex: none; margin: 3px 0 0; }
+.bc-job-t { min-width: 0; overflow-wrap: break-word; }
+.bc-job:hover .bc-job-t, .bc-job:focus-visible .bc-job-t { text-decoration: underline; }
+.bc-job.bad { color: var(--fail-text); }
 .bc-id .ld-spin { width: 10px; height: 10px; margin: 0; }
 .bc-id .dash-chip { flex: 0 1 auto; min-width: 0; }
 /* Z5-16: its words in --text, not --text-dim, to read at 4.5:1 on the card; Z8-13: its box grows with the text size */
@@ -317,7 +326,6 @@ button.dk-st:focus-visible { outline: 1px solid var(--accent); outline-offset: 1
 .bf-pr { display: inline-flex; align-items: center; gap: 2px; height: var(--h-ctl, 24px); padding: 0 3px; border-radius: 4px; color: var(--text-dim); font-size: var(--fs-2xs, 11px); font-weight: 600; text-decoration: none; }
 .bf-pr:hover { background: var(--hover); }
 .bf-pr[data-state="open"] { color: var(--text-dim); }
-.bf-pr[data-state="merged"] { color: var(--done); }
 .bf-pr[data-state="closed"] { color: var(--idle); }
 .bf-pr svg { display: block; }
 .bf-n { font-variant-numeric: tabular-nums; }
@@ -364,7 +372,7 @@ button.bf-flag[aria-disabled="true"], button.bf-flag[aria-disabled="true"]:hover
 .bf-sess[data-state="waiting"] { color: var(--you); }
 .bf-sess[data-state="waiting"] .bf-disc { background: var(--you); color: var(--you-ink); }
 .bf-sess[data-state="turn"] { color: var(--you); }
-.bf-sess[data-state="turn"] .bf-disc { background: color-mix(in srgb, var(--you) 14%, transparent); color: var(--you); box-shadow: inset 0 0 0 1.5px var(--you); }
+.bf-sess[data-state="turn"] .bf-disc { background: var(--you); color: var(--you-ink); }
 .bf-sess[data-state="working"] { color: var(--work-text); }
 .bf-sess[data-state="working"] .bf-disc { background: var(--work); color: var(--on-accent); }
 .bf-sess[data-state="starting"] .bf-disc { background: color-mix(in srgb, var(--work) 14%, transparent); color: var(--work-text); box-shadow: inset 0 0 0 1.5px var(--work); }
@@ -827,6 +835,9 @@ button.bf-flag[aria-disabled="true"], button.bf-flag[aria-disabled="true"]:hover
 .dc-out { min-height: 60px; max-height: 240px; overflow: auto; padding: 8px 10px; background: var(--bg); border: 1px solid var(--border); border-radius: 4px; color: var(--code); font: var(--fs-sm, 12px)/1.55 var(--code-font); white-space: pre-wrap; overflow-wrap: anywhere; outline: none; }
 .dc-out.bad { border-color: color-mix(in srgb, var(--fail) 55%, transparent); }
 .dc-out:focus-visible { border-color: var(--accent); }
+/* Create workspace ended for a conversation outside Workbench: the /cd to run there, with Copy */
+.cw-cd { display: flex; align-items: center; gap: 8px; margin-top: 8px; }
+.cw-cd > code { flex: 1; min-width: 0; padding: 4px 8px; background: var(--bg); border: 1px solid var(--border); border-radius: 4px; color: var(--code); font: var(--fs-sm, 12px)/1.5 var(--code-font); overflow-wrap: anywhere; }
 .dc-step + .dc-step { margin-top: 8px; padding-top: 8px; border-top: 1px dashed var(--border); }
 .dc-cmd { display: flex; justify-content: space-between; gap: 12px; color: var(--text-dim); }
 .dc-exit { flex: none; }
@@ -868,14 +879,16 @@ button.bf-flag[aria-disabled="true"], button.bf-flag[aria-disabled="true"]:hover
 .cu-main { flex: 1; min-width: 0; display: grid; gap: 2px; }
 .cu-head { display: flex; align-items: baseline; gap: 8px; min-width: 0; }
 .cu-key { flex: none; font-weight: 600; }
-.cu-title { flex: 1; min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; color: var(--text-dim); }
+.cu-title { flex: 1; min-width: 0; overflow-wrap: anywhere; color: var(--text-dim); } /* wraps, at 412 too, rather than cut */
 .cu-lane { flex: none; color: var(--text-dimmer); font-size: var(--fs-sm, 12px); white-space: nowrap; }
-.cu-plan { color: var(--text-dim); font: var(--fs-sm, 12px)/1.5 var(--code-font); white-space: pre-line; overflow-wrap: anywhere; }
+.cu-plan { color: var(--text-dim); font-size: var(--fs-sm, 12px); line-height: 1.5; white-space: pre-line; overflow-wrap: break-word; }
+/* what the ticket tool's dry run lists, as it wrote it; everything else in a row is words */
+.cu-tool { font-family: var(--code-font); overflow-wrap: anywhere; }
 .cu-plan .ld-spin { width: 10px; height: 10px; margin-right: 6px; vertical-align: -1px; }
 .cu-then { display: block; color: var(--text); font-family: var(--ui-font); }
-.cu-row[data-state="blocked"] .cu-plan, .cu-row[data-state="unknown"] .cu-plan { color: var(--wait); font-family: var(--ui-font); }
-.cu-row[data-state="cleaned"] .cu-plan { color: var(--done-text); font-family: var(--ui-font); }
-.cu-row[data-state="failed"] .cu-plan { color: var(--fail); font-family: var(--ui-font); }
+.cu-row[data-state="blocked"] .cu-plan, .cu-row[data-state="unknown"] .cu-plan { color: var(--wait); }
+.cu-row[data-state="cleaned"] .cu-plan { color: var(--done-text); }
+.cu-row[data-state="failed"] .cu-plan { color: var(--fail); }
 .cu-row[data-state="blocked"] .cu-key, .cu-row[data-state="blocked"] .cu-title { opacity: .7; }
 .cu-force { display: flex; align-items: center; gap: 6px; width: max-content; margin-top: 2px; color: var(--text); font-size: var(--fs-sm, 12px); cursor: pointer; }
 .dash-clean .form .cu-row .cu-force input { margin: 0; accent-color: var(--fail); }

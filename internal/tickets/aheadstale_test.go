@@ -5,6 +5,7 @@ import (
 	"path/filepath"
 	"testing"
 
+	"github.com/svadlamudi/workbench/internal/activity"
 	"github.com/svadlamudi/workbench/internal/testkit"
 )
 
@@ -48,8 +49,8 @@ func TestAheadStaleAnswersAtOnceAndRefreshes(t *testing.T) {
 		{"without stale: read", func() { commit("d.txt") }, "", false, 3},
 		{"fresh: read", func() { commit("e.txt") }, "&fresh=1&stale=1", false, 4},
 		{"a push forgets it", func() {
-			if rec := testkit.Call(t, e.Mux, "POST", "/api/tickets/push", map[string]any{"key": "PROJ-12", "repos": []string{"api"}}); rec.Code != http.StatusOK {
-				t.Fatalf("push: %d %s", rec.Code, rec.Body)
+			if code, r, raw := push(t, e, map[string]any{"key": "PROJ-12", "repos": []string{"api"}}); code != http.StatusAccepted || r.State != activity.StateDone {
+				t.Fatalf("push: %d %s", code, raw)
 			}
 		}, "&stale=1", false, 0},
 	}

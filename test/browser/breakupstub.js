@@ -1,11 +1,18 @@
 'use strict';
 // breakupstub.js: the break-up routes over stackstub.js's server, for breakup.html: GET
 // /api/stacks/breakup lists five changed files of ACME-12's space in api and web, the stack's next
-// group G11; POST /api/stacks/breakup/propose starts a job (job-1, job-2…) whose events GET
-// /api/stacks/breakup/events streams: its steps, Claude's text and done with two pieces and a note,
-// at once; with BREAKUP.hold set, a stream the test writes to as the job goes on (BREAKUP.push(event),
-// BREAKUP.end()). POST /api/stacks/breakup/cancel ends the stream it names. POST /api/stacks/breakup
-// makes the groups it is sent. GET /api/profile is the fixture's with the spaces folder the space's.
+// group G11; POST /api/stacks/breakup/propose starts a job of the activity store's stand-in
+// (jobsrvstub.js: breakup.propose, 202 {job}, a second start of the space's joining it) whose events
+// GET /api/stacks/breakup/events?job=<its id> streams: its steps, Claude's text and done with two
+// pieces and a note, at once; with BREAKUP.hold set, a stream the test writes to as the job goes on
+// (BREAKUP.push(event), BREAKUP.end()). The stream's end ends the job as the server does: done with
+// the pieces and what was asked as its result, failed "No groups suggested: <why>", or stopped. Stop
+// is the job's (POST /api/activity/{id}/stop); /cancel is gone. POST /api/stacks/breakup makes the
+// groups it is sent as a job, breakup.create, a part per group, its Open the stack's from the start,
+// done at once with the old answer as its result (BREAKUP.makeHold: once BREAKUP.made(state) says;
+// a failure undoes the groups made before it, BREAKUP.made('failed', why, undid)), and a Retry makes
+// them again the same way; a suggestion running refuses it 409.
+// GET /api/profile is the fixture's with the spaces folder the space's.
 // BREAKUP.calls keeps each POST's path and body; BREAKUP.reads counts the event streams opened.
 // Splitting inside a file: api/store.go (3 changes) and web/ui.js (2) list their hunks, and the new
 // file api/cache.go its one added block of 40 lines, which can be cut (lines: 40); the other new file
@@ -64,12 +71,72 @@
   ];
   // a stream of a job's events, sent as the server sends them: numbered, a blank line after each
   const enc = new TextEncoder();
-  let n = 0, jobs = 0, live = null;
+  let n = 0, live = null, last = null;
   const sse = (ctrl, ev) => ctrl.enqueue(enc.encode(`id: ${++n}\ndata: ${JSON.stringify(ev)}\n\n`));
-  window.BREAKUP = { calls: [], changes: CHANGES, steps: STEPS, proposal: PROPOSAL, hold: false, reads: 0, running: '', code: CODE, patches: {}, warn: () => [], refuse: () => null, patchHold: null,
-    push: ev => { if (live) sse(live, ev); },
-    end: () => { if (live) { try { live.close(); } catch { /* closed */ } live = null; } BREAKUP.running = ''; },
+  // finish ends the suggestion's job as its last event says, and has the page read it
+  const reread = () => { if (window.CB && CB.activity) CB.activity.refresh(); };
+  function finish(id, ev) {
+    const r = id && JOBSRV.rec(id);
+    if (!r || !['running', 'queued'].includes(r.state)) return;
+    if (ev && ev.ok) JOBSRV.end(id, { text: `Suggested ${ev.data.pieces.length} groups`, result: { ...ev.data, ask: BREAKUP.asked[id] }, go: { label: 'Open', view: 'workspace', args: { path: SPACE, breakup: id } } });
+    else if (!ev || ev.error === 'cancelled') JOBSRV.end(id, { state: 'stopped', text: 'Stopped: no groups suggested' });
+    else JOBSRV.end(id, { state: 'failed', text: 'No groups suggested: ' + ev.error });
+    reread();
+  }
+  // JOBS_ACTIVITY is the jobs' /api/activity (JOBSRV): a Stop ends the suggestion's stream or the
+  // making as the server does. jobsrvfake.js sends the jobs' requests here, beside the activity fake's
+  window.JOBS_ACTIVITY = async (path, opts = {}) => {
+    const u = new URL(path, location.href), res = await JOBSRV.activity(path, opts), m = /^\/api\/activity\/([^/]+)\/stop$/.exec(u.pathname);
+    if (m && res.ok) {
+      BREAKUP.calls.push([u.pathname, null]);
+      if (m[1] === BREAKUP.running) { BREAKUP.push({ type: 'done', ok: false, error: 'cancelled' }); BREAKUP.end(); }
+      if (m[1] === BREAKUP.making) makeEnd(m[1], 'stopped');
+    }
+    const again = /^\/api\/activity\/([^/]+)\/retry$/.exec(u.pathname), r = again && res.status === 202 && JOBSRV.rec(again[1]);
+    if (r && r.job.name === 'breakup.create') making(r.id);
+    return res;
   };
+  window.BREAKUP = { calls: [], changes: CHANGES, steps: STEPS, proposal: PROPOSAL, hold: false, reads: 0, running: '', making: '', makeHold: false, asked: {}, code: CODE, patches: {}, warn: () => [], refuse: () => null, patchHold: null,
+    push: ev => { if (ev && ev.type === 'done') last = ev; if (live) sse(live, ev); },
+    end: () => { if (live) { try { live.close(); } catch { /* closed */ } live = null; } finish(BREAKUP.running, last); last = null; BREAKUP.running = ''; },
+    // made ends the making held (BREAKUP.makeHold): done, failed with why (undoing the first undid
+    // groups, made before it failed), or stopped after the first group
+    made: (state = 'done', why = '', undid = 0) => makeEnd(BREAKUP.making, state, why, undid),
+  };
+  // making runs the making r as the server does: its parts, the first at work and the rest queued, done
+  // at once unless held
+  function making(id) {
+    const r = JOBSRV.rec(id);
+    r.job.of = BREAKUP.makeBody.pieces.length;
+    r.job.parts = BREAKUP.makeBody.pieces.map((p, i) => ({ key: 'G' + (11 + i), text: p.title, state: i ? 'queued' : 'running' }));
+    BREAKUP.making = id;
+    if (!BREAKUP.makeHold) setTimeout(() => makeEnd(id, 'done'), 0);
+  }
+  function makeEnd(id, state, why, undid = 0) {
+    const r = id && JOBSRV.rec(id);
+    if (!r || r.state !== 'running') return;
+    const body = BREAKUP.makeBody, groups = body.pieces.map((p, i) => ({ id: 'G' + (11 + i), path: `${ROOT}/G${11 + i}`, project: '', branch: '', repos: [], bases: {}, files: p.files.length + Object.keys(p.hunks || {}).length }));
+    const made = state === 'done' ? groups.length : state === 'stopped' ? 1 : 0;
+    if (state === 'failed' && undid) {
+      r.job.parts = groups.map((g, i) => (i < undid ? { key: g.id, text: body.pieces[i].title + ' (undone)', state: 'undone' } : i === undid ? { key: g.id, text: body.pieces[i].title, state: 'failed', error: why } : { key: g.id, text: body.pieces[i].title, state: 'queued' }));
+      JOBSRV.end(id, { state: 'failed', text: 'Not made: ' + why, also: 'Undid ' + groups.slice(0, undid).map(g => g.id).join(', '), result: { key: 'ACME-12', root: ROOT, mode: body.mode, notes: [], warnings: [], groups: [], error: why } });
+      BREAKUP.making = '';
+      reread();
+      return;
+    }
+    r.job.parts = groups.map((g, i) => ({ key: g.id, text: body.pieces[i].title, state: i < made ? 'done' : state === 'failed' && i === made ? 'failed' : 'queued' }));
+    r.job.n = made;
+    const result = { key: 'ACME-12', root: ROOT, mode: body.mode, notes: [], warnings: [], groups: groups.slice(0, made) };
+    if (state === 'done') JOBSRV.end(id, { text: `Made ${made} groups`, result, go: { label: 'Open stack', view: 'workspace', args: { path: SPACE, pane: 'stacks' } } });
+    else if (state === 'stopped') {
+      // a making that made groups offers no Retry, its why in also (r2d): break up what is left anew
+      JOBSRV.end(id, { state: 'stopped', text: `Stopped: made ${made} of ${groups.length} groups`, also: `${groups.slice(0, made).map(g => g.id).join(', ')} is made already: break up what is left anew`, result });
+      r.can.retry = false;
+    }
+    else JOBSRV.end(id, { state: 'failed', text: 'Not made: ' + why, also: 'Undid nothing: no group was made', result });
+    BREAKUP.making = '';
+    reread();
+  }
   const answer = (body, status = 200) => new Response(JSON.stringify(body), { status, headers: { 'Content-Type': 'application/json' } });
   window.fetch = async (url, opts = {}) => {
     const u = new URL(String(url), 'http://workbench.test'), method = String(opts.method || 'GET').toUpperCase();
@@ -80,16 +147,19 @@
     }
     if (method === 'GET' && u.pathname === '/api/stacks/breakup/events') {
       BREAKUP.reads++;
-      if (u.searchParams.get('job') !== BREAKUP.running) return answer({ error: 'unknown job' }, 404);
+      const id = u.searchParams.get('job');
+      if (id !== BREAKUP.running) return answer({ error: 'unknown job' }, 404);
       n = 0;
       const body = new ReadableStream({ start(ctrl) {
         if (BREAKUP.hold) { live = ctrl; return; }
         for (const ev of STEPS) sse(ctrl, ev);
         ctrl.close();
         BREAKUP.running = '';
+        finish(id, STEPS[STEPS.length - 1]);
       } });
       return new Response(body, { status: 200, headers: { 'Content-Type': 'text/event-stream' } });
     }
+    if (u.pathname.startsWith('/api/activity')) return JOBS_ACTIVITY(u.pathname + u.search, opts);
     if (method === 'GET' && u.pathname === '/api/stacks/breakup/patch') {
       const path = u.searchParams.get('path');
       BREAKUP.patches[path] = (BREAKUP.patches[path] || 0) + 1;
@@ -104,21 +174,27 @@
       const body = JSON.parse(opts.body || '{}');
       BREAKUP.calls.push([u.pathname, body]);
       if (u.pathname === '/api/stacks/breakup/propose') {
-        if (BREAKUP.running) return answer({ error: 'pieces are being proposed for this workspace already', job: BREAKUP.running }, 409);
-        BREAKUP.running = `job-${++jobs}`;
-        return answer({ job: BREAKUP.running }, 202);
+        if (BREAKUP.making) return answer({ error: `${body.ws} is busy: making 2 groups` }, 409);
+        const res = JOBSRV.start(body, { name: 'breakup.propose', key: 'ACME-12', text: 'Suggesting groups', place: { view: 'changes', ref: body.ws }, join: body.ws, stop: true });
+        const d = await res.clone().json();
+        if (res.status === 202) { BREAKUP.running = d.job.id; BREAKUP.asked[d.job.id] = { mode: body.mode, count: body.count, instructions: body.instructions }; last = null; }
+        return res;
       }
-      if (u.pathname === '/api/stacks/breakup/cancel') {
-        if (body.job === BREAKUP.running) { BREAKUP.push({ type: 'done', ok: false, error: 'cancelled' }); BREAKUP.end(); }
-        return answer({ ok: true });
-      }
+      if (u.pathname === '/api/stacks/breakup/cancel') return answer({ error: 'no such route' }, 405);
       const has = new Map(BREAKUP.changes.files.map(f => [f.path, new Set((f.hunks || []).map(x => x.id))]));
       const stale = [...new Set(body.pieces.flatMap(p => Object.entries(p.hunks || {}).filter(([path, ids]) => !has.has(path) || ids.some(id => !has.get(path).has(String(id).split(':')[0]))).map(([path]) => path)))];
       if (stale.length) return answer({ error: 'files changed while this was open', stale }, 409);
       const refusal = BREAKUP.refuse(body);
       if (refusal) return answer(refusal, 409);
-      return answer({ key: 'ACME-12', root: ROOT, mode: body.mode, notes: [], warnings: body.dry ? BREAKUP.warn(body) : [], dry: !!body.dry,
-        groups: body.pieces.map((p, i) => ({ id: 'G' + (11 + i), path: `${ROOT}/G${11 + i}`, project: '', branch: '', repos: [], bases: {}, files: p.files.length + Object.keys(p.hunks || {}).length })) });
+      const groups = body.pieces.map((p, i) => ({ id: 'G' + (11 + i), path: `${ROOT}/G${11 + i}`, project: '', branch: '', repos: [], bases: {}, files: p.files.length + Object.keys(p.hunks || {}).length }));
+      if (body.dry) return answer({ key: 'ACME-12', root: ROOT, mode: body.mode, notes: [], warnings: BREAKUP.warn(body), dry: true, groups });
+      if (BREAKUP.running || BREAKUP.making) return answer({ error: `${body.ws} is busy: suggesting groups` }, 409);
+      const res = JOBSRV.start(body, { name: 'breakup.create', key: 'ACME-12', text: `Making ${groups.length} groups`, place: { view: 'stack', ref: ROOT }, stop: true,
+        go: { label: 'Open stack', view: 'workspace', args: { path: body.ws, pane: 'stacks' } } });
+      const d = await res.clone().json();
+      BREAKUP.makeBody = body;
+      making(d.job.id);
+      return answer({ job: JSON.parse(JSON.stringify({ ...JOBSRV.rec(d.job.id), join: undefined, stops: undefined })) }, 202);
     }
     return inner(url, opts);
   };

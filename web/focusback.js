@@ -11,7 +11,7 @@
 (() => {
   const CB = window.CB;
   // AWAY are where a focus is not the workspace's own: a dialog, a menu, a card or tip, a top view
-  const AWAY = '.modal, .cb-menu, #menu, .hovcard, #pop, #tabview, #dash, #homebar, #wsswitch';
+  const AWAY = '.modal, .cb-menu, #menu, .hovcard, #pop, #bellPop, #tabview, #dash, #homebar, #wsswitch';
   const HEAD = '#wshead';
   const FOCUSABLE = 'button:not([disabled]), [href], input:not([disabled]):not([type=hidden]), select:not([disabled]), textarea:not([disabled]), [tabindex]:not([tabindex="-1"])';
   const kept = new Map(); // workspace path -> {ref: WeakRef of its last focused control, sig}

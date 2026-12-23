@@ -58,6 +58,8 @@
   let defaults = null;   // the model each agent's default runs (wtutil.modelDefaults of GET /api/agent/models)
   let defaultsAsked = false;
   let tours = null;      // the saved walkthroughs (GET /api/tours), null until asked
+  const deleting = new Set(); // the ids of the saved walkthroughs whose Delete is held: off the lists meanwhile
+  const toursShown = () => (tours ? tours.filter(x => !deleting.has(x.id)) : tours);
   let toursAsk = null;
   let logOpen = false;   // What the run did shows under a failed run
 
@@ -705,15 +707,16 @@
 
   // failToast says a failed run over a walkthrough that is open as the app's errors are said (A2-69):
   // a toast with Try again and Copy, the raw failure its tooltip, so the steps keep the pane. Its x is
-  // the pane's Dismiss; the failure going (Try again, another walkthrough) takes it away.
+  // the pane's Dismiss; the failure going (Try again, another walkthrough) takes it away and forgets
+  // its record (CB.notify's forget()): it is no longer true, so the notifications do not keep it.
   function failToast(P) {
     dropFailToast(P);
-    if (!tourShown() || !CB.toast) return;
-    const t = CB.toast(FAIL_OVER, { tone: 'error', tag: 'wt-fail', title: P.error, actions: [{ label: 'Try again', run: () => ACTIONS.generate() }] });
+    if (!tourShown()) return;
+    const t = CB.notify.fail({ id: 'wt-fail', text: FAIL_OVER, also: P.error, retry: () => ACTIONS.generate() });
     P.errToast = t;
-    t.closed.then(why => { if (P.errToast !== t) return; P.errToast = null; if (why === 'dismiss' && P.error) ACTIONS.dismiss(); });
+    t.gone.then(why => { if (P.errToast !== t) return; P.errToast = null; if (why === 'dismiss' && P.error) ACTIONS.dismiss(); });
   }
-  function dropFailToast(P) { const t = P && P.errToast; if (t) { P.errToast = null; t.close(); } }
+  function dropFailToast(P) { const t = P && P.errToast; if (t) { P.errToast = null; t.forget(); } }
   const FAIL_OVER = 'A new walkthrough was not written';
 
   function renderStatus() {
@@ -859,7 +862,7 @@
     ev: esc(`${x.steps} step${x.steps === 1 ? '' : 's'}${x.created ? ' · ' + PU.when(x.created) : ''}`) });
 
   function othersHTML(t, pid) {
-    const list = wtutil.otherTours(tours, t.raw, pid);
+    const list = wtutil.otherTours(toursShown(), t.raw, pid);
     return list.length ? PU.fold('Other walkthroughs', String(list.length), { open: !!store.get('wt.others', false), id: 'others', body: list.map(tourRow).join('') }) : '';
   }
 
@@ -885,7 +888,7 @@
       if (!P.lookSince) { P.lookSince = Date.now(); setTimeout(drawPane, PU.LOADING_AFTER + 20); }
       return P.error || Date.now() - P.lookSince < PU.LOADING_AFTER ? '' : PU.skeleton();
     }
-    const list = wtutil.otherTours(tours, '', a.pid), here = list.filter(x => x.project === a.pid), other = list.filter(x => x.project !== a.pid);
+    const list = wtutil.otherTours(toursShown(), '', a.pid), here = list.filter(x => x.project === a.pid), other = list.filter(x => x.project !== a.pid);
     const saved = (here.length ? PU.sectionHead('This workspace', here.length) + here.map(tourRow).join('') : '') + (other.length ? PU.sectionHead('Other workspaces', other.length) + other.map(tourRow).join('') : '');
     if (P.current || P.error || P.fetchError) return saved;
     return saved ? saved + `<div class="wk-more">${PU.btn('Generate…', { act: 'gen-dialog' })}</div>` : emptyHTML(wtutil.walkAbout(P.view));
@@ -1065,9 +1068,15 @@
   const pickTour = x => { if (x) loadTour(x.encoded, 0, false); };
   const tourOf = el => (tours || []).find(x => x.encoded === el.dataset.tour) || null;
 
+  // deleteTour deletes a saved walkthrough (DELETE /api/tours), a hold (CB.notify) with no question:
+  // it leaves the lists at once and comes back on Undo or a refusal.
   async function deleteTour(x) {
-    if (!(await CB.confirm({ title: 'Delete this walkthrough?', context: x.title, ok: 'Delete walkthrough', danger: true }))) return;
-    await api('tours', { id: x.id }, { method: 'DELETE' }).catch(err => toast(err.message));
+    if (deleting.has(x.id)) return;
+    deleting.add(x.id);
+    schedule();
+    const title = x.title || 'Walkthrough';
+    await CB.notify.hold({ text: `Deleting the walkthrough “${title}”`, failed: 'Not deleted', done: `Deleted the walkthrough “${title}”`, undone: 'it stays', commit: { method: 'DELETE', url: '/api/tours?id=' + encodeURIComponent(x.id) } });
+    deleting.delete(x.id);
     loadTours();
   }
 
@@ -1090,7 +1099,7 @@
 
   // rowMenu is a row's ⋯, which a right click opens too: a step's, or a saved walkthrough's.
   function rowMenu(el) {
-    if (el.dataset.tour) { const x = tourOf(el); return x ? [mi('Open', '↵', () => pickTour(x)), mi('Delete…', '', () => deleteTour(x))] : []; }
+    if (el.dataset.tour) { const x = tourOf(el); return x ? [mi('Open', '↵', () => pickTour(x)), mi('Delete', '', () => deleteTour(x), 'Deletes it (5 s to undo)')] : []; }
     const i = +el.dataset.step;
     return [mi('Show in editor', 'O', () => stepTo(i)), ...(canAsk() ? [mi('Ask about this step', 'C', () => askAbout(i))] : [])];
   }
@@ -1098,7 +1107,7 @@
   // walksMenu is the head's menu, after the walkthrough's name: the saved walkthroughs, and Generate….
   function walksMenu(anchor) {
     const P = activeState(), a = active(), t = tourShown();
-    const items = wtutil.otherTours(tours, '', a ? a.pid : '').map(x => ({ html: `${check(!!t && t.raw === x.encoded)}<span>${esc(x.title || 'Walkthrough')}</span><span class="mhint">${x.steps} step${x.steps === 1 ? '' : 's'}${x.created ? ` · ${esc(PU.when(x.created))}` : ''}</span>`,
+    const items = wtutil.otherTours(toursShown(), '', a ? a.pid : '').map(x => ({ html: `${check(!!t && t.raw === x.encoded)}<span>${esc(x.title || 'Walkthrough')}</span><span class="mhint">${x.steps} step${x.steps === 1 ? '' : 's'}${x.created ? ` · ${esc(PU.when(x.created))}` : ''}</span>`,
       title: [x.title || 'Walkthrough', x.created ? `Saved ${PU.whenTip(x.created)}` : ''].filter(Boolean).join('\n'), action: () => pickTour(x) }));
     if (items.length && P) items.push('sep');
     if (P) items.push(mi(P.current ? 'Regenerate…' : 'Generate…', '', () => genDialog(P.current ? 'regen' : 'view')));
@@ -1484,6 +1493,12 @@
     if ($('#wtStatus') || document.readyState !== 'loading') init();
     else addEventListener('DOMContentLoaded', init, { once: true });
   }
+
+  // a generation's record (internal/walkthrough/walkjob.go) opens here, where the tab follows it
+  // a failed generation's Try again (its pill's, CB.jobs.retry) writes the same walkthrough again on its
+  // tab, as the tab's own does: of what its record's go names (target), with the agent picked now
+  const again = r => { const P = activeState(); if (P) generate(P, true, wtutil.walkTarget(r.go && r.go.args && r.go.args.target)); };
+  if (window.CB && CB.jobs && CB.jobs.pane) CB.jobs.pane('walkthrough', 'walkthrough', { line: '#wtStatus .wt-run-head', retry: again });
 
   // wtutil.js loads just before this script; an index.html without it gets it loaded here
   if (typeof wtutil !== 'undefined') start();

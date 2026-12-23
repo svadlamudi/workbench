@@ -8,13 +8,15 @@
 // spinner beside its words, a skeleton, a meter or a bar), then or later, shows no spinner, only
 // keeping its box. Once shown the spinner stays BUSY_MIN ms at least, so it never flickers. It is as it
 // was once the work settles (and that least is over), the focus back on it if the disabling dropped
-// it, and a failure is told in a toast (CB.toast) unless the caller tells it.
+// it, and a failure is told as one (CB.notify.fail) unless the caller tells it.
 //
 // Every button that sends a change and waits is covered by one rule (auto): a request that is not a
 // GET or a HEAD, made while a click on a button runs, or the first one made within AUTO_AFTER ms of
 // it before any other input (a click that asks or reads first), keeps that button busy until the
 // answer comes, AUTO_MAX ms at most. A button the page shows working itself (disabled or aria-busy
-// already) is left to it, and its caller tells how it went, as it did before.
+// already) is left to it, and its caller tells how it went, as it did before. A write sent apart
+// (CB.busy.apart: the page's own bookkeeping a click sets off, as arriving in a workspace marks its
+// records seen) is no button's work, and the rule leaves it.
 (() => {
   const BUSY_SHOW = 150, BUSY_MIN = 300, AUTO_AFTER = 1500, AUTO_MAX = 20000;
   const state = new WeakMap();
@@ -155,12 +157,14 @@
       if (opts.quiet) throw e;
       const why = (e && e.message) || String(e || 'it did not go through');
       const words = opts.failed ? `${opts.failed}: ${why}` : why;
-      if (window.CB && CB.toast) CB.toast(words, { tone: 'error' });
-      else if (typeof toast === 'function') toast(words, 0, { tone: 'error' });
+      if (window.CB && CB.notify) CB.notify.fail({ text: words });
       return undefined;
     });
   }
   const isBusy = btn => !!btn && state.has(btn);
+  // apart runs fn, the writes it sends no button's
+  let apartN = 0;
+  function apart(fn) { apartN++; try { return fn(); } finally { apartN--; } }
 
   // a click on a busy button goes nowhere; a click on another one makes it the one the next write is for
   let clicked = null, clickedAt = 0, inTask = false;
@@ -181,7 +185,7 @@
       const p = send.apply(this, arguments);
       const method = String((init && init.method) || (input && typeof input === 'object' && input.method) || 'GET').toUpperCase();
       const b = clicked;
-      if (!b || method === 'GET' || method === 'HEAD') return p;
+      if (!b || apartN || method === 'GET' || method === 'HEAD') return p;
       if (!inTask) clicked = null;
       if (!b.isConnected || (!inTask && performance.now() - clickedAt > AUTO_AFTER)) return p;
       if (!state.has(b) && (b.disabled || b.getAttribute('aria-busy') === 'true')) return p;
@@ -190,7 +194,7 @@
     };
   }
 
-  const install = () => { if (window.CB) { window.CB.busy = busy; window.CB.busy.is = isBusy; window.CB.busy.SHOW = BUSY_SHOW; window.CB.busy.MIN = BUSY_MIN; } };
+  const install = () => { if (window.CB) { window.CB.busy = busy; window.CB.busy.is = isBusy; window.CB.busy.apart = apart; window.CB.busy.SHOW = BUSY_SHOW; window.CB.busy.MIN = BUSY_MIN; } };
   install();
   document.addEventListener('DOMContentLoaded', install);
 })();

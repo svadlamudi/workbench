@@ -275,15 +275,15 @@
   // layoutMoved says whether the layout docks any pane away from its own slot: Reset pane layout has
   // something to do.
   const layoutMoved = () => { const { key } = here(); return JSON.stringify(dockutil.layoutFor(state, key)) !== JSON.stringify(dockutil.layoutFor(dockutil.reset(state, key), key)); };
-  const said = typeof toastAction === 'function' ? toastAction : null;
+  const said = (text, undo) => CB.notify.undo({ text, undo });
 
   // resetSizes gives the slots their default sizes, saying so with an Undo that puts back the ones
   // they had (the pane menu's Reset pane sizes and the palette's Reset pane sizes).
   function resetSizes() {
     const was = eng().sizes ? eng().sizes() : null;
     eng().resetSizes();
-    if (said && was) said('Pane sizes reset', 'Undo', () => eng().setSizes(was));
-    else if (typeof toast === 'function') toast('Pane sizes reset');
+    if (was) said('Pane sizes reset', () => eng().setSizes(was));
+    else toast('Pane sizes reset');
   }
 
   // moveChoices are Move pane…'s choices: every pane, where it is docked now, and in each the slots
@@ -304,7 +304,7 @@
     CB.palette.register({
       id: 'dock.reset', title: 'Reset pane layout', icon: 'panel', subtitle: 'Every pane back in its own slot', keywords: 'dock move panes layout default', recent: false,
       when: () => here().place === 'editor' && layoutMoved(),
-      run: () => { const was = state; reset(); if (said) said('Pane layout reset', 'Undo', () => change(was)); },
+      run: () => { const was = state; reset(); said('Pane layout reset', () => change(was)); },
     });
     CB.palette.register({
       id: 'dock.sizes', title: 'Reset pane sizes', icon: 'panel', subtitle: 'Left, right and bottom back to their default sizes', keywords: 'width height splitter', recent: false,

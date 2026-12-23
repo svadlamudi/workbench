@@ -565,16 +565,13 @@ test('addRows and addStubs: a live add\'s PRs show at once, barred until read; a
   assert.deepStrictEqual(u.addStubs(adds(addJob('a3', [addCard('NEW-4', 'started', [[6, 'read', true]])])), new Set()), [], 'a card done has no stand-ins for PRs read');
 });
 
-test('addOf is how a card stands in its live add; addHolding the links live adds hold; addBusy while a step runs', () => {
+test('addOf is how a card stands in its live add; addHolding the links live adds hold', () => {
   const a = adds(addJob('a1', [addCard('NEW-1', 'read', [[1, 'read', true]]), addCard('NEW-2', 'failed', [[2, 'failed']], { step: 'read', error: 'GitHub did not answer for web#2: 502' })]),
     addJob('a2', [addCard('NEW-3', 'starting', [[3, 'read', true]])], { start: true }));
   assert.strictEqual(u.addOf(a, [`${GH}web/pull/1`]), null, 'a card read, with no start, is the board\'s');
   assert.deepStrictEqual(u.addOf(a, [`${GH.toUpperCase()}WEB/PULL/2/`]), { id: 'a1', index: 1, state: 'failed', step: 'read', error: 'GitHub did not answer for web#2: 502', key: 'NEW-2', title: '', path: '',
     start: false, prs: { [`${GH}web/pull/2`]: 'failed' } });
   assert.deepStrictEqual([...u.addHolding(a)], [`${GH}web/pull/2`, `${GH}web/pull/3`]);
-  assert.strictEqual(u.addBusy(a), true);
-  assert.strictEqual(u.addBusy(adds(addJob('a1', [addCard('NEW-2', 'failed', [[2, 'failed']])]))), false, 'a failure waits for Retry, read no more');
-  assert.strictEqual(u.addBusy(adds(addJob('s', [], { slack: { link: 'https://x.slack.com/archives/C1/p1', state: 'reading' } }))), true);
 });
 
 test('addSlacks are the threads still read or whose read failed; addFolds a thread read, once', () => {
@@ -603,19 +600,6 @@ test('addEnd: an add ends once no step runs, in one notice; its key renewed by a
   assert.deepStrictEqual(u.addEnd(addJob('s1', [], { slack: { link: 'https://x.slack.com/archives/C1/p1', state: 'empty' } })), { key: 's1:end:0', id: 's1', kind: 'empty', text: 'No PRs in that thread', started: [], failed: [] });
   const slackFailed = u.addEnd(addJob('s2', [], { slack: { link: 'https://x.slack.com/archives/C1/p2', state: 'failed', error: 'signed out', mcp: { server: 'plugin:acme-ctx:ctx', status: 'needs-auth' } } }));
   assert.deepStrictEqual([slackFailed.kind, slackFailed.failed.map(f => [f.index, f.name])], ['failed', [[null, 'The Slack thread']]]);
-});
-
-test('addNews says each add\'s end and each refused reaction once: what was said is left out', () => {
-  const a = adds(addJob('a1', [addCard('NEW-1', 'failed', [[1, 'failed']], { step: 'run', error: 'Cannot run the reviewer: tmux is gone' })], { start: true }),
-    addJob('a2', [addCard('NEW-2', 'reading', [[2, 'reading']])]),
-    addJob('s2', [addCard('NEW-3', 'read', [[3, 'read', true]])], { slack: { link: 'https://x.slack.com/archives/C1/p2', state: 'read', react: 'missing_scope' } }));
-  const news = u.addNews(a, new Set());
-  assert.deepStrictEqual(news.map(n => [n.kind, n.end || '', n.text]), [['end', 'failed', 'NEW-1: Cannot run the reviewer: tmux is gone'],
-    ['react', '', 'The cards are on the board, but missing_scope'], ['end', 'done', 'Added 1 PR to the review board']]);
-  const said = new Set(news.map(n => n.key));
-  assert.deepStrictEqual(u.addNews(a, said), [], 'said once, never again, the keys kept in a Set');
-  a.adds[0] = { ...a.adds[0], tries: 1 };
-  assert.deepStrictEqual(u.addNews(a, said).map(n => n.key), ['a1:end:1'], 'retried, its next end is news');
 });
 
 test('addParts and addLine: the add\'s dialog lists its cards, each landing as it ends, under its job line', () => {

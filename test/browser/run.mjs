@@ -24,13 +24,16 @@
 // Reviewer Drafts… (reword.html and rewordcases.js), a ticket's space switched between the groups of
 // its stack (stacks.html, stackstub.js and stackscases.js) and a reload left on one of the groups
 // (stacksboot.html and stacksbootcases.js), and Break Up Changes: where it is offered, its dialog's
-// pieces proposed, moved and made (breakup.html, breakupstub.js and breakupcases.js) and a file's changes split across them (breakuphunks.html on breakupstub.js, and breakuphunkscases.js), and the Rounds tab: its rounds, comments and the changes after each (rounds.html, roundsstub.js and roundscases.js), and the workspace overview's Grid and Tree with the workspace groups in the strip (overview.html, overviewstub.js and overviewcases.js), and the Alt+Tab workspace switcher (wsswitch.html on overviewstub.js, and wsswitchcases.js), and the panes each workspace keeps around its editor (panes.html on overviewstub.js, and panescases.js), and the Changes view's Comments chip (comments.html on roundsstub.js and commentsstub.js, and commentscases.js), and the Env tab (env.html on roundsstub.js and envstub.js, and envcases.js), and the Tree's and the Grid's tabs Work, Reviews and All (wsscopes.html on overviewstub.js and wsscopesstub.js, and wsscopescases.js), and a warm reload, Monaco ready before the editor groups (bootwarm.html on bootstub.js, and bootwarmcases.js), and the activity list's client (activity.html and activitycases.js), each page in a Chrome of its own, with its
+// pieces proposed, moved and made (breakup.html, breakupstub.js and breakupcases.js) and a file's changes split across them (breakuphunks.html on breakupstub.js, and breakuphunkscases.js), and the Rounds tab: its rounds, comments and the changes after each (rounds.html, roundsstub.js and roundscases.js), and the workspace overview's Grid and Tree with the workspace groups in the strip (overview.html, overviewstub.js and overviewcases.js), and the Alt+Tab workspace switcher (wsswitch.html on overviewstub.js, and wsswitchcases.js), and the panes each workspace keeps around its editor (panes.html on overviewstub.js, and panescases.js), and the Changes view's Comments chip (comments.html on roundsstub.js and commentsstub.js, and commentscases.js), and the Env tab (env.html on roundsstub.js and envstub.js, and envcases.js), and the Tree's and the Grid's tabs Work, Reviews and All (wsscopes.html on overviewstub.js and wsscopesstub.js, and wsscopescases.js), and a warm reload, Monaco ready before the editor groups (bootwarm.html on bootstub.js, and bootwarmcases.js), and the activity list's client (activity.html and activitycases.js), and where a server job's Open lands (places.html on stackstub.js and placesstub.js, and placescases.js), each page in a Chrome of its own, with its
 // own profile in a temporary folder, removed after, and no debugging port; Chrome dumps the page
 // once its virtual time is spent.
 // Each page sets the example profile, test/fixtures/profile.json, on web/profile.js before the
 // scripts it tests, and marks its <html> data-profile="fixture"; one that does not fails. It prints
 // a line per case and exits 1 when one fails, or 2 when no Chrome is found. A page whose Chrome runs
-// past CAP (180s; TEST_WEB_CAP_MS) fails alone, with its last console lines, and the run goes on. Chrome is $CHROME, else
+// past CAP (180s; TEST_WEB_CAP_MS) fails alone, with its last console lines, and the run goes on. A
+// Chrome that never reaches its page within LAUNCH (60s; TEST_WEB_LAUNCH_MS), stalled in its own
+// launch, is stopped and launched once more, and the run says so; a page that was reached is never
+// run again, whatever it did after. Chrome is $CHROME, else
 // macOS's, else google-chrome or chromium on PATH. Usage: node test/browser/run.mjs, or make
 // test-web.
 import { spawn, spawnSync } from 'node:child_process';
@@ -62,6 +65,11 @@ const unescape = s => s.replace(/&lt;/g, '<').replace(/&gt;/g, '>').replace(/&qu
 // past it is a failure of that page, and the run goes on to the next.
 const CAP = +(process.env.TEST_WEB_CAP_MS || 180000);
 
+// LAUNCH is how long a Chrome may take to reach its page, its first script telling this run so
+// (/reached/<token>): one that has not by then stalled in its own launch (macOS's, before any page:
+// it writes nothing), and is launched once more. A page reached is the page's own to pass or fail.
+const LAUNCH = +(process.env.TEST_WEB_LAUNCH_MS || 60000);
+
 // PRELUDES are the scripts every page loads before its own: frameshim.js (a frame is a 16ms timer, a
 // ResizeObserver hears without waiting on one, and animationsEnd() runs animations to their ends:
 // FRAMES=real leaves Chrome's own, FRAMES=nohold an animationsEnd() that cannot, to measure), and
@@ -69,19 +77,27 @@ const CAP = +(process.env.TEST_WEB_CAP_MS || 180000);
 // ff.js under FF=1 (the page as on a machine whose every task gap outlasts an animation).
 const PRELUDES = [process.env.VT === '1' && 'vtprobe.js', process.env.FF === '1' && 'ff.js', process.env.FRAMES !== 'real' && 'frameshim.js'].filter(Boolean);
 
-// hold answers /hold/<ms> after that many real milliseconds, at most a second. Chrome draws frames only
-// while a page's virtual time stands still, which a fetch on its way does: frameshim.js's
+// local answers /reached/<token> at once, telling the launch waiting on that token its page was
+// reached (REACHED), and /hold/<ms> after that many real milliseconds, at most a second. Chrome draws
+// frames only while a page's virtual time stands still, which a fetch on its way does: frameshim.js's
 // animationsEnd() keeps one on its way here (window.__frameHold names it), so animations get frames.
-const hold = createServer((req, res) => setTimeout(() => { res.writeHead(200, { 'Access-Control-Allow-Origin': '*', 'Cache-Control': 'no-store' }); res.end(); }, Math.min(1000, +req.url.split('/').pop() || 0)));
-const HOLD = PRELUDES.includes('frameshim.js') && process.env.FRAMES !== 'nohold'
-  ? await new Promise(ok => hold.listen(0, '127.0.0.1', () => ok(`http://127.0.0.1:${hold.address().port}/hold/`))) : '';
+const REACHED = new Map();
+const local = createServer((req, res) => {
+  const [, kind, arg] = req.url.split('/');
+  const answer = () => { res.writeHead(200, { 'Access-Control-Allow-Origin': '*', 'Cache-Control': 'no-store' }); res.end(); };
+  if (kind === 'reached') { const told = REACHED.get(arg); if (told) told(); answer(); return; }
+  setTimeout(answer, Math.min(1000, +arg || 0));
+});
+const LOCAL = await new Promise(ok => local.listen(0, '127.0.0.1', () => ok(`http://127.0.0.1:${local.address().port}`)));
+const HOLD = PRELUDES.includes('frameshim.js') && process.env.FRAMES !== 'nohold' ? `${LOCAL}/hold/` : '';
 
-// staged is the page to load: itself, or with PRELUDES a copy beside it (so its paths hold) with
-// them loaded before any other script; the copy is removed once the page has run.
-function staged(page) {
-  if (!PRELUDES.length) return page;
+// staged is the page to load: a copy beside it (so its paths hold) whose first script tells this run
+// it was reached (token), then PRELUDES before any other script; the copy is removed once the page
+// has run.
+function staged(page, token) {
   const html = readFileSync(join(here, page), 'utf8'), at = html.search(/<script\b/), copy = `.pre-${process.pid}-${page.replace(/\.html$/, '.htm')}`;
-  const tags = (HOLD ? `<script>window.__frameHold = ${JSON.stringify(HOLD)};</script>\n` : '') + PRELUDES.map(f => `<script src="${pathToFileURL(join(here, f)).href}"></script>\n`).join('');
+  const tags = `<script>fetch(${JSON.stringify(`${LOCAL}/reached/${token}`)}, { mode: 'no-cors' }).catch(() => {});</script>\n`
+    + (HOLD ? `<script>window.__frameHold = ${JSON.stringify(HOLD)};</script>\n` : '') + PRELUDES.map(f => `<script src="${pathToFileURL(join(here, f)).href}"></script>\n`).join('');
   writeFileSync(join(here, copy), `${html.slice(0, at)}${tags}${html.slice(at)}`);
   return copy;
 }
@@ -100,33 +116,38 @@ function framed(page, w) {
 // writes the DOM into a file, not a pipe: it does not wait on a full pipe, so a page's DOM larger than
 // the pipe's 64 KiB came back cut short whenever this process read it late (a loaded machine). Chrome
 // leads its own process group, so a page past CAP is stopped with its helpers by Chrome's own PID
-// (hung), and the last of what Chrome wrote (tail) says where it was. A page ends when Chrome exits,
+// (hung), and the last of what Chrome wrote (tail) says where it was. One whose page has not said
+// token's word within LAUNCH is stopped the same way (stalled). A page ends when Chrome exits,
 // not when its stderr closes: what Chrome wakes (its crash handler, the system's GoogleUpdater, in a
 // session of its own) keeps that stderr open for minutes after Chrome is gone.
-function run(bin, page, size = '1280,900') {
+function run(bin, page, size, token) {
   const profile = mkdtempSync(join(tmpdir(), 'workbench-web-'));
   const dump = join(profile, 'dom.html');
   const fd = openSync(dump, 'w');
   return new Promise(resolve => {
-    let tail = '', hung = false, killer = 0, ended = false;
+    let tail = '', hung = false, stalled = false, killer = 0, ended = false, launch = 0;
     const child = spawn(bin, ['--headless=new', '--use-mock-keychain', '--disable-gpu', '--no-first-run', '--no-default-browser-check', '--disable-extensions', '--disable-background-networking',
       '--enable-logging=stderr', `--user-data-dir=${profile}`, `--window-size=${size}`, '--force-prefers-reduced-motion', '--virtual-time-budget=120000',
       '--allow-file-access-from-files', '--dump-dom', pathToFileURL(join(here, page)).href], { stdio: ['ignore', fd, 'pipe'], detached: true });
     child.stderr.setEncoding('utf8');
     child.stderr.on('data', d => { tail = (tail + d).slice(-32768); });
     const stop = sig => { try { process.kill(-child.pid, sig); } catch { /* the group is gone */ } };
-    const timer = setTimeout(() => { hung = true; stop('SIGTERM'); killer = setTimeout(() => stop('SIGKILL'), 2000); }, CAP);
+    const halt = () => { stop('SIGTERM'); killer = setTimeout(() => stop('SIGKILL'), 2000); };
+    const timer = setTimeout(() => { hung = true; halt(); }, CAP);
+    REACHED.set(token, () => clearTimeout(launch));
+    launch = setTimeout(() => { if (!hung) { stalled = true; halt(); } }, LAUNCH);
     const end = (status, signal, error) => {
       if (ended) return;
       ended = true;
-      clearTimeout(timer); clearTimeout(killer);
-      if (hung) stop('SIGKILL');
+      clearTimeout(timer); clearTimeout(killer); clearTimeout(launch);
+      REACHED.delete(token);
+      if (hung || stalled) stop('SIGKILL');
       child.stderr.destroy();
       closeSync(fd);
       let dom = '';
       try { dom = readFileSync(dump, 'utf8'); } catch { /* no dump */ }
       litter(profile);
-      resolve({ dom, status, signal, hung, error, pid: child.pid, tail });
+      resolve({ dom, status, signal, hung, stalled, error, pid: child.pid, tail });
     };
     child.on('error', e => end(null, null, e));
     child.on('exit', (status, signal) => end(status, signal));
@@ -153,7 +174,7 @@ if (!bin) {
   console.log('test-web: no Chrome found, skipped');
   process.exit(2);
 }
-let bad = false;
+let bad = false, launches = 0;
 // A page that loads wide.js runs twice: as it is, then in a 2560 x 1300 window, where its cases
 // hold the pane maximized to "no text cut beside free space" (wide.js). One that loads narrow.js
 // runs three times: as it is, then in a 412 x 900 and a 380 x 900 frame (framed: a window that
@@ -169,11 +190,20 @@ const SIZES = { '': '1280,900', wide: '2560,1300', 412: '1280,900', 380: '1280,9
 for (const [file, mode] of RUNS) {
   const wide = mode === 'wide', narrow = mode === '412' || mode === '380';
   const page = wide ? `${file} (2560 maximized)` : narrow ? `${file} (${mode} wide)` : file;
-  const inner = staged(file), load = narrow ? framed(inner, mode) : inner;
-  const { dom, status, signal, hung, error, pid, tail } = await run(bin, load, SIZES[mode]).finally(() => { for (const f of new Set([inner, load])) if (f !== file) rmSync(join(here, f), { force: true }); });
+  const token = `${process.pid}-${++launches}`, inner = staged(file, token), load = narrow ? framed(inner, mode) : inner;
+  // a Chrome that stalled before its page is launched once more, and the run says so
+  const launched = async () => {
+    const first = await run(bin, load, SIZES[mode], token);
+    if (!first.stalled) return first;
+    console.log(`relaunch ${page}: Chrome ${first.pid} never reached the page in ${LAUNCH / 1000}s, stopped; launching it once more\n${lastLines(first.tail)}`);
+    return { ...(await run(bin, load, SIZES[mode], token)), first: first.pid };
+  };
+  const { dom, status, signal, hung, stalled, error, pid, tail, first } = await launched().finally(() => { for (const f of new Set([inner, load])) rmSync(join(here, f), { force: true }); });
   if (process.env.VT === '1') { const vt = /<html[^>]*\sdata-vt="(\d+)"/.exec(dom); console.log(`vt ${page} ${vt ? vt[1] : 'none'}`); }
-  if (hung || error) {
-    console.log(`FAIL ${page}: ${hung ? `harness timeout after ${Math.round(CAP / 1000)}s (Chrome ${pid} stopped)` : `Chrome did not start: ${error.message}`}\n${lastLines(tail)}`);
+  if (hung || stalled || error) {
+    const why = stalled ? `Chrome never reached the page in ${LAUNCH / 1000}s, twice (Chrome ${first} and ${pid} stopped)`
+      : hung ? `harness timeout after ${Math.round(CAP / 1000)}s (Chrome ${pid} stopped${first ? `; relaunched after Chrome ${first} stalled` : ''})` : `Chrome did not start: ${error.message}`;
+    console.log(`FAIL ${page}: ${why}\n${lastLines(tail)}`);
     console.log(`test-web: ${page}: wrote no findings`);
     bad = true;
     continue;
@@ -188,6 +218,14 @@ for (const [file, mode] of RUNS) {
   }
   if (!/<html[^>]*\sdata-profile="fixture"/.test(dom)) {
     console.log(`test-web: ${page} ran without the profile fixture: it loads web/profile.js and sets test/fixtures/profile.json first`);
+    bad = true;
+  }
+  // a record the activity store would refuse (notifyfake.js's checkCommit: a commit that is no write
+  // under /api/, holds a hold, or is over 256 KiB) fails the page, whatever its cases said
+  const refused = /<html[^>]*\sdata-refused="([^"]*)"/.exec(dom);
+  if (refused) {
+    const words = refused[1].replace(/&quot;/g, '"').replace(/&lt;/g, '<').replace(/&gt;/g, '>').replace(/&amp;/g, '&');
+    console.log(`FAIL ${page}: the activity store would refuse what it sent: ${words}`);
     bad = true;
   }
   const m = /<pre id="out">([\s\S]*?)<\/pre>/.exec(dom);
@@ -205,6 +243,6 @@ for (const [file, mode] of RUNS) {
   console.log(`test-web: ${page}: ${out.passed} passed`);
   bad = bad || out.error || out.cases.some(c => !c.ok);
 }
-hold.close();
+local.close();
 LEFT.forEach(dir => litter(dir, true));
 process.exit(bad ? 1 : 0);

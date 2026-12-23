@@ -12,6 +12,8 @@ const connutil = (() => {
   const WORDS = { title: "Can't reach Workbench.", detail: 'This is what it last showed.', retry: 'Try again', retryTip: 'Asks the server again now' };
   // SLOW is a server that took the probe and has not answered it (D-help-6).
   const SLOW = { title: 'Workbench is slow to answer.', detail: 'Still waiting.' };
+  // SHORT is what a narrow status bar says in the sentence's place, whole (the sentence its tooltip)
+  const SHORT = { down: 'Offline', slow: 'Slow to answer' };
 
   // reach folds one more answer of the server into whether it can be reached: {fails, down, slow}.
   // One miss is a blip; DOWN_AFTER in a row is down; one answer is up again. A probe unanswered for
@@ -29,8 +31,10 @@ const connutil = (() => {
   // line is the band's sentence for a state from reach: slow says the server is still at it, else
   // the title and what the page under it is.
   const line = state => (state && state.slow && !state.down ? `${SLOW.title} ${SLOW.detail}` : `${WORDS.title} ${WORDS.detail}`);
+  // short is line's short form, for a status bar short of room
+  const short = state => (state && state.slow && !state.down ? SHORT.slow : SHORT.down);
 
-  return { PROBE_PATH, PROBE_EVERY, DOWN_AFTER, PROBE_TIMEOUT, WORDS, SLOW, reach, answered, line };
+  return { PROBE_PATH, PROBE_EVERY, DOWN_AFTER, PROBE_TIMEOUT, WORDS, SLOW, SHORT, reach, answered, line, short };
 })();
 
 if (typeof module !== 'undefined') module.exports = connutil;

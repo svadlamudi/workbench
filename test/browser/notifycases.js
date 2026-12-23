@@ -44,7 +44,7 @@
     const L = await tab('L', false), N = L.CB.notify;
     check('notify: CB.notify has its five kinds, toast() is say, and the two live regions are made at boot',
       [['hold', 'undo', 'result', 'fail', 'say'].map(k => typeof N[k]), L.document.getElementById('notifyPolite').getAttribute('aria-live'), L.document.getElementById('notifyAssertive').getAttribute('aria-live'), typeof L.toastAction, typeof L.CB.toast],
-      [['function', 'function', 'function', 'function', 'function'], 'polite', 'assertive', 'function', 'function']);
+      [['function', 'function', 'function', 'function', 'function'], 'polite', 'assertive', 'undefined', 'undefined']);
 
     // say
     const saidP = heard(L, 'notifyPolite');
@@ -61,29 +61,6 @@
     await sleep(3000);
     check('toast() handed words that say something did not work is a fail: the red square, and it stays', pills(L).map(p => [p.kind, p.mark, p.text]), [['fail', 'fail', 'Cannot open x: path must be absolute']]);
     click(L, 'Cannot open x: path must be absolute', 'Dismiss');
-    await sleep(50);
-    L.toast('Could not reach the server', 5000, { tone: 'error', title: 'dial tcp: refused' });
-    check('toast() with tone error is a fail too, its title the second line', [pills(L).map(p => [p.kind, p.mark, p.text]), L.document.querySelector('#toast > .nb small').textContent], [[['fail', 'fail', 'Could not reach the server']], 'dial tcp: refused']);
-    click(L, 'Could not reach the server', 'Dismiss');
-    await sleep(50);
-
-    // the old primitives, kept until each caller moves to a kind (part 2): a pill each
-    let actRan = 0;
-    const withAct = L.CB.toast('Saved the layout', { tone: 'success', actions: [{ label: 'Open', run: () => { actRan++; } }] });
-    check('CB.toast: a pill with its action and ✕, a success its ✓, answering its element', [pills(L).map(p => [p.kind, p.mark, p.text, p.buttons]), withAct.el === L.document.querySelector('#toast > .nb')], [[['toast', 'done', 'Saved the layout', ['Open', 'Dismiss']]], true]);
-    click(L, 'Saved the layout', 'Open');
-    check('CB.toast: its action runs it, the pill goes and closed says action', [actRan, await withAct.closed, pills(L).length], [1, 'action', 0]);
-    const err = L.CB.toast('Cannot save the layout', { tone: 'error', title: 'EACCES', ms: 100 });
-    await sleep(400);
-    check('CB.toast: a failure has the red square and Copy, stays past its time, its tooltip the raw failure', [pills(L).map(p => [p.kind, p.mark, p.buttons]), err.el.title], [[['toast', 'fail', ['Copy', 'Dismiss']]], 'EACCES']);
-    err.close();
-    check('CB.toast: close() takes it down, closed says dismiss', [await err.closed, pills(L).length], ['dismiss', 0]);
-    const timed = L.toastAction('Moved PROJ-4 to Done', 'Undo', () => {}, 150);
-    check('toastAction: one action, then ✕', pills(L).map(p => p.buttons), [['Undo', 'Dismiss']]);
-    check('toastAction: it goes at its time, closed says timeout', [await timed.closed, pills(L).length], ['timeout', 0]);
-    const first = L.CB.toast('Indexing 1 of 3', { tag: 'index', ms: 5000 }), second = L.CB.toast('Indexing 2 of 3', { tag: 'index', ms: 5000 });
-    check('CB.toast: the same tag renews its pill, the one before closed as replaced', [await first.closed, words(L)], ['replaced', ['Indexing 2 of 3']]);
-    second.close();
     await sleep(50);
 
     // hold: goes out at 0
@@ -155,6 +132,15 @@
     await sleep(100);
     check('undo with a function (a view setting): a pill with Undo, and ⌘Z runs it', [back, words(L)], [1, ['Showing every task']]);
     await until(() => !pills(L).length, 4000);
+    // one that answers false did not undo (a dialog kept aside while another shows): its pill says
+    // nothing of being back, the failure it raised says why
+    N.undo({ text: 'Closed the dialog', undone: 'It is back as you left it', undo: () => { N.fail({ text: 'Not brought back: another dialog is open' }); return false; } });
+    await until(() => pills(L).length);
+    key(L, L.document.body);
+    await sleep(100);
+    check('undo with a function that answers false: no word of being back, only its failure', words(L), ['Not brought back: another dialog is open']);
+    click(L, 'Not brought back: another dialog is open', 'Dismiss');
+    await until(() => !pills(L).length, 4000);
 
     // result
     let opened = 0;
@@ -176,7 +162,7 @@
     // fail
     REQS.length = 0;
     const failA = heard(L, 'notifyAssertive');
-    N.fail({ key: 'PROJ-8', text: 'Not cleaned: a terminal is at work in PROJ-8', retry: { method: 'POST', url: '/api/tickets/clean', body: { key: 'PROJ-8' } } });
+    N.fail({ key: 'PROJ-8', text: 'Not cleaned: a terminal is at work in its workspace', done: 'Cleaned up PROJ-8', retry: { method: 'POST', url: '/api/tickets/clean', body: { key: 'PROJ-8' } } });
     await until(() => pills(L).length);
     const failed = pills(L);
     let copied = '';
@@ -189,15 +175,66 @@
     click(L, 'Cannot open x: path must be absolute', 'Dismiss');
     await sleep(50);
     check('fail: Copy copies the key, the words and the raw failure below them, and says Copied; ✕ dismisses it alone',
-      [copyWords, words(L)], [['PROJ-3: Cannot open x: path must be absolute\nopen x: ENOENT', ['Copied', 'Dismiss']], ['Not cleaned: a terminal is at work in PROJ-8']]);
+      [copyWords, words(L)], [['PROJ-3: Cannot open x: path must be absolute\nopen x: ENOENT', ['Copied', 'Dismiss']], ['Not cleaned: a terminal is at work in its workspace']]);
     await sleep(9000);
     const stays = words(L);
-    click(L, 'Not cleaned: a terminal is at work in PROJ-8', 'Try again');
+    // Try again never ends in silence (CONTRACT 7): the pill stays, its button at work, while the
+    // request is out; done, it goes and the site's done words pass ("Done" without them); refused
+    // again, it stays saying why this time, with Try again
+    const pillEl = text => [...L.document.querySelectorAll('#toast > .nb:not(.nb-gone)')].find(e => e.querySelector('.nb-t').textContent === text);
+    const atWork = text => { const btn = pillEl(text) && pillEl(text).querySelector('[data-nb="retry"]'); return btn ? [btn.disabled, btn.getAttribute('aria-busy'), !!btn.querySelector('.ld-spin')] : null; };
+    click(L, 'Not cleaned: a terminal is at work in its workspace', 'Try again');
+    const busy = atWork('Not cleaned: a terminal is at work in its workspace');
     await until(() => REQS.length);
-    check('fail: the red square, Try again, Copy and ✕; read at once (assertive); it stays until acted on; Try again sends its retry, leaves, and marks it seen',
-      [failed, failA, stays, REQS.map(r => r.url), words(L), L.CB.notify._store().all().find(r => r.kind === 'fail' && r.key === 'PROJ-8').seen],
-      [[{ kind: 'fail', key: 'PROJ-8', text: 'Not cleaned: a terminal is at work in PROJ-8', mark: 'fail', secs: null, buttons: ['Try again', 'Copy', 'Dismiss'], kbd: '' }],
-        ['PROJ-8: Not cleaned: a terminal is at work in PROJ-8', 'PROJ-3: Cannot open x: path must be absolute'], ['Not cleaned: a terminal is at work in PROJ-8'], ['/api/tickets/clean'], [], true]);
+    await until(() => !words(L).includes('Not cleaned: a terminal is at work in its workspace'), 3000);
+    const passed = words(L);
+    check('fail: the red square, Try again, Copy and ✕; read at once (assertive); it stays until acted on; Try again keeps it, its button at work, while its retry is out; done, it goes, its done words pass, the failure gone from the list',
+      [failed, failA, stays, busy, REQS.map(r => r.url), passed, L.CB.notify._store().all().some(r => r.kind === 'fail' && r.key === 'PROJ-8')],
+      [[{ kind: 'fail', key: 'PROJ-8', text: 'Not cleaned: a terminal is at work in its workspace', mark: 'fail', secs: null, buttons: ['Try again', 'Copy', 'Dismiss'], kbd: '' }],
+        ['PROJ-8: Not cleaned: a terminal is at work in its workspace', 'PROJ-3: Cannot open x: path must be absolute'], ['Not cleaned: a terminal is at work in its workspace'], [true, 'true', true], ['/api/tickets/clean'], ['Cleaned up PROJ-8'], false]);
+    await until(() => !words(L).length, 4000);
+    REQS.length = 0;
+    N.fail({ key: 'PROJ-8', text: 'Not reopened', retry: { method: 'POST', url: '/api/tickets/reopen', body: { key: 'PROJ-8', fail: 'the board is locked' } } });
+    await until(() => words(L).includes('Not reopened'));
+    click(L, 'Not reopened', 'Try again');
+    await until(() => REQS.length);
+    await until(() => !(atWork('Not reopened') || [])[0], 3000);
+    const again = pillEl('Not reopened');
+    check('refused again, the pill stays saying why this time, with Try again, its button no longer at work',
+      [again && again.querySelector('.nb-w small') && again.querySelector('.nb-w small').textContent, atWork('Not reopened'), pills(L).find(p => p.text === 'Not reopened').buttons],
+      ['the board is locked', [false, null, false], ['Try again', 'Copy', 'Dismiss']]);
+    click(L, 'Not reopened', 'Dismiss');
+    REQS.length = 0;
+    N.fail({ key: 'PROJ-8', text: 'Not marked ready', retry: { method: 'POST', url: '/api/tickets/ready', body: { key: 'PROJ-8' } } });
+    await until(() => words(L).includes('Not marked ready'));
+    click(L, 'Not marked ready', 'Try again');
+    await until(() => !words(L).includes('Not marked ready'), 3000);
+    check('done with no done words given, "Done" passes', words(L), ['Done']);
+    await until(() => !words(L).length, 4000);
+    // a function retry is this tab's only: its record offers no retry (can.retry false) and keeps its go
+    let ranFn = 0;
+    const fnFail = N.fail({ key: 'PROJ-6', text: 'Could not read the changes of web', retry: () => { ranFn++; }, go: { label: 'Open web', view: 'workspace', args: { path: '/w' } } });
+    await until(() => L.CB.notify._store().all().some(r => r.key === 'PROJ-6'));
+    const fnRec = L.CB.notify._store().all().find(r => r.key === 'PROJ-6');
+    check('fail with a function retry: Try again on this tab\'s pill; its record says can.retry false and keeps its Open (go) for the list',
+      [pills(L).find(p => p.key === 'PROJ-6').buttons, !!(fnRec.can && fnRec.can.retry), fnRec.go], [['Open web', 'Try again', 'Copy', 'Dismiss'], false, { label: 'Open web', view: 'workspace', args: { path: '/w' } }]);
+    click(L, 'Could not read the changes of web', 'Try again');
+    check('its Try again runs the function here, the pill goes, gone says retry', [ranFn, await fnFail.gone, words(L).includes('Could not read the changes of web')], [1, 'retry', false]);
+    // close() takes the pill down and nothing else: the record stays new
+    const closing = N.fail({ key: 'PROJ-7', text: 'A new walkthrough was not written', retry: () => {} });
+    await until(() => L.CB.notify._store().all().some(r => r.key === 'PROJ-7'));
+    closing.close();
+    check('fail close(): the pill goes, its record stays new (unseen)', [words(L).includes('A new walkthrough was not written'), L.CB.notify._store().all().find(r => r.key === 'PROJ-7').seen, await closing.gone], [false, false, 'close']);
+    // forget(): a failure put right by another path: the pill goes and its record is forgotten, at
+    // once or (called before the record exists) once it does
+    const putRight = N.fail({ key: 'PROJ-11', text: 'Reword failed: the agent did not answer', retry: () => {} });
+    await until(() => L.CB.notify._store().all().some(r => r.key === 'PROJ-11'));
+    putRight.forget();
+    const early = N.fail({ key: 'PROJ-13', text: 'Not written: the walkthrough timed out' });
+    early.forget();
+    await sleep(100);
+    check('fail forget(): the pill goes and its record is forgotten, also when called before the record exists',
+      [words(L).filter(w => /^(Reword failed|Not written)/.test(w)), L.CB.notify._store().all().filter(r => r.key === 'PROJ-11' || r.key === 'PROJ-13').length, await putRight.gone], [[], 0, 'close']);
 
     // three at most, then N more, which opens the bell
     const four = [1, 2, 3, 4].map(i => N.hold({ key: 'PROJ-' + i, text: 'Sending ' + i, done: 'Sent ' + i, commit: { method: 'POST', url: '/api/x', body: {} } }));
@@ -261,14 +298,51 @@
     const sentA = A.CB.notify.hold({ key: 'PROJ-12', text: 'Sending round 4 to the agent', done: 'Sent round 4', undone: 'round 4 is still yours', commit: { method: 'POST', url: '/api/rounds/send', body: { round: 4 } } });
     await until(() => pills(A).length && pills(B).length);
     await sleep(1050); // off the ticker's steps, as above
+    // each tab's ticker steps every 100 ms from when its bar drew, and B's drew once its read of the
+    // list came in: the second they show is compared once both have stepped past the same instant
+    await until(() => pills(A)[0].secs === pills(B)[0].secs, 300);
     const both = [pills(A).map(p => [p.key, p.text, p.secs]), pills(B).map(p => [p.key, p.text, p.secs])];
+    const untils = [A.CB.activity.all()[0].until, B.CB.activity.all()[0].until];
     click(B, 'Sending round 4 to the agent', 'Undo');
     const sentAOut = await sentA;
     await sleep(300);
     check('two tabs: a hold made in one shows in the other on the same clock; Undo there takes it back for both, nothing sent',
-      [both, sentAOut.state, FAKE.SENT.length, words(A), words(B)],
-      [[[['PROJ-12', 'Sending round 4 to the agent', 4]], [['PROJ-12', 'Sending round 4 to the agent', 4]]], 'undone', 0, [], ['Not sent']]);
+      [both, untils[0] === untils[1], sentAOut.state, FAKE.SENT.length, words(A), words(B)],
+      [[[['PROJ-12', 'Sending round 4 to the agent', 4]], [['PROJ-12', 'Sending round 4 to the agent', 4]]], true, 'undone', 0, [], ['Not sent']]);
     await until(() => !pills(B).length, 4000);
+
+    // the same, with B hearing of it 150 ms late (its read slow): its bar draws later, on the same clock
+    FAKE.state.quiet = true;
+    const lateA = A.CB.notify.hold({ key: 'PROJ-12', text: 'Sending round 8 to the agent', done: 'Sent round 8', commit: { method: 'POST', url: '/api/rounds/send', body: { round: 8 } } });
+    await until(() => pills(A).length);
+    await sleep(150);
+    FAKE.state.quiet = false;
+    B.CB.activity.refresh();
+    await until(() => pills(B).length);
+    await sleep(1050);
+    await until(() => pills(A)[0].secs === pills(B)[0].secs, 300);
+    const late = [pills(A)[0].secs, pills(B)[0].secs, A.CB.activity.all()[0].until === B.CB.activity.all()[0].until];
+    click(A, 'Sending round 8 to the agent', 'Undo');
+    check('a tab that heard late shows the same second on the same until', [late[0] === late[1], late[0] >= 3 && late[0] <= 4, late[2], (await lateA).state], [true, true, true, 'undone']);
+    await until(() => !pills(A).length && !pills(B).length, 4000);
+
+    // a hold past its until that the store has not yet said went out (its read comes 300 ms after):
+    // it stays on the bar at 0, and goes once the store says how it went
+    FAKE.state.quiet = true;
+    const overdue = A.CB.notify.hold({ key: 'PROJ-12', text: 'Sending round 11 to the agent', done: 'Sent round 11', commit: { method: 'POST', url: '/api/rounds/send', body: { round: 11 } } });
+    await until(() => pills(A).length);
+    const od = FAKE.records[FAKE.records.length - 1];
+    od.until = FAKE.now() - 1;
+    FAKE.state.quiet = false;
+    FAKE.changed();
+    await sleep(400);
+    const atZero = [pills(A).map(p => [p.text, p.secs]), pills(B).map(p => [p.text, p.secs]), ERRORS.length];
+    await FAKE.goOutNow(od.id);
+    const odOut = await overdue;
+    check('a hold past its until stays on the bar at 0 until the store says it went out, then says so; no tab throws',
+      [atZero, odOut.state], [[[['Sending round 11 to the agent', 0]], [['Sending round 11 to the agent', 0]], 0], 'done']);
+    await until(() => !pills(A).length && !pills(B).length, 4000);
+    FAKE.SENT.length = 0;
 
     // the pointer resting on it in one tab pauses it in every tab
     A.CB.notify.hold({ key: 'PROJ-12', text: 'Sending round 9 to the agent', done: 'Sent round 9', commit: { method: 'POST', url: '/api/rounds/send', body: { round: 9 } } });
@@ -346,6 +420,170 @@
     const clear = FAKE.records.find(r => r.text === 'Clearing 9 notifications');
     check('hold: hides and keep reach the store as they are', [clear.hold.hides, clear.hold.keep], [['a0001', 'a0002'], false]);
     key(A2, A2.document.body);
+    await until(() => !pills(A2).length, 4000);
+
+    // a commit the server would refuse (no write, a hold of a hold, over 256 KiB) is refused here as
+    // there, 400 or 413: the hold ends failed, saying why, nothing held or sent
+    const before = FAKE.records.length;
+    const refusals = [];
+    for (const commit of [{ method: 'GET', url: '/api/rounds' }, { method: 'POST', url: '/api/activity/holds' }, { method: 'POST', url: '/rounds/send' },
+      { method: 'POST', url: '/api/rounds/../send' }, { method: 'POST', url: '/api/rounds/send', body: { text: 'x'.repeat(256 << 10) } }]) {
+      refusals.push((await A2.CB.notify.hold({ text: 'Sending a bad one', commit })).state);
+    }
+    const why = FAKE.takeRefused().map(x => [x.status, x.why]);
+    check('a commit the server refuses is refused by the fake too, the hold failed and nothing kept or sent',
+      [refusals, why, FAKE.records.slice(before).filter(r => r.kind === 'hold').length, document.documentElement.dataset.refused || ''],
+      [['failed', 'failed', 'failed', 'failed', 'failed'], [[400, '"GET" is not a write'], [400, 'a hold cannot hold a hold'], [400, '"/rounds/send" is not under /api/'],
+        [400, '"/api/rounds/../send" is not under /api/'], [413, 'the request body is over 256 KiB']], 0, '']);
+    await until(() => words(A2).every(w => /^Not sent: /.test(w)), 2000);
+    check('each says why it was not sent', words(A2).slice(-2), ['Not sent: "/api/rounds/../send" is not under /api/', 'Not sent: the request body is over 256 KiB']);
+    for (const p of pills(A2)) click(A2, p.text, 'Dismiss');
+    await until(() => !pills(A2).length, 4000);
+
+    // Workbench down at the POST that makes a hold: the hold ends failed at once with a pill saying
+    // so, nothing is left counting on the bar or in the store, and the request was never sent
+    FAKE.state.down = true;
+    const kept = FAKE.records.length;
+    const down = await A2.CB.notify.hold({ key: 'PROJ-12', text: 'Sending round 12 to the agent', done: 'Sent round 12', commit: { method: 'POST', url: '/api/rounds/send', body: { round: 12 } } });
+    FAKE.state.down = false;
+    const downPill = () => pills(A2).filter(p => /round 12|didn't answer/.test(p.text)).map(p => [p.kind, p.key, p.text, p.mark]);
+    await until(() => downPill().length > 0, 2000);
+    check('Workbench down at the hold\'s POST: it fails at once, saying so plainly, with Try again, no hold left counting and nothing sent',
+      [down.state, downPill(), FAKE.records.slice(kept).filter(r => r.kind === 'hold').length, FAKE.SENT.filter(s => s.body && s.body.round === 12).length],
+      ['failed', [['fail', 'PROJ-12', "Not sent: Workbench didn't answer", 'fail']], 0, 0]);
+    check('its pill says what was not sent and offers Try again', pills(A2).filter(p => /didn't answer/.test(p.text)).map(p => p.buttons), [['Try again', 'Copy', 'Dismiss']]);
+    click(A2, "Not sent: Workbench didn't answer", 'Try again');
+    await until(() => FAKE.records.slice(kept).some(r => r.kind === 'hold' && r.text === 'Sending round 12 to the agent'), 3000);
+    check('Try again, Workbench back, holds it anew', FAKE.records.slice(kept).filter(r => r.kind === 'hold' && r.state === 'held').map(r => r.text), ['Sending round 12 to the agent']);
+    key(A2, A2.document.body);
+    await until(() => !pills(A2).some(p => p.mark === 'ring'), 4000);
+    for (const p of pills(A2)) if (p.kind === 'fail') click(A2, p.text, 'Dismiss');
+    await until(() => !pills(A2).length, 4000);
+
+    // a hold's failed leads its failure's line: the store's record carries it
+    const leadAt = FAKE.records.length;
+    A2.CB.notify.hold({ key: 'PROJ-12', text: 'Archiving PROJ-12', done: 'Archived PROJ-12', failed: 'Not archived', commit: { method: 'POST', url: '/api/tickets/archive', body: { key: 'PROJ-12' } } });
+    await until(() => FAKE.records.length > leadAt, 3000);
+    FAKE.restart();
+    await until(() => pills(A2).some(p => p.kind === 'fail'), 3000);
+    check('a hold\'s failed leads its failure\'s line', [(FAKE.records[leadAt] || {}).text, pills(A2).filter(p => p.kind === 'fail').map(p => p.text)],
+      ['Not archived: Workbench restarted', ['Not archived: Workbench restarted']]);
+    for (const p of pills(A2)) click(A2, p.text, 'Dismiss');
+    await until(() => !pills(A2).length, 4000);
+
+    // a stored record's Open goes through the store (CB.activity.open: a job's dialog back, else its
+    // go), not straight to a view; a go of the tab's own runs where it is
+    const opened = [], shown = [];
+    A2.CB.activity.open = id => { opened.push(id); return true; };
+    A2.CB.views = { show: (v, a) => shown.push([v, a]) };
+    A2.CB.notify.result({ key: 'PROJ-12', text: 'Pushed api', go: { label: 'Open PRs', view: 'prs', args: { key: 'PROJ-12' } } });
+    await until(() => pills(A2).some(p => p.text === 'Pushed api') && FAKE.records.some(r => r.text === 'Pushed api'), 4000);
+    const note = FAKE.records.find(r => r.text === 'Pushed api');
+    await until(() => A2.CB.activity.all().some(r => r.id === note.id), 4000);
+    click(A2, 'Pushed api', 'Open PRs');
+    await sleep(50);
+    check('Open on a stored result opens it through CB.activity.open, not CB.views.show', [opened, shown], [[note.id], []]);
+    delete A2.CB.activity.open;
+
+    // Open on a pill the store cannot open (a tab's own Undo, a record the list no longer has) goes
+    // where its go says through CB.jobs.goTo (a workspace: CB.ws.open), never CB.views.show, the
+    // sidebar's view switch that hid the file explorer (W116 walk #2)
+    const goneTo = [], shown2 = [];
+    A2.CB.jobs = { goTo: go => { goneTo.push([go.view, go.args && go.args.path]); return true; } };
+    A2.CB.views = { show: (v, a) => shown2.push([v, a]) };
+    A2.CB.notify.undo({ key: 'PROJ-9', text: 'Hid PROJ-9', undo: () => {}, go: { label: 'Open workspace', view: 'workspace', args: { path: '/w/proj9' } } });
+    await until(() => pills(A2).some(p => p.text === 'Hid PROJ-9'), 3000);
+    click(A2, 'Hid PROJ-9', 'Open workspace');
+    A2.CB.activity.open = () => false;
+    A2.CB.notify.result({ key: 'PROJ-14', text: 'Made its workspace', go: { label: 'Open workspace', view: 'workspace', args: { path: '/w/proj14' } } });
+    await until(() => FAKE.records.some(r => r.text === 'Made its workspace'), 4000);
+    const made = FAKE.records.find(r => r.text === 'Made its workspace');
+    await until(() => A2.CB.activity.all().some(r => r.id === made.id), 4000);
+    click(A2, 'Made its workspace', 'Open workspace');
+    await sleep(50);
+    check('Open on a pill the store cannot open goes to its workspace through CB.jobs.goTo, never the sidebar\'s view switch',
+      [goneTo, shown2], [[['workspace', '/w/proj9'], ['workspace', '/w/proj14']], []]);
+    delete A2.CB.activity.open;
+    await until(() => !pills(A2).length, 6000);
+
+    // the words take a pill's width at 412: the key leads them, inline, and is left out when they name
+    // it; the buttons drop under them, right-aligned, before they squeeze them (W116 walk #9)
+    frameA.style.width = '412px';
+    frameA.style.height = '700px';
+    await sleep(50);
+    const shape = text => {
+      const el = [...A2.document.querySelectorAll('#toast > .nb:not(.nb-gone)')].find(e => e.querySelector('.nb-t').textContent === text);
+      const w = el.querySelector('.nb-w'), acts = [...el.querySelectorAll('button')], lh = parseFloat(A2.getComputedStyle(el.querySelector('.nb-t')).lineHeight);
+      const wr = w.getBoundingClientRect(), under = acts.length > 0 && acts.every(b => b.getBoundingClientRect().top >= wr.bottom - 1);
+      return { key: (el.querySelector('.nk') || {}).textContent || '', inline: !!el.querySelector('.nk') && !!el.querySelector('.nk').closest('.nb-w'), lines: Math.round(wr.height / lh), roomy: wr.width >= 180, under };
+    };
+    A2.CB.notify.result({ key: 'nt-proj14-tax-api', text: 'Split G1 off to nt-proj14-tax-api', go: { label: 'Open workspace', run: () => {} } });
+    A2.CB.notify.result({ key: 'PROJ-14', text: 'Made its workspace', go: { label: 'Open workspace', run: () => {} } });
+    await until(() => pills(A2).some(p => p.text === 'Made its workspace'), 3000);
+    check('at 412 a pill\'s words keep its width: no key they name, a key they don\'t inline, one line each, the buttons under them',
+      [shape('Split G1 off to nt-proj14-tax-api'), shape('Made its workspace')],
+      [{ key: '', inline: false, lines: 1, roomy: true, under: true }, { key: 'PROJ-14', inline: true, lines: 1, roomy: true, under: true }]);
+    for (const p of pills(A2)) click(A2, p.text, 'Dismiss');
+    await until(() => !pills(A2).length, 4000);
+
+    // a failed job's pill offers its record's Open and, where its kind tries it again (a walkthrough:
+    // its tab's Try again), Try again; it leaves once its record is opened anywhere (W116 walk #6)
+    const retried = [];
+    A2.CB.jobs = { goTo: () => true, canRetry: r => !!r && r.kind === 'job' && r.state === 'failed' && r.job.name === 'walkthrough', retry: id => { retried.push(id); return true; } };
+    const walk = (id, key, state) => ({ id, kind: 'job', state, key, place: { view: 'walkthrough', ref: '/w/' + key }, at: FAKE.now() - 2000, changed: FAKE.now(), ended: state === 'running' ? 0 : FAKE.now(), seen: false,
+      text: state === 'running' ? 'Writing its walkthrough' : 'Not written: claude ended without an answer', can: { stop: state === 'running', retry: false },
+      go: { label: 'Open walkthrough', view: 'workspace', args: { path: '/w/' + key } }, job: { name: 'walkthrough', step: '', n: 0, of: 0, usually: 90000 } });
+    const putWalk = r => { const i = FAKE.records.findIndex(x => x.id === r.id); if (i >= 0) FAKE.records.splice(i, 1); FAKE.records.unshift(r); FAKE.changed(); };
+    const failedOf = key => pills(A2).find(p => p.kind === 'fail' && p.key === key);
+    for (const [id, key] of [['wk12', 'PROJ-12'], ['wk13', 'PROJ-13']]) {
+      putWalk(walk(id, key, 'running'));
+      await until(() => A2.CB.activity.all().some(r => r.id === id), 4000);
+      putWalk(walk(id, key, 'failed'));
+      await until(() => !!failedOf(key), 4000);
+    }
+    const twelve = failedOf('PROJ-12'), twelveShape = shape(twelve.text);
+    click(A2, twelve.text, 'Try again');
+    await sleep(50);
+    check('a failed walkthrough\'s pill: Open walkthrough, Try again (its kind\'s, CB.jobs.retry), Copy and ✕, its words roomy over them at 412',
+      [twelve.buttons, { roomy: twelveShape.roomy, under: twelveShape.under }, retried, !!failedOf('PROJ-12')],
+      [['Open walkthrough', 'Try again', 'Copy', 'Dismiss'], { roomy: true, under: true }, ['wk12'], false]);
+    Object.assign(FAKE.find('wk13'), { seen: true, changed: FAKE.now() });
+    FAKE.changed();
+    await until(() => !failedOf('PROJ-13'), 4000);
+    check('a failure\'s pill leaves once its record is opened elsewhere (another tab, the list)', !!failedOf('PROJ-13'), false);
+    // this tab's own failure stays until acted on here, even marked seen (the bell marks what ends
+    // about the workspace shown, a failure raised there too)
+    A2.CB.notify.fail({ key: 'PROJ-15', text: 'Answers did not reach the agent' });
+    await until(() => FAKE.records.some(r => r.key === 'PROJ-15' && r.kind === 'fail'), 4000);
+    Object.assign(FAKE.records.find(r => r.key === 'PROJ-15' && r.kind === 'fail'), { seen: true, changed: FAKE.now() });
+    FAKE.changed();
+    await until(() => A2.CB.activity.all().some(r => r.key === 'PROJ-15' && r.seen), 4000);
+    await sleep(100);
+    check('this tab\'s own failure stays though its record is marked seen', !!failedOf('PROJ-15'), true);
+    click(A2, 'Answers did not reach the agent', 'Dismiss');
+
+    // Try again through the store (CONTRACT 7): refused again (502), the pill stays saying why this time,
+    // with Try again; done, the store drops the failure and the pill goes, its done words passing
+    const sendWas = FAKE.state.send;
+    FAKE.state.send = async q => (q.body && q.body.refuse ? { status: 500, body: { error: 'the board is locked' } } : { status: 200, body: { ok: true } });
+    const alsoOf = key => { const el = [...A2.document.querySelectorAll('#toast > .nb[data-kind="fail"]:not(.nb-gone)')].find(e => (e.querySelector('.nk') || {}).textContent === key); return el ? (el.querySelector('.nb-w small') || {}).textContent || '' : null; };
+    const stored = key => FAKE.records.find(r => r.key === key && r.kind === 'fail');
+    A2.CB.notify.fail({ key: 'PROJ-16', text: 'Not archived', retry: { method: 'POST', url: '/api/tickets/archive', body: { key: 'PROJ-16', refuse: true } } });
+    await until(() => stored('PROJ-16') && A2.CB.activity.all().some(r => r.key === 'PROJ-16' && r.can && r.can.retry), 4000);
+    let sentAt = FAKE.SENT.length;
+    click(A2, 'Not archived', 'Try again');
+    await until(() => FAKE.SENT.length > sentAt && alsoOf('PROJ-16') === 'the board is locked', 4000);
+    check('Try again refused again through the store: the pill stays, saying why this time, with Try again; the failure kept',
+      [alsoOf('PROJ-16'), failedOf('PROJ-16') && failedOf('PROJ-16').buttons, !!stored('PROJ-16')], ['the board is locked', ['Try again', 'Copy', 'Dismiss'], true]);
+    click(A2, 'Not archived', 'Dismiss');
+    A2.CB.notify.fail({ key: 'PROJ-17', text: 'Not archived either', done: 'Archived PROJ-17', retry: { method: 'POST', url: '/api/tickets/archive', body: { key: 'PROJ-17' } } });
+    await until(() => stored('PROJ-17') && A2.CB.activity.all().some(r => r.key === 'PROJ-17' && r.can && r.can.retry), 4000);
+    click(A2, 'Not archived either', 'Try again');
+    await until(() => !failedOf('PROJ-17'), 4000);
+    check('Try again done through the store: the failure gone from the list, its done words passing', [!!stored('PROJ-17'), words(A2).includes('Archived PROJ-17')], [false, true]);
+    FAKE.state.send = sendWas;
+    frameA.style.width = '';
+    frameA.style.height = '';
     }
   } catch (err) { check('no exception', String(err && err.stack || err).slice(0, 400), ''); }
   check('no tab threw an error', ERRORS, []);

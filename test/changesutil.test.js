@@ -94,7 +94,7 @@ test('cutBranch keeps the key', () => {
     [['main', 20], 'm…'],
   ];
   for (const [[b, room], want] of cases) assert.equal(U.cutBranch(b, room, ink), want, `${b} in ${room}`);
-  assert.deepEqual([U.pullLabel(), U.pullLabel(true)], ['Pull main…', 'Pull queued']);
+  assert.deepEqual([U.pullLabel(), U.pullLabel(true), U.pullLabel(false, true), U.pullLabel(true, true)], ['Pull', 'Pull queued', 'Pulling…', 'Pulling…']);
   assert.equal(U.most([{ adds: 3, dels: 1 }, { adds: 96, dels: 0 }, {}]), 96);
 });
 

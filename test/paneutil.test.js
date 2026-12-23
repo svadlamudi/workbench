@@ -416,8 +416,9 @@ test('tagChip: the category bold, the rest apart, the whole tag its tooltip; row
     [true, true, true, '', '<span class="pa-tag" data-k="fail" title="Blocking" role="img" aria-label="Blocking"><i class="pa-tag-dot"></i><b>Blocking</b></span>']);
   for (const html of [u.commentRow({ text: 'The words', tag: 'Blocking · rules' }), u.row({ text: 'The words', tag: 'Blocking · rules' })]) assert.match(html, /<span class="tp-tx">The words<\/span><span class="pa-tag" data-k="fail" title="Blocking · rules" role="img" aria-label="Blocking · rules">/);
   assert.ok(!u.row({ text: 'x' }).includes('pa-tag'));
-  // the dot's colour is the category's kind, by its first word; any other is plain
-  const kinds = [['Blocking', 'fail'], ['Disagreement', 'wait'], ['**Disagreement**', 'wait'], ['Question', 'run'], ['Q', 'run'], ['Nit', 'skp'], ['FYI', 'skp'], ['Praise', 'ok'], ['Point', 'open'], ['', 'open']];
+  // the dot's colour is the category's kind, by its first word: red for a blocker, grey for every
+  // other kind (never yellow, which waits: Z6-19); any other is plain
+  const kinds = [['Blocking', 'fail'], ['Bug', 'fail'], ['Disagreement', 'skp'], ['**Disagreement**', 'skp'], ['Concern', 'skp'], ['Risk', 'skp'], ['Question', 'skp'], ['Q', 'skp'], ['Nit', 'skp'], ['FYI', 'skp'], ['Praise', 'skp'], ['Point', 'open'], ['', 'open']];
   for (const [category, want] of kinds) assert.strictEqual(u.tagKind(category), want, category);
 });
 
@@ -486,4 +487,10 @@ test('a long job\'s clock (the loading standard): nothing under JOB.clockAfter, 
 
 test('a skeleton drawn at once waits out the first quarter of --motion-wait (data-late); one drawn late shows', () => {
   assert.deepStrictEqual([u.skeleton(2, { late: true }).includes(' data-late'), u.skeleton(2).includes('data-late')], [true, false]);
+});
+
+test('a hovered row keeps room for its ⋯ as an open one does: it never covers the state word (Z6-21)', () => {
+  const css = fs.readFileSync(path.join(__dirname, '..', 'web', 'pane.css'), 'utf8').replace(/\/\*[\s\S]*?\*\//g, '');
+  const room = [...css.matchAll(/([^{}]+)\{([^}]*)\}/g)].filter(([, , body]) => /padding-right:\s*32px/.test(body)).flatMap(([, sel]) => sel.split(',').map(s => s.trim()));
+  for (const shown of ['.pa .pa-cr:hover > .tp-cr', '.pa .pa-cr[data-open] > .tp-cr', '.pa .pa-cr > .tp-cr:focus-visible']) assert.ok(room.includes(shown), shown);
 });

@@ -268,11 +268,11 @@
     check('a box: back with its text when its document shows again', back ? back.querySelector('textarea').value : null, 'Is there a sandbox?');
     if (back) back.querySelector('[data-c="cancel"]').click();
     await sleep(50);
-    check('a box: cancelled, after asking', !!boxOf($('#rpArtifacts .af-report')), false);
+    check('a box: cancelled at once, asking nothing', [!!boxOf($('#rpArtifacts .af-report')), !!CB.confirm.showing()], [false, false]);
   }
 
-  // ---- another passage commented on while a box holds typed text: the confirmation dialog asks first;
-  // Cancel keeps the box, its text and the keyboard, Discard opens the other passage's box in its place
+  // ---- another passage commented on while a box holds typed text: asking nothing, the other
+  // passage's box opens in its place, and an Undo puts the first back, its text and the keyboard in it
   async function discardAsk() {
     const root = $('#rpArtifacts .af-report');
     getSelection().removeAllRanges();
@@ -281,25 +281,23 @@
     await until(() => boxOf(root));
     await frame();
     await type(boxOf(root).querySelector('textarea'), 'Keep this?');
+    const notes = NOTES.length;
     select(textRange(root, 'Pre-setup statuses'));
     key(root, 'c');
-    await until(() => CB.confirm.showing());
-    check('a box holding typed text: commenting on another passage asks first', [CB.confirm.showing(), $('.cf-dialog .cf-ok').textContent],
-      [{ title: 'Discard this comment?', text: '', ok: 'Discard', cancel: 'Cancel', danger: true }, 'Discard']);
-    $('.cf-dialog .cf-cancel').click();
-    await until(() => !CB.confirm.showing());
+    await until(() => boxOf(root) && boxOf(root).querySelector('.cb-cm-where').textContent !== 'Comment on L33', 3000);
+    const undo = NOTES.slice(notes).find(n => n.kind === 'undo');
+    check('a box holding typed text: commenting on another passage asks nothing, opens that box in its place, with an Undo',
+      [!!CB.confirm.showing(), root.querySelectorAll('.dc-box').length, boxOf(root).querySelector('textarea').value, undo && [undo.text, undo.undone, typeof undo.undo]],
+      [false, 1, '', ['Closed the comment you were writing', 'The comment is back as you left it', 'function']]);
+    if (CB.confirm.showing()) $('.cf-dialog .cf-cancel').click();
+    TOAST_ACTS.filter(a => a.label === 'Undo').at(-1).run();
+    await until(() => boxOf(root) && boxOf(root).querySelector('.cb-cm-where').textContent === 'Comment on L33', 3000);
     await frame();
     await frame();
     const kept = boxOf(root);
-    check('Cancel keeps the box, its text and the keyboard', [kept.querySelector('.cb-cm-where').textContent, kept.querySelector('textarea').value, document.activeElement === kept.querySelector('textarea')],
-      ['Comment on L33', 'Keep this?', true]);
-    select(textRange(root, 'Pre-setup statuses'));
-    key(root, 'c');
-    await until(() => CB.confirm.showing());
-    $('.cf-dialog .cf-ok').click();
-    await until(() => boxOf(root) && boxOf(root).querySelector('textarea').value === '');
-    check('Discard drops it and opens the other passage\'s box', [root.querySelectorAll('.dc-box').length, boxOf(root).querySelector('.cb-cm-where').textContent !== 'Comment on L33'], [1, true]);
-    boxOf(root).querySelector('[data-c="cancel"]').click();
+    check('its Undo puts the first box back, its text and the keyboard in it', [root.querySelectorAll('.dc-box').length, kept.querySelector('textarea').value, document.activeElement === kept.querySelector('textarea')],
+      [1, 'Keep this?', true]);
+    kept.querySelector('[data-c="cancel"]').click();
     await sleep(50);
     getSelection().removeAllRanges();
   }
@@ -620,10 +618,10 @@
     check('the Report left for the Gallery: a size changed throws nothing', thrown, '');
   }
 
-  // ---- the capture the lightbox shows gone from its folder while it asks whether to discard the
-  // comment being written: the close the listing's poll asks for (relist) waits for the answer, and
-  // Discard closes the lightbox, whether the lightbox's question (Esc on the box's Cancel) or the
-  // box's own (review.js's composer asks the same, its Discard ending the box) was answered
+  // ---- the comment box on a capture: Esc on its Cancel closes it at once, asking nothing, and its Undo
+  // puts it back as it was; the lightbox closed with it, Undo opens the lightbox at its capture again
+  // with the words in a box; the capture gone from its folder closes the lightbox at once, the box
+  // with it, and its Undo is a failure saying so, the words kept in it for its Copy
   async function lightboxGone() {
     showPane('artifacts');
     await until(() => $('#rpArtifacts .af-tile'));
@@ -645,24 +643,34 @@
       return until(() => gone() > n, 30000);
     }
 
-    let lb = await write(first, 'Keep this?');
+    const lb = await write(first, 'Keep this?');
     const cancel = $('[data-c="cancel"]', lb.writing.el);
     cancel.focus();
     key(cancel, 'Escape');
-    await until(() => CB.confirm.showing());
-    check('Esc on the box\'s Cancel asks whether to discard the comment', (CB.confirm.showing() || {}).title, 'Discard this comment?');
-    check('the capture shown gone from its folder meanwhile, the lightbox waits for the answer', [await leave(first), !!lightbox(), !!CB.confirm.showing()], [true, true, true]);
-    $('.cf-dialog .cf-ok').click();
-    await until(() => !lightbox());
-    check('Discard closes it, as the listing asked', [!!lightbox(), !!$('.af-lb'), !!$('.cf-dialog')], [false, false, false]);
-
-    lb = await write(second, 'And this?');
-    CB.confirm({ title: 'Discard this comment?', ok: 'Discard', danger: true }).then(yes => { if (yes) lb.endWriting(); });
-    await until(() => CB.confirm.showing());
-    check('the box\'s own question showing, the capture gone too: the lightbox waits for the answer', [await leave(second), !!lightbox()], [true, true]);
-    $('.cf-dialog .cf-ok').click();
-    await until(() => !lightbox());
-    check('its Discard ends the box, and the lightbox closes as the listing asked', [!!lightbox(), !!$('.af-lb'), !!$('.cf-dialog')], [false, false, false]);
+    await sleep(50);
+    const undoOf = () => TOAST_ACTS.filter(a => a.label === 'Undo' && a.text === 'Closed the comment you were writing').at(-1);
+    check('Esc on the box\'s Cancel closes it at once, asking nothing, with an Undo, the lightbox staying', [!!CB.confirm.showing(), !!lb.writing, !!undoOf(), lightbox() === lb], [false, false, true, true]);
+    if (CB.confirm.showing()) $('.cf-dialog .cf-ok').click();
+    if (undoOf()) undoOf().run();
+    await until(() => lb.writing, 3000);
+    check('its Undo puts the box back where it was, its text in it', [!!lb.writing && lb.writing.el.isConnected, lb.writing ? lb.writing.el.querySelector('textarea').value : ''], [true, 'Keep this?']);
+    let acts = TOAST_ACTS.length;
+    lb.close({ force: true });
+    await until(() => !lightbox(), 3000);
+    const closedUndo = TOAST_ACTS.slice(acts).filter(a => a.label === 'Undo').at(-1);
+    if (closedUndo) closedUndo.run();
+    await until(() => lightbox() && lightbox().writing, 5000);
+    const again = lightbox();
+    check('the lightbox closed with the box: its Undo opens it at that capture again, the words in a box',
+      [!!closedUndo, again && again.name, again && again.writing ? again.writing.el.querySelector('textarea').value : ''], [true, first, 'Keep this?']);
+    acts = TOAST_ACTS.length;
+    const notes = NOTES.length;
+    check('the capture shown gone from its folder: the lightbox closes at once, the box with it', [await leave(first), !!lightbox(), !!$('.af-lb'), !!$('.cf-dialog')], [true, false, false, false]);
+    const late = TOAST_ACTS.slice(acts).filter(a => a.label === 'Undo').at(-1);
+    if (late) late.run();
+    const lost = NOTES.slice(notes).find(n => n.kind === 'fail');
+    check('its Undo is a failure saying the capture is gone, the words in it for its Copy', [!!late, lost && [lost.text, lost.also]], [true, ['Not brought back: the capture the comment was on is gone', 'Keep this?']]);
+    NAMES.splice(NAMES.indexOf(second), 1); // put back below with first, as before
 
     NAMES.splice(3, 0, first, second);
     // second is a before capture: it comes back as the mate of its after's pair tile, not a tile of its own
@@ -765,6 +773,18 @@
     check('its head: the count, one state word, when GitHub was read; no button in it, no refresh anywhere',
       [$('.tp-key', head()).textContent, $('.tp-status', head()).textContent, $('.tp-status', head()).dataset.tone, !!$('.pa-age', head()), head().querySelectorAll('button').length, pane.querySelectorAll('[data-pp="refresh"], [data-pp="send"], [data-pp="pickall"], [data-pp="next"]').length],
       ['5 pull requests', 'All passing', 'done', true, 0, 0]);
+    // polish1 P1: never a cut word: in a pane as narrow as a phone's (260px) the head's key takes its
+    // compact form, the whole words its tooltip; given its room back, the whole words again
+    const keyNow = () => { const k = $('.pa-keyt', head()); return [k.textContent, k.title, k.scrollWidth <= k.clientWidth + 1]; };
+    $('#host').style.width = '260px';
+    resized();
+    await until(() => keyNow()[0] === '5 PRs', 2000, false);
+    const narrowKey = keyNow();
+    $('#host').style.width = '';
+    resized();
+    await until(() => keyNow()[0] === '5 pull requests' && !(pane.querySelector('.tp-tabs') || { dataset: {} }).dataset.fit, 2000, false);
+    check('polish1 P1: the PRs head at 260px says 5 PRs, whole, 5 pull requests its tooltip; wide again, 5 pull requests and no tooltip',
+      [narrowKey, keyNow()], [['5 PRs', '5 pull requests', true], ['5 pull requests', '', true]]);
     check('its tabs: Pull requests with its count, then Feedback, and a ticket\'s Merge; no Checks while none fails', [...pane.querySelectorAll('[data-pp-tab]')].map(t => [t.textContent, t.getAttribute('aria-selected')]), [['Pull requests5', 'true'], ['Feedback', 'false'], ['Merge0 of 5', 'false']]);
     check('a row: the checks\' glyph, the ref, its place in the merge order, one word; the title every PR shares is said once, over the rows; no tooltip repeats it', (r => [$('.pa-g', r).dataset.st, $('.tp-id', r).textContent, $('.pp-ord', r).textContent, $('.tp-tx', r).textContent, $('.tp-ev', r).textContent, rowBtn(r).hasAttribute('title'), [...pane.querySelectorAll('.pp-shared')].map(x => x.textContent)])(prsEntry(PRS.prs[0])),
       ['wait', 'lib#243', '1', '1', 'Not approved yet', false, [PRS.title]]);
@@ -941,8 +961,8 @@
     await until(() => !CB.prs.busy() && $('.tp-ev', prsEntry(A)).textContent === 'Not approved yet');
   }
 
-  // ---- Ready for review: on a draft's entry alone, its icon alone in a narrow tab; its confirm, which
-  // asks first in the confirmation dialog (CB.confirm); busy while it runs, asking once however often it is clicked; done, the entry says Open
+  // ---- Ready for review: on a draft's entry alone, its icon alone in a narrow tab; a hold (CB.notify),
+  // no dialog: 5 s to undo, then it goes; busy from the click while it runs, asking once however often it is clicked; done, the entry says Open
   // at once and once its details are read again, a read begun before keeping nothing; failed, the
   // entry says why in gh's words, the button back; no answer, the entry says it may be ready for review
   // all the same, no failure, and the page reads it again
@@ -957,7 +977,8 @@
     const asked = () => ASKED.filter(a => a.route === 'ready');
     const readsOf = url => ASKED.filter(a => a.route === 'prs' && a.urls.includes(url)).length;
     const refresh = () => CB.prs.refresh();
-    const confirmed = async () => { button(API).click(); await until(() => modal()); $('.ok', modal()).click(); };
+    // confirmed is Mark ready gone out: its hold (notifystub.js, HOLD_MS 0) sends it at once
+    const confirmed = async () => { button(API).click(); await sleep(0); };
     let release = null;
     const hold = () => new Promise(r => { release = r; });
 
@@ -966,7 +987,7 @@
     PR_ROWS[WEB] = { state: 'CLOSED', draft: true };
     refresh();
     await until(() => badge(API) === 'Draft' && badge(WORKER) === 'Merged' && badge(WEB) === 'Closed');
-    const itemsOf = url => { MENU = []; rowBtn(entry(url)).dispatchEvent(new MouseEvent('contextmenu', { bubbles: true, cancelable: true })); return menuLabels(MENU).includes('Mark ready for review…'); };
+    const itemsOf = url => { MENU = []; rowBtn(entry(url)).dispatchEvent(new MouseEvent('contextmenu', { bubbles: true, cancelable: true })); return menuLabels(MENU).includes('Mark ready for review'); };
     const readyItems = [API, PRS.prs[0], WORKER, WEB].map(itemsOf), foldName = $('.pa-fold[data-fold="gone"] summary b', pane).textContent, folded = [...pane.querySelectorAll('.pa-fold[data-fold="gone"] .pp-pr')].map(r => r.dataset.url);
     rowBtn(entry(API)).click();
     check('Mark ready: on the draft\'s open row and in its ⋯ alone, none for the open, merged or closed ones; the merged and closed ones folded away',
@@ -975,31 +996,29 @@
     const at = w => { $('#host').style.width = w + 'px'; return [w, within()]; };
     check('Mark ready at every width of the panel: whole within its row', [at(640), at(500), at(380), at(280)], [[640, true], [500, true], [380, true], [280, true]]);
     $('#host').style.width = '';
-    check('Mark ready is titled with what it does', [button(API).textContent, button(API).title], ['Mark ready', 'Mark acme/api#189 ready for review: its reviewers are notified (asks first)']);
+    check('Mark ready is titled with what it does', [button(API).textContent, button(API).title], ['Mark ready', 'Mark acme/api#189 ready for review: its reviewers are notified (5 s to undo)']);
 
+    window.HOLD_MS = 60000;
     button(API).click();
-    await until(() => modal());
-    check('its confirm asks first, Ready for review the default button', [$('h2', modal()).textContent, $('.cf-text', modal()).textContent,
-      [...modal().querySelectorAll('.row-btns button')].map(b => b.textContent), document.activeElement === $('.ok', modal()), modal().getAttribute('role')],
-    ['Mark acme/api#189 ready for review?', 'Its reviewers will be notified.', ['Cancel', 'Ready for review'], true, 'alertdialog']);
-    key(modal(), 'Escape');
-    button(API).click();
-    await until(() => modal());
-    $('.cancel', modal()).click();
-    check('Esc and Cancel ask nothing of GitHub', [!!modal(), asked().length, $('#modalBack').classList.contains('hidden')], [false, 0, true]);
+    await sleep(50);
+    const held = NOTES[NOTES.length - 1];
+    check('Mark ready is a hold, no dialog: its words, its one request, nothing asked of GitHub yet',
+      [!!modal(), held.kind, held.text, held.commit, asked().length], [false, 'hold', 'Marking acme/api#189 ready for review', { method: 'POST', url: '/api/prs/ready', body: { ws: SPACE, repo: 'acme/api', number: 189 } }, 0]);
+    check('its place is the PR\'s row, as every place is { view, ref } (CONTRACT section 2)', held.place, { view: 'prs', ref: prsutil.refOf(API) });
+    TOAST_ACTS.filter(a => a.label === 'Undo').at(-1).run();
+    await until(() => button(API) && !button(API).disabled);
+    check('its Undo asks nothing of GitHub, and the button is back', [asked().length, button(API).textContent], [0, 'Mark ready']);
+    window.HOLD_MS = 0;
 
     READY.json = { url: API, repo: 'acme/api', number: 189 };
     READY.hold = hold();
     const releaseReady = release;
     button(API).click();
-    await until(() => modal());
-    const ok = $('.ok', modal());
-    ok.click();
-    ok.click();
+    button(API).click();
     await until(() => button(API) && button(API).disabled);
     button(API).click();
     await sleep(50);
-    check('confirmed: the button busy while it runs, asking once however often it is clicked',
+    check('gone out: the button busy while it runs, asking once however often it is clicked',
       [button(API).disabled, button(API).textContent, !!modal(), asked().map(a => [a.method, a.type, a.body])],
       [true, 'Marking ready…', false, [['POST', 'application/json', { ws: SPACE, repo: 'acme/api', number: 189 }]]]);
     const reads = readsOf(API);
@@ -1055,13 +1074,13 @@
     document.addEventListener('cb:github-changed', hear);
     Object.assign(READY, { status: 200, json: null, fail: 'Failed to fetch' });
     PR_ROWS[API] = { draft: false };
-    const toasts = TOASTS.length, unanswered = readsOf(API);
+    const notes = NOTES.length, unanswered = readsOf(API);
     await confirmed();
     await until(() => entry(API).querySelector('.pp-ready-err') && badge(API) === 'Open' && !CB.prs.busy());
     await sleep(50);
     document.removeEventListener('cb:github-changed', hear);
-    check('no answer, the PR marked all the same: the entry says it may be, in the warn tone, Open once read again, the board and Today told, no toast',
-      [errLine(), badge(API), !!button(API), readsOf(API) - unanswered, heard, TOASTS.length - toasts],
+    check('no answer, the PR marked all the same: the entry says it may be, in the warn tone, Open once read again, the board and Today told, nothing said but its hold',
+      [errLine(), badge(API), !!button(API), readsOf(API) - unanswered, heard, NOTES.slice(notes).filter(n => n.kind !== 'hold').length],
       [['Workbench did not answer (Failed to fetch): acme/api#189 may be ready for review all the same; refresh to see', 'warn'], 'Open', false, 1,
         [{ url: API, repo: 'acme/api' }], 0]);
 

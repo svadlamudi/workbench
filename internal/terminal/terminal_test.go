@@ -23,7 +23,7 @@ import (
 )
 
 var terminalRoutes = []string{
-	"GET /api/sessions", "POST /api/sessions", "DELETE /api/sessions", "POST /api/sessions/ticket",
+	"GET /api/sessions", "POST /api/sessions", "DELETE /api/sessions", "POST /api/sessions/end", "POST /api/sessions/ticket",
 	"POST /api/sessions/resume", "POST /api/sessions/resume-claude", "POST /api/sessions/clear", "POST /api/sessions/paste",
 	"GET /api/terminal/ws",
 }

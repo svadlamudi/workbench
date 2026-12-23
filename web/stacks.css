@@ -41,12 +41,24 @@
    the detail, rather than cut it with the detail column half empty */
 @container pane (min-width: 1100px) { .pa.sk .pa-scale { --pa-list-w: clamp(320px, 30cqw, 560px); } }
 @container pane (max-width: 300px) { .pa.sk .tp-crx { padding-left: 30px; } .pa.sk .pa-kv .k { width: 52px; } }
+/* narrow, a row's title wraps and its word ("checked before the last commit") goes under it, lined up
+   with the title, rather than both cut off; the check's line wraps too */
+@container pane (max-width: 420px) {
+  .pa.sk .sk-chain .pa-row > .tp-cr { height: auto; min-height: var(--h-row-lg, 26px); flex-wrap: wrap; row-gap: 0; padding-top: 4px; padding-bottom: 4px; }
+  .pa.sk .sk-chain .pa-row > .tp-cr > .tp-tx { flex: 1 1 50%; white-space: normal; overflow-wrap: break-word; }
+  .pa.sk .sk-chain .pa-row > .tp-cr > .tp-ev { flex: 1 1 100%; max-width: 100%; padding-left: 21px; white-space: normal; overflow-wrap: anywhere; text-align: left; }
+  .pa.sk .sk-chain .pa-row > .tp-cr > .tp-id ~ .tp-ev { padding-left: 61px; }
+  .pa.sk .sk-check .bk-prog-now { white-space: normal; }
+}
 
 /* Split Off: the tickets found, each a row to pick */
 .sk-split .dn-mode button:disabled { opacity: .45; cursor: default; }
 .sk-split .dn-mode button:disabled:hover { color: var(--text-dim); }
 .sk-split .sk-jira-off { margin-top: -6px; }
 .sk-split .dn-hint code { white-space: nowrap; }
+/* the plan's line sits under the fields with the gap a hint has under its field elsewhere (the form's
+   gap less the hint's pull up): the fields here are in a box of their own, which has no gap */
+:root .modal.wm.sk-split .sk-plan { margin-top: 6px; }
 .sk-split .dn-row { grid-template-columns: minmax(0, 1fr) minmax(0, 1fr); }
 .sk-split [data-part="jira"] .dn-row { grid-template-columns: 110px minmax(0, 1fr); }
 .sk-hits { max-height: 168px; overflow: auto; border: 1px solid var(--border); border-radius: 4px; }

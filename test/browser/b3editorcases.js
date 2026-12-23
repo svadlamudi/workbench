@@ -29,6 +29,28 @@
       const { SPACE, repos } = B3;
       await waitFor(() => READY && S.pid === 'acme-12' && !!CB.reviews.state(SPACE) && !!trow('api'));
 
+      // ---- drafts left from last time: Discard is a hold, asking nothing; the notice goes at once and
+      // comes back on Undo, the drafts deleted only once the hold ends
+      {
+        const notice = () => qa('.cb-banner-info').find(b => /notes\.md has unsaved changes from last time/.test(words(b)));
+        const deletes = () => CALLS.filter(c => c.startsWith('DELETE /api/drafts'));
+        const discarding = () => FAKE.records.find(r => r.kind === 'hold' && r.state === 'held' && r.text === 'Discarding the unsaved changes of notes.md');
+        await waitFor(() => !!notice(), 8000);
+        notice().querySelector('[data-a="discard"]').click();
+        await waitFor(() => !!discarding());
+        check('Discard of the drafts left asks nothing: a hold saying they cannot be brought back, the notice gone, nothing deleted yet',
+          [discarding().also, !!q('.cf-dialog'), !!notice(), deletes()], ['They cannot be brought back.', false, false, []]);
+        await CB.activity.undo(discarding().id);
+        await waitFor(() => !!notice());
+        check('its Undo deletes nothing and brings the notice back', [deletes(), DRAFTS.length], [[], 1]);
+        notice().querySelector('[data-a="discard"]').click();
+        await waitFor(() => !!discarding());
+        await FAKE.goOutNow(discarding().id);
+        await waitFor(() => deletes().length === 1);
+        check('once the hold ends, the drafts are deleted and the notice stays gone',
+          [deletes(), DRAFTS.length, !!notice()], [[`DELETE /api/drafts?project=acme-12&path=${encodeURIComponent(SPACE + '/api/notes.md')}`], 0, false]);
+      }
+
       // ---- a3-69: the Files tree at 276px
       const side = q('#sidebar') || q('#tree').parentElement;
       q('#tree').style.width = '276px';
@@ -123,16 +145,43 @@
       await waitFor(() => tabs().length === 2);
       check('a double click keeps the tab: the next file opens beside it', tabs(), [['store.go', false], ['long.go', true]]);
 
-      // ---- a3-03: closing an edited tab offers Save first
-      const f = CB.files.peek(SPACE + '/api/long.go');
-      f.model.applyEdits([{ range: new monaco.Range(1, 1, 1, 1), text: '// edit\n' }]);
-      const asked = CB.files.confirmClose([SPACE + '/api/long.go']);
-      await waitFor(() => !!q('.cf-dialog'));
-      check('closing an edited tab asks with Save as the action, Discard beside it and Cancel',
-        [qa('.cf-dialog .row-btns .btn').map(b => [words(b), b.classList.contains('primary'), b.classList.contains('danger')]), document.activeElement === q('.cf-dialog .cf-ok')],
-        [[['Cancel', false, false], ['Discard', false, true], ['Save', true, false]], true]);
-      q('.cf-dialog .cf-alt').click();
-      check('Discard closes it without saving', [await asked, f.dirty()], [true, false]);
+      // ---- closing an edited tab asks nothing: its edits are kept as its draft first, and Undo opens
+      // it again, still unsaved; a draft the server does not keep keeps the tab, a failure saying why
+      {
+        const path = SPACE + '/api/long.go', f = CB.files.peek(path), shown = () => tabs().some(t => t[0] === 'long.go');
+        const pill = text => qa('#toast > .nb:not(.mo-ghost)').find(t => words(t.querySelector('.nb-t')) === text);
+        const puts = () => CALLS.filter(c => c.startsWith('PUT /api/drafts') && c.includes('long.go')).length;
+        f.model.applyEdits([{ range: new monaco.Range(1, 1, 1, 1), text: '// edit\n' }]);
+        const edited = f.model.getValue(), putsWas = puts();
+        const closing = Promise.race([CB.groups.closeTabs(CB.groups.active().id, [path]), sleep(3000).then(() => 'waiting')]);
+        await sleep(300);
+        const asked = !!q('.cf-dialog');
+        if (asked) q('.cf-dialog .cf-alt').click();
+        const closed = await closing;
+        const text = 'Closed long.go: its unsaved changes are kept as a draft';
+        await until(() => !!pill(text), 3000);
+        check('closing an edited tab asks nothing: its edits go to the server as its draft first, the tab closes, the model unsaved, with an Undo',
+          [asked, closed, puts() > putsWas, shown(), f.dirty(), !!pill(text)], [false, true, true, false, true, true]);
+        if (pill(text)) {
+          pill(text).querySelector('.nb-undo').click();
+          await until(() => shown(), 3000);
+        }
+        check('its Undo opens the tab again, the edits still unsaved', [shown(), f.model.getValue() === edited, f.dirty()], [true, true, true]);
+
+        const realFetch = window.fetch;
+        window.fetch = (url, o = {}) => (/\/api\/drafts\?/.test(String(url)) && String(o.method).toUpperCase() === 'PUT'
+          ? Promise.resolve(new Response(JSON.stringify({ error: 'disk full' }), { status: 500, headers: { 'Content-Type': 'application/json' } })) : realFetch(url, o));
+        f.model.applyEdits([{ range: new monaco.Range(1, 1, 1, 1), text: '// more\n' }]);
+        const kept = await Promise.race([CB.groups.closeTabs(CB.groups.active().id, [path]), sleep(3000).then(() => 'waiting')]);
+        if (q('.cf-dialog')) q('.cf-dialog .cf-cancel').click();
+        window.fetch = realFetch;
+        const no = 'Not closed: the unsaved changes of long.go could not be kept';
+        await until(() => !!pill(no), 3000);
+        check('a draft the server does not keep: the tab stays, a failure saying why',
+          [kept, shown(), f.dirty(), pill(no) ? words(pill(no).querySelector('.nb-w small')) : ''], [false, true, true, 'Workbench did not keep the draft: disk full. Save or discard them, then close.']);
+        if (pill(no)) pill(no).querySelector('[data-nb="x"]').click();
+        await f.discard();
+      }
 
       // ---- a3-07 / a3-08: a new file's diff
       localStorage.setItem('cb.leftTool', JSON.stringify('changes'));
@@ -392,7 +441,7 @@
         // r20 ruling: a draft's three actions give way before the author and its lines do: below the
         // fit they are icons, named and titled by their words; nothing is a sliver
         const draft = () => CB.reviews.card({ cls: 'cb-cm-draft', chip: 'Draft', author: 'reviewer', where: 'L1672–1680', notes: [{ text: 'round 2' }, { text: '3h ago' }],
-          acts: [{ c: 'edit', label: 'Edit' }, { c: 'reword', label: 'Reword…' }, { c: 'delete', label: 'Delete' }], body: 'Say what `full` means.' });
+          acts: [{ c: 'edit', label: 'Edit' }, { c: 'reword', label: 'Reword…' }, { c: 'discard', label: 'Discard' }], body: 'Say what `full` means.' });
         const drawn = w => {
           stage.style.width = w + 'px';
           stage.replaceChildren(draft());
@@ -400,11 +449,11 @@
           const head = stage.querySelector('.cb-cm-head'), acts = [...head.querySelectorAll('.cb-cm-act')], whole = el => el.scrollWidth <= el.clientWidth + 1;
           return { head, acts, out: [head.classList.contains('cb-cm-iconic'), acts.map(a => shown(a.querySelector('svg')) ? 'icon' : words(a)), whole(head.querySelector('.cb-cm-author')), whole(head.querySelector('.cb-cm-where')), acts.every(whole), head.scrollWidth <= head.clientWidth + 1] };
         };
-        check('a wide draft card shows its actions\' words', drawn(605).out, [false, ['Edit', 'Reword…', 'Delete'], true, true, true, true]);
+        check('a wide draft card shows its actions\' words', drawn(605).out, [false, ['Edit', 'Reword…', 'Discard'], true, true, true, true]);
         const narrow = drawn(375);
         check('at 375 its actions are icons; the author and its lines stay whole; nothing is cut', narrow.out, [true, ['icon', 'icon', 'icon'], true, true, true, true]);
         check('each icon keeps its words as its name and tooltip, and its action', narrow.acts.map(a => [a.getAttribute('aria-label'), a.title, a.dataset.c, a.getBoundingClientRect().width >= 20]),
-          [['Edit', 'Edit', 'edit', true], ['Reword…', 'Reword…', 'reword', true], ['Delete', 'Delete', 'delete', true]]);
+          [['Edit', 'Edit', 'edit', true], ['Reword…', 'Reword…', 'reword', true], ['Discard', 'Discard', 'discard', true]]);
         stage.remove();
       }
       {
@@ -480,6 +529,166 @@
         try { built = !!ed.getContribution('editor.contrib.suggestController').widget.value; } catch (err) { built = String(err.message); }
         ed.dispose();
         check('a suggest widget built after a diff editor was disposed is built (Monaco\'s hover factory points at live services)', built, true);
+      }
+      {
+        // the review tab's unsaved-changes banner: Discard drops them at once, asking nothing, and its
+        // Undo puts them back, unsaved
+        await CB.groups.open(SPACE + '/api/store.go', { kind: 'review', preview: true, focus: true });
+        const f = await CB.files.get(SPACE + '/api/store.go');
+        const disk = f.model.getValue();
+        f.model.applyEdits([{ range: new monaco.Range(1, 1, 1, 1), text: '// mine\n' }]);
+        const edited = f.model.getValue(), ban = () => q('.cb-rv-ban[data-kind="dirty"]');
+        await waitFor(() => !!ban(), 8000);
+        check('the banner\'s Discard reads as an action that goes at once', words(ban().querySelector('[data-b="discard"]')), 'Discard');
+        ban().querySelector('[data-b="discard"]').click();
+        const pillOf = text => [...document.querySelectorAll('#toast > .nb:not(.mo-ghost)')].find(t => t.textContent.includes(text));
+        await waitFor(() => !!pillOf('Discarded the unsaved changes to store.go'), 8000);
+        check('Discard drops the unsaved changes at once, asking nothing, with an Undo', [!!q('.cf-dialog'), f.model.getValue() === disk, f.dirty(), !!pillOf('Discarded the unsaved changes to store.go').querySelector('.nb-undo')], [false, true, false, true]);
+        pillOf('Discarded the unsaved changes to store.go').querySelector('.nb-undo').click();
+        await waitFor(() => f.dirty(), 3000);
+        check('its Undo puts them back, unsaved', [f.model.getValue() === edited, f.dirty()], [true, true]);
+        await f.discard();
+      }
+      {
+        // a revert over unsaved edits goes at once, asking nothing, saving them with it; its Undo puts
+        // back the file on disk as it was saved and the edits in the editor, unsaved again
+        const path = SPACE + '/api/store.go', rel = 'api/store.go';
+        await CB.groups.open(path, { kind: 'review', preview: true, focus: true });
+        const t = CB.review.list().find(x => x.path === path), f = await CB.files.get(path);
+        await waitFor(diffsDone, 30000);
+        const disk = B3FILES[rel], savesWas = SAVES.length;
+        f.model.applyEdits([{ range: new monaco.Range(40, 1, 40, 1), text: '// mine\n' }]);
+        const edited = f.model.getValue();
+        await sleep(400);
+        await waitFor(diffsDone, 30000);
+        const pill = text => qa('#toast > .nb:not(.mo-ghost)').find(e => words(e.querySelector('.nb-t')) === text);
+        await Promise.race([t.revert(0), sleep(3000)]);
+        const asked = !!q('.cf-dialog');
+        if (asked) q('.cf-dialog .cf-cancel').click();
+        const said = 'Reverted the change and saved store.go with its unsaved changes';
+        await until(() => !!pill(said), 3000);
+        check('a revert over unsaved edits asks nothing: it saves the file reverted, the edits with it, with an Undo',
+          [asked, SAVES.slice(savesWas), B3FILES[rel] !== disk && B3FILES[rel].includes('// mine'), f.dirty(), !!pill(said)], [false, [rel], true, false, true]);
+        if (pill(said)) pill(said).querySelector('.nb-undo').click();
+        await until(() => B3FILES[rel] === disk && f.dirty(), 3000);
+        check('its Undo puts the file on disk back as it was saved, and the edits in the editor, unsaved again',
+          [B3FILES[rel] === disk, f.model.getValue() === edited, f.dirty()], [true, true, true]);
+        await f.discard();
+      }
+      {
+        // a comment box closed with text typed in it goes at once, asking nothing; its Undo opens it
+        // again as it was: the review tab's box, and the box floating over a file's editor
+        const path = SPACE + '/api/store.go', said = 'Closed the comment you were writing';
+        const pill = () => qa('#toast > .nb:not(.mo-ghost)').find(e => words(e.querySelector('.nb-t')) === said);
+        const typeIn = (ta, text) => { ta.value = text; ta.dispatchEvent(new Event('input', { bubbles: true })); };
+        await CB.groups.open(path, { kind: 'review', preview: true, focus: true });
+        const t = CB.review.list().find(x => x.path === path);
+        await waitFor(diffsDone, 30000);
+        const box = () => qa('.cb-review .cb-cm-edit').find(e => e.isConnected && e.getClientRects().length);
+        t.goTo(0);
+        t.comment();
+        await until(() => !!box(), 5000);
+        if (box()) typeIn(box().querySelector('textarea'), 'Why this line?');
+        if (box()) box().querySelector('[data-c="cancel"]').click();
+        await sleep(100);
+        const asked = !!q('.cf-dialog');
+        if (asked) q('.cf-dialog .cf-cancel').click();
+        await until(() => !!pill(), 3000);
+        check('the review tab\'s comment box with text typed: Cancel closes it at once, asking nothing, with an Undo', [asked, !!box(), !!pill()], [false, false, true]);
+        if (pill()) pill().querySelector('.nb-undo').click();
+        await until(() => !!box(), 3000);
+        check('its Undo opens the box again, its text in it', box() ? box().querySelector('textarea').value : null, 'Why this line?');
+        if (box()) { typeIn(box().querySelector('textarea'), ''); box().querySelector('[data-c="cancel"]').click(); }
+        await until(() => !pill(), 8000, false);
+
+        await CB.groups.open(path, { kind: 'file', focus: true });
+        const ed = CB.groups.activeEditor();
+        ed.setPosition({ lineNumber: 1, column: 1 });
+        const floatBox = () => qa('[role="dialog"][aria-label="Review comment"]').find(e => e.isConnected);
+        CB.reviews.commentInEditor(ed);
+        await until(() => !!floatBox(), 5000);
+        if (floatBox()) typeIn(floatBox().querySelector('textarea'), 'And this?');
+        if (floatBox()) floatBox().querySelector('[data-c="cancel"]').click();
+        await sleep(100);
+        const asked2 = !!q('.cf-dialog');
+        if (asked2) q('.cf-dialog .cf-cancel').click();
+        await until(() => !!pill(), 3000);
+        check('the box floating over a file\'s editor, with text typed: Cancel closes it at once, asking nothing, with an Undo', [asked2, !!floatBox(), !!pill()], [false, false, true]);
+        if (pill()) pill().querySelector('.nb-undo').click();
+        await until(() => !!floatBox(), 3000);
+        check('its Undo floats the box again, its text in it', floatBox() ? floatBox().querySelector('textarea').value : null, 'And this?');
+        if (floatBox()) { typeIn(floatBox().querySelector('textarea'), ''); floatBox().querySelector('[data-c="cancel"]').click(); }
+      }
+      {
+        // Send to Claude Code with no claude session in the workspace starts one and sends, asking
+        // nothing; a start that fails is a failure with Try again, nothing sent; a send to the one it
+        // started that fails says the session runs and the change was not sent
+        const realFetch = window.fetch, term = { newSession: CB.term.newSession, show: CB.term.show }, realFail = CB.notify.fail;
+        const json = (body, status = 200) => new Response(JSON.stringify(body), { status, headers: { 'Content-Type': 'application/json' } });
+        const fails = [], pasted = [];
+        let pasteAnswer = [200, { ok: true }], starts = 0, startOk = false;
+        window.fetch = async (url, o = {}) => {
+          const u = new URL(String(url), location.href), method = String(o.method || 'GET').toUpperCase();
+          if (u.pathname === '/api/sessions' && method === 'GET') return json([]);
+          if (u.pathname === '/api/sessions/paste') { pasted.push(JSON.parse(o.body).name); return json(pasteAnswer[1], pasteAnswer[0]); }
+          return realFetch(url, o);
+        };
+        CB.term.newSession = async (kind, opts = {}) => { starts++; if (startOk) return 'claude-9'; if (opts.failed) opts.failed('the server is down'); return null; };
+        CB.term.show = async () => {};
+        CB.notify.fail = o => { fails.push(o); return { close() {}, forget() {}, gone: new Promise(() => {}) }; };
+        const where = SPACE.split('/').pop();
+        const send = () => Promise.race([CB.claude.sendChange({ path: SPACE + '/api/store.go', workspace: SPACE, from: 1, to: 1, diff: '-a\n+b' }), sleep(3000).then(() => 'hung')]);
+        const asked = () => { const c = q('.cf-dialog'); if (c) c.querySelector('.cf-cancel').click(); return !!c; };
+        try {
+          await send();
+          check('no Claude Code session: it starts one, asking nothing; a start that fails is a failure with Try again, nothing sent',
+            [asked(), starts, fails.map(f => [f.text, f.also, typeof f.retry]), pasted],
+            [false, 1, [[`Could not start Claude Code in ${where}: the server is down`, 'The change was not sent.', 'function']], []]);
+          startOk = true;
+          const again = fails[0] && fails[0].retry;
+          fails.length = 0;
+          if (again) await Promise.race([again(), sleep(3000)]);
+          check('its Try again starts one and sends the change to it', [starts, pasted, fails.length], [2, ['claude-9'], 0]);
+          pasteAnswer = [409, { reason: 'mode' }];
+          pasted.length = 0;
+          await send();
+          check('started, but the send fails: a failure says the session runs and the change was not sent, with no Try again',
+            [asked(), pasted, fails.map(f => [f.text, /is in a tmux mode: nothing was sent\.$/.test(f.also), !!f.retry])],
+            [false, ['claude-9'], [[`Claude Code is running in ${where}, but the change was not sent`, true, false]]]);
+        } catch (err) { check('Send to Claude Code with no session threw nothing', String(err && err.message), ''); }
+        CB.term.newSession = term.newSession;
+        CB.term.show = term.show;
+        CB.notify.fail = realFail;
+        window.fetch = realFetch;
+      }
+      {
+        // a switch away from a project with unsaved edits asks nothing: their drafts are written at
+        // once and their models stay, for the project's tabs to show again; its clean models go
+        // two files no tab holds, loaded again as the other project's
+        const free = Array.from({ length: 10 }, (_, i) => `${SPACE}/api/handler_number_${i + 1}.go`).filter(p => { const f = CB.files.peek(p); return !f || (!f.refs && !f.dirty()); });
+        const [dirtyPath, cleanPath] = free;
+        for (const p of [dirtyPath, cleanPath]) if (CB.files.peek(p)) CB.files.peek(p).dispose();
+        const d = await CB.files.get(dirtyPath, { pid: 'elsewhere' }), c = await CB.files.get(cleanPath, { pid: 'elsewhere' });
+        d.model.applyEdits([{ range: new monaco.Range(1, 1, 1, 1), text: '// away\n' }]);
+        const putsWas = CALLS.filter(x => x.startsWith('PUT /api/drafts?project=elsewhere')).length;
+        const out = await Promise.race([CB.files.disposeProject('elsewhere'), sleep(3000).then(() => 'waiting')]);
+        const asked = !!q('.cf-dialog');
+        if (asked) q('.cf-dialog .cf-cancel').click();
+        await until(() => CALLS.filter(x => x.startsWith('PUT /api/drafts?project=elsewhere')).length > putsWas, 3000, false);
+        check('switching away with unsaved edits asks nothing: the draft is written, that model stays unsaved, the clean one goes',
+          [asked, out, CALLS.filter(x => x.startsWith('PUT /api/drafts?project=elsewhere')).length > putsWas, !!CB.files.peek(dirtyPath) && d.dirty(), !!CB.files.peek(cleanPath)],
+          [false, false, true, true, false]);
+        // the switch waits on no draft write: with the server not answering the PUT, it answers at once,
+        // so a workspace tab picked meanwhile is read against the project the switch goes to
+        const realFetch = window.fetch; let release = null; const held = new Promise(r => { release = r; });
+        window.fetch = (url, o = {}) => (/\/api\/drafts\?/.test(String(url)) && String(o.method).toUpperCase() === 'PUT' ? held.then(() => realFetch(url, o)) : realFetch(url, o));
+        try {
+          d.model.applyEdits([{ range: new monaco.Range(1, 1, 1, 1), text: '// again\n' }]);
+          const slow = await Promise.race([CB.files.disposeProject('elsewhere'), sleep(0).then(() => 'waiting')]);
+          check('a switch away waits on no draft write: with the PUT unanswered it answers at once, the edited model kept', [slow, !!CB.files.peek(dirtyPath) && d.dirty()], [false, true]);
+        } finally { window.fetch = realFetch; release(); }
+        await d.discard();
+        d.dispose();
       }
       check('no script error', ERRORS, []);
     } catch (err) {

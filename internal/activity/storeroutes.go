@@ -7,7 +7,6 @@ import (
 	"log/slog"
 	"net/http"
 	"strconv"
-	"sync"
 	"testing"
 
 	"github.com/svadlamudi/workbench/internal/httpx"
@@ -65,7 +64,7 @@ func fileOf() string {
 	return File
 }
 
-var stores sync.Map // *serverpkg.Server → *Activity
+var stores serverpkg.PerServer // *serverpkg.Server → *Activity
 
 // Of is the server's store, made at its first use.
 func Of(s *serverpkg.Server) *Activity {
@@ -145,6 +144,10 @@ func (a *Activity) dispatch(w http.ResponseWriter, req *http.Request, route stri
 	r, _, ok := a.Get(req.PathValue("id"))
 	if !ok {
 		failJSON(w, http.StatusNotFound, errGone)
+		return
+	}
+	if p := a.sourceOf(r.ID); p != nil {
+		p.serve(w, req, r, route)
 		return
 	}
 	a.mu.Lock()

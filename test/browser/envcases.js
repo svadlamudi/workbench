@@ -331,8 +331,9 @@
       await until(() => nameOf() === 'local');
       CB.env.remove();
       await until(() => tabs().length === 2);
-      const undo = q('#toast [data-nb="ta"]');
-      check('Remove removes at once, with no question, and its toast offers Undo', [!!q('[role="alertdialog"]'), words(q('#toast .nb-t')).startsWith('Removed local from the Env tab'), words(undo), nameOf()], [false, true, 'Undo', 'Sandbox e1']);
+      await until(() => !!q('#toast .nb-undo'), 3000);
+      const undo = q('#toast .nb-undo');
+      check('Remove removes at once, with no question, and says so with Undo', [!!q('[role="alertdialog"]'), words(q('#toast .nb-t')).startsWith('Removed local from the Env tab'), words(undo && undo.firstChild), nameOf()], [false, true, 'Undo', 'Sandbox e1']);
       undo.click();
       await until(() => tabs().length === 3);
       check('Undo puts it back as it was, links, fields and commands with it', [ENVS.restored, tabs().map(t => words(t.querySelector('.en-tn'))), ENVS.set.at(-1).commands.map(c => c.label), ENVS.set.at(-1).fields.length],

@@ -379,7 +379,8 @@ const apputil = (() => {
   // opened keeps its width while the other can give). Only a window too narrow for both minimums
   // takes the editor under it, and one too narrow for both minimums side by side (a phone's, a
   // 412px window) folds the slot not kept (fold: 'left' or 'right', 0 wide; the caller hides it
-  // while it is folded), the one kept taking at most the room, under its minimum if it must: nothing
+  // while it is folded), with none kept the left (the sidebar is there by default, a right pane is
+  // opened for the work), the one kept taking at most the room, under its minimum if it must: nothing
   // passes the window. room is the width the two slots and the editor share; a hidden slot is 0
   // wide. The widths asked are kept by the caller, so a wider window gives them back.
   const SIDE_MIN = 160, RIGHT_MIN = 280, EDITOR_MIN = 480, EDITOR_ROWS = 160, BOTTOM_MIN = 80;
@@ -400,7 +401,7 @@ const apputil = (() => {
       }
     }
     if (w.left + w.right > room) {
-      const [give, hold] = order;
+      const give = keep === 'left' ? 'right' : 'left', hold = give === 'left' ? 'right' : 'left';
       if (w[give] && w[hold]) { w[give] = 0; w.fold = give; }
       for (const slot of ['left', 'right']) if (w[slot]) w[slot] = Math.max(0, Math.min(w[slot], Math.floor(room)));
     }

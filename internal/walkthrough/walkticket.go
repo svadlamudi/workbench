@@ -233,7 +233,7 @@ func (a *WalkAuto) consider(ctx context.Context, key string) walkAutoStep {
 	if err != nil {
 		return walkAutoDrop
 	}
-	j, running := wt.Start(p, WalkGenerate, tour.WalkTarget{}, func(ctx context.Context, j *agentrun.WalkJob) agentrun.WalkEvent {
+	j, running := wt.start(p, WalkGenerate, tour.WalkTarget{}, true, func(ctx context.Context, j *agentrun.WalkJob) agentrun.WalkEvent {
 		return wt.Generate(ctx, j, p, run, nil)
 	})
 	if running != nil {

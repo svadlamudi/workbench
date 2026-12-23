@@ -1076,7 +1076,11 @@ const reviewutil = (() => {
       : 'The agent commits each repo, pushes the branch and opens draft PRs; drafts notify no one');
     // an idle agent not handed off yet can be asked to (Ask for hand-off)
     const ask = !send && !handedOff && idle && !hs.length;
-    return { label, verdict, why, tip, act: 'dialog', round: 0, helpers: hs, sendNow: heldFor, ask, anyway };
+    // Send now's words: past the helpers, or, for a round approved anyway that waits for a turn at
+    // work, into that turn, which takes it once it ends (W116)
+    const sendNowTip = !heldFor ? '' : held.pastHelpers ? `Sends round ${heldFor} to the agent now: it takes it once its turn ends`
+      : `Sends round ${heldFor} to the agent now, without waiting for its helpers`;
+    return { label, verdict, why, tip, act: 'dialog', round: 0, helpers: hs, sendNow: heldFor, sendNowTip, ask, anyway };
   }
   // approvedToast is what a toast says once an approval went to the agent: repos, the repos it covers.
   const approvedToast = (repos, prs) => (prs ? `Approved · the agent is updating ${repos ? plural(repos, 'PR') : 'the PRs'}`
@@ -1229,16 +1233,18 @@ const reviewutil = (() => {
   // still open, but for those of a round still queued, which go with it; for an approval, approve,
   // those it resolves, a queued round's too), its outdated ones sent before, each kind's counts
   // (kinds, commentCounts'), the files the reviewer edited there, the round being drafted, the round
-  // not sent yet (pending), the rounds queued and the ticket. scope is null for everything, else
-  // {repos, files, code, media, plan, reports}; repoAt names a file's repo.
+  // not sent yet (pending), the rounds queued and the ticket. A draft left out (out) goes with no
+  // round, as the server sends it: it is counted apart (left, A2-17). scope is null for everything,
+  // else {repos, files, code, media, plan, reports}; repoAt names a file's repo.
   function submitPlan(state, { scope = null, repoAt = () => '', approve = false } = {}) {
-    const st = state || {}, queued = queuedRounds(st).map(r => r.n);
-    const mine = list(st.comments).filter(c => c && covers(scope, c, repoAt) && (approve || !(c.round && queued.includes(c.round))));
+    const st = state || {}, queued = queuedRounds(st).map(r => r.n), leftOut = c => !!c.out && !c.round;
+    const covered = list(st.comments).filter(c => c && covers(scope, c, repoAt) && (approve || !(c.round && queued.includes(c.round))));
+    const mine = approve ? covered : covered.filter(c => !leftOut(c)), left = approve ? 0 : covered.filter(leftOut).length;
     const n = commentCounts(mine.map(c => (c.status === 'outdated' && !c.round ? { ...c, status: 'draft' } : c)));
     const rows = (by, field) => [...by].map(([at, f]) => ({ [field]: at, open: f.open, drafts: f.drafts })).sort((x, y) => (x[field] < y[field] ? -1 : x[field] > y[field] ? 1 : 0));
     const docOf = new Map(mine.filter(isDoc).map(c => [c.doc.name, c.doc]));
     const docs = [...n.docs.byName].map(([name, f]) => ({ name, role: (docOf.get(name) || {}).role || '', run: (docOf.get(name) || {}).run || 0, open: f.open, drafts: f.drafts })).sort(byDoc);
-    return { verdict: n.open || nextRound(st, '', scope, repoAt).again ? VERDICT_CHANGES : VERDICT_APPROVE, open: n.open, drafts: n.drafts, outdated: n.outdated,
+    return { verdict: n.open || nextRound(st, '', scope, repoAt).again ? VERDICT_CHANGES : VERDICT_APPROVE, open: n.open, drafts: n.drafts, outdated: n.outdated, left,
       files: rows(n.byFile, 'file'), media: rows(n.media.byName, 'name'), docs, kinds: n.kinds, edited: list(st.edited).filter(f => inScope(scope, f, repoAt)),
       round: Math.max(1, st.round || 1), pending: pendingRound(st), queued, key: st.key || '' };
   }
@@ -1326,9 +1332,11 @@ const reviewutil = (() => {
     ? `${open} of ${drafted} drafts are in this round; ${outdated} ${outdated === 1 ? 'is' : 'are'} on outdated lines and ${outdated === 1 ? 'goes' : 'go'} along in a section of ${outdated === 1 ? 'its' : 'their'} own.` : '');
 
   // goesText heads the list of what a round sends: its count, and, when it is more than the drafts
-  // the chip counted, why: the comments sent before that are still open go again.
-  const goesText = (open, drafts) => `${open} comment${open === 1 ? '' : 's'} go${open === 1 ? 'es' : ''} with it` +
-    (drafts && drafts < open ? `: your ${drafts} draft${drafts === 1 ? '' : 's'} and ${open - drafts} sent before that ${open - drafts === 1 ? 'is' : 'are'} still open:` : ':');
+  // the chip counted, why: the comments sent before that are still open go again; then the drafts
+  // left out, which stay (A2-17).
+  const goesText = (open, drafts, left = 0) => `${open} comment${open === 1 ? '' : 's'} go${open === 1 ? 'es' : ''} with it` +
+    (drafts && drafts < open ? `: your ${drafts} draft${drafts === 1 ? '' : 's'} and ${open - drafts} sent before that ${open - drafts === 1 ? 'is' : 'are'} still open` : '')
+    + (left ? ` · ${left} left out` : '') + ':';
 
   // holdText is the toast of a round held for its Undo window before it goes; undoneText the toast
   // once Undo took it back, held or queued.
@@ -1445,6 +1453,8 @@ const reviewutil = (() => {
       if (rounds.length) {
         return { ok: false, text: `${round} stays queued: ${gateText(who, c.detail, rounds)}`, session: c.name || '', prompt, queued: true, answer: answerText(rounds), rounds };
       }
+      // an agent still starting is no session id to read: it goes by itself once up (Z7-09)
+      if (c.error === 'busy' && NOT_REGISTERED.test(String(c.detail || ''))) return { ok: false, text: `${round} stays queued: the agent is still starting, and it goes by itself once the agent is up`, session: c.name || '', prompt, queued: true };
       const text = c.error === 'busy' ? `${who} is working${why}: it goes once ${c.name || 'it'} is idle` : c.error === 'waiting' ? `${who} is waiting for you${why}: answer it, then it goes`
         : c.error === CONFLICT_EXTERNAL ? `${who} runs outside Workbench${why}: it goes once that claude exits` : conflictText(c, key);
       return { ok: false, text: `${round} stays queued: ${text}`, session: c.name || '', prompt, queued: true };
@@ -1781,6 +1791,36 @@ const reviewutil = (() => {
   // fits its comment: the comment's words are those it reworded; stageSig is what a card shows of it,
   // which redraws the card as it changes.
   const stagedFresh = (s, c) => !!s && !!c && s.from === c.body;
+
+  // A rewording is a job of the activity store (bg-work round 8): REWORD_JOB its name, rewordRef its
+  // place's ref, a draft's workspace and id. rewordStage is what a draft shows of its rewording's
+  // record r: running (queued too), its label; ready, done with its proposal ({label, from, text});
+  // failed, why; null for none, or one stopped. rid is the record's id.
+  const REWORD_JOB = 'review.reword';
+  const rewordRef = (ws, id) => `${ws}#${id}`;
+  function rewordStage(r) {
+    if (!r || r.kind !== 'job' || !r.job || r.job.name !== REWORD_JOB) return null;
+    if (['queued', 'running', 'waiting'].includes(r.state)) return { state: 'running', label: String(r.also || ''), rid: r.id };
+    if (r.state === 'failed') return { state: 'failed', label: String(r.also || ''), error: String(r.text || '').replace(/^Not reworded: /, ''), rid: r.id };
+    const p = r.state === 'done' && r.job.result;
+    if (!p || typeof p.text !== 'string') return null;
+    return { state: 'ready', label: String(p.label || ''), from: String(p.from || ''), text: p.text, rid: r.id };
+  }
+  // rewordStages are the stages of a workspace's drafts from the store's records, by draft id: each
+  // its newest record's, those in gone (records taken here already: accepted, opened, dropped) left out.
+  function rewordStages(records, ws, gone = new Set()) {
+    const out = new Map(), at = new Map(), pre = `${ws}#`;
+    for (const r of list(records)) {
+      const ref = r && r.place && r.place.ref;
+      if (!r || !r.job || r.job.name !== REWORD_JOB || r.place.view !== 'comment' || !String(ref || '').startsWith(pre) || gone.has(r.id)) continue;
+      const id = ref.slice(pre.length);
+      if (at.has(id) && at.get(id) > (r.at || 0)) continue;
+      at.set(id, r.at || 0);
+      const s = rewordStage(r);
+      if (s) out.set(id, s); else out.delete(id);
+    }
+    return out;
+  }
   const stageSig = s => (s ? [s.state, s.label, String(s.text || '').length, s.error || ''].join(':') : '');
 
   // rewordCounts counts a workspace's rewordings by state; rewordText says them, as Reword Reviewer
@@ -1883,6 +1923,7 @@ const reviewutil = (() => {
     KIND_MEDIA, KIND_REPORTS, KINDS, KIND_WORDS, KIND_ON, PLAN_WORDS, CODE_WORDS, REPORTS_WORDS, commentKind, docPlace, docLabel,
     GH_COMMENT, GH_APPROVE, GH_REQUEST_CHANGES, githubRef, isGitHubDraft, githubGroups, githubStart, githubEvents, githubPRPlan, githubCountText,
     githubBody, githubOutcomes, githubButton, REWORD_PRESETS, REWORD_MAX, rewordable, agentDrafts, rewordAsk, stagedFresh, stageSig, rewordCounts,
+    REWORD_JOB, rewordRef, rewordStage, rewordStages,
     rewordText, eachLimited,
   };
 })();

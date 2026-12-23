@@ -23,7 +23,9 @@ import (
 	"sync"
 	"time"
 	"unicode/utf8"
+	"weak"
 
+	"github.com/svadlamudi/workbench/internal/activity"
 	"github.com/svadlamudi/workbench/internal/agentrun"
 	configpkg "github.com/svadlamudi/workbench/internal/config"
 	"github.com/svadlamudi/workbench/internal/git"
@@ -191,7 +193,7 @@ func init() {
 
 // WalksBySrv holds each server's walkthroughs, whose notes its dashboard shows on the cards of the
 // tickets awaiting review and whose fallback its journal tells of the tickets that come to.
-var WalksBySrv sync.Map // *server -> *walkthroughs
+var WalksBySrv serverpkg.PerServer // *server -> *walkthroughs
 
 // registerWalkthroughs adds the walkthrough routes where terminals are allowed: they run claude. A
 // server with a config file, a ticket tool and auto_walkthrough on also writes the walkthrough of a
@@ -201,6 +203,7 @@ func registerWalkthroughs(s *serverpkg.Server, mux *http.ServeMux) {
 		return
 	}
 	wt := newWalkthroughs(s)
+	publishWalkthroughs(s, wt)
 	if s.Features().AutoWalkthrough {
 		wt.Auto = NewWalkAuto(wt)
 		go wt.Auto.run(walkAutoEvery)
@@ -231,6 +234,9 @@ type Walkthroughs struct {
 
 	seenMu sync.Mutex
 	seen   map[string]walkSeen // by project id: its change set's fingerprint, as computed last
+
+	// publish says each generation's record to the activity store (walkjob.go); nil says nothing
+	publish func(ref string, r activity.Record)
 }
 
 func newWalkthroughs(s *serverpkg.Server) *Walkthroughs {
@@ -278,6 +284,11 @@ func WalkFailed(err error) agentrun.WalkEvent {
 // of its kind runs already, which it returns instead. run returns the done event, sent once the job
 // no longer counts as running; a cancelled job that failed, wherever it was, ends as cancelled.
 func (wt *Walkthroughs) Start(p *serverpkg.Project, kind string, target tourpkg.WalkTarget, run func(ctx context.Context, j *agentrun.WalkJob) agentrun.WalkEvent) (started, running *agentrun.WalkJob) {
+	return wt.start(p, kind, target, false, run)
+}
+
+// start is Start; auto, the job is Workbench's own (the auto walkthrough's), as its record says.
+func (wt *Walkthroughs) start(p *serverpkg.Project, kind string, target tourpkg.WalkTarget, auto bool, run func(ctx context.Context, j *agentrun.WalkJob) agentrun.WalkEvent) (started, running *agentrun.WalkJob) {
 	key := p.Cfg.ID + "\x00" + kind
 	wt.Mu.Lock()
 	defer wt.Mu.Unlock()
@@ -290,6 +301,7 @@ func (wt *Walkthroughs) Start(p *serverpkg.Project, kind string, target tourpkg.
 	}
 	j := &agentrun.WalkJob{ID: textx.RandomHex(8), Kind: kind, Project: p.Cfg.ID, Target: target, Cancel: cancel, Changed: make(chan struct{})}
 	wt.jobs[j.ID], wt.Running[key] = j, j
+	wt.follow(j, p, auto)
 	slog.Info("walkthrough job started", "job", j.ID, "kind", kind, "project", p.Cfg.ID)
 	go func() {
 		defer cancel()
@@ -302,10 +314,14 @@ func (wt *Walkthroughs) Start(p *serverpkg.Project, kind string, target tourpkg.
 		wt.Mu.Unlock()
 		j.Emit(done)
 		slog.Info("walkthrough job finished", "job", j.ID, "error", done.Error)
+		// the keep holds wt weakly: a test's server goes with its test, not a keep later
+		id, owner := j.ID, weak.Make(wt)
 		time.AfterFunc(wt.keep, func() {
-			wt.Mu.Lock()
-			delete(wt.jobs, j.ID)
-			wt.Mu.Unlock()
+			if wt := owner.Value(); wt != nil {
+				wt.Mu.Lock()
+				delete(wt.jobs, id)
+				wt.Mu.Unlock()
+			}
 		})
 	}()
 	return j, nil

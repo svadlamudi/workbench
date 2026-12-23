@@ -1,0 +1,84 @@
+/* bell.css: the bell at the navigation's foot and its list (bell.js; design/bell). Neutral throughout:
+   the ring, the number and the countdown are greys; red (--fail) marks a failure alone, the bell's
+   square and a row's; never orange (needs-you is Home's and the rail's). */
+
+/* ---- the bell: three marks that combine, each drawn over the 20px icon */
+.bell[data-bell] { position: relative; }
+.bell[data-bell][data-on] { color: var(--g-e6); }
+.bell[data-bell][aria-expanded="true"] { background: var(--sel-bg); box-shadow: inset 0 0 0 1px var(--sel-line); color: var(--g-ff); }
+/* the ring is there only while a job runs (bell.js, the bell data-spins meanwhile); its edge eases in from the track's colour, in ink,
+   and out as a plain circle (.bell-ring-out) */
+/* the ring leaving: the spinner's half ring, still, as it fades (no .ld-spin, so no spinner at rest) */
+.bell[data-bell] > .bell-ring-out { display: block; box-sizing: border-box; border-radius: 50%; border: 1.75px solid color-mix(in srgb, currentColor 28%, transparent); border-top-color: currentColor; border-right-color: currentColor; }
+.bell[data-bell] > .bell-ring { position: absolute; inset: 4px; width: auto; height: auto; margin: 0; border-width: 1.75px; color: var(--g-bd); pointer-events: none; }
+.bell[data-bell] > .bell-n { position: absolute; right: 2px; top: 4px; min-width: var(--rail-badge, 16px); height: var(--rail-badge, 16px); box-sizing: border-box; padding: 0 4px; border-radius: 999px; translate: 35% -35%;
+  background: var(--g-da); color: var(--g-11); font: 700 10px/var(--rail-badge, 16px) var(--ui-font, Inter, sans-serif); font-variant-numeric: tabular-nums; text-align: center;
+  box-shadow: 0 0 0 2px var(--rail-bg, var(--bg)); scale: 0; transition: scale var(--motion-fast) var(--motion-ease); pointer-events: none; }
+.bell[data-bell][data-unread] > .bell-n { scale: 1; }
+.bell[data-bell] > .bell-fail-mark { position: absolute; left: 3px; top: 3px; width: 8px; height: 8px; border-radius: 2px; background: var(--fail); box-shadow: 0 0 0 2px var(--rail-bg, var(--bg)); scale: 0; transition: scale var(--motion-fast) var(--motion-ease); pointer-events: none; }
+.bell[data-bell][data-failed] > .bell-fail-mark { scale: 1; }
+/* One tree hides its head's gear, and the bell beside it */
+#wsnav.one .wn-head .wn-bell { display: none; }
+
+/* ---- the list: a popover beside the navigation, growing up from its foot */
+.bell-pop { position: fixed; z-index: 60; width: 400px; max-width: calc(100vw - 16px); max-height: 560px; display: flex; flex-direction: column; box-sizing: border-box;
+  border-radius: 10px; background: var(--g-26); border: 1px solid var(--g-3a); box-shadow: 0 18px 44px color-mix(in srgb, var(--shadow) 60%, transparent);
+  color: var(--g-cf); font-size: var(--fs-md); outline: none; }
+.bell-pop[hidden] { display: none; }
+.bell-pop.bl-sheet { width: auto; right: 8px; }
+.bl-head { flex: none; display: flex; align-items: center; gap: 6px; height: 40px; padding: 0 8px 0 14px; border-bottom: 1px solid var(--g-30); }
+.bl-head b { color: var(--g-ff); font-size: var(--fs-base); font-weight: 600; }
+.bl-sp { flex: 1; }
+.bl-filter { display: inline-flex; padding: 2px; gap: 1px; border-radius: 6px; background: var(--g-1b); }
+.bl-filter > button { height: 20px; max-width: 120px; padding: 0 8px; border-radius: 4px; color: var(--text-dim); font-size: var(--fs-xs); overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.bl-filter > button[aria-checked="true"] { background: var(--g-35); color: var(--g-ff); }
+.bl-body { flex: 1; min-height: 0; overflow: auto; overscroll-behavior: contain; padding-bottom: 6px; scrollbar-width: thin; scrollbar-color: var(--g-44) transparent; }
+.bl-foot { flex: none; display: flex; gap: 12px; padding: 7px 14px 8px; border-top: 1px solid var(--g-30); color: var(--g-77); font-size: var(--fs-xs); }
+.bl-foot kbd { font: var(--fs-2xs) var(--ui-font, Inter, sans-serif); color: var(--g-99); }
+.bl-sec-h { position: sticky; top: 0; z-index: 2; display: flex; align-items: center; gap: 6px; height: 26px; box-sizing: border-box; padding: 6px 14px 0; background: var(--g-26); color: var(--g-8a); font-size: var(--fs-2xs); font-weight: 500; letter-spacing: .07em; text-transform: uppercase; }
+.bl-sec-h span { color: var(--g-6b); font-variant-numeric: tabular-nums; }
+.bl-empty { padding: 34px 24px 36px; text-align: center; color: var(--text-dim); }
+.bl-empty b { display: block; color: var(--g-da); font-weight: 600; font-size: var(--fs-base); margin-bottom: 4px; }
+
+/* a row: mark · key · what · when · one action, a failure's reason under it */
+.bl-row { position: relative; display: grid; grid-template-columns: 20px 70px minmax(0, 1fr) auto auto; align-items: center; column-gap: 8px; min-height: 32px; box-sizing: border-box; padding: 3px 8px 3px 14px; cursor: default; }
+.bl-row:hover, .bl-row:focus-visible { background: var(--hover-bg); }
+.bl-row:focus-visible { outline: 1.5px solid var(--focus-ring); outline-offset: -2px; }
+.bl-mk { display: grid; place-items: center; width: 20px; height: 20px; }
+.bl-mk .ld-spin { margin: 0; }
+.bl-u { width: 6px; height: 6px; border-radius: 50%; background: var(--g-ed); }
+.bl-ok { color: var(--done); font-weight: 700; font-size: var(--fs-sm); line-height: 1; }
+.bl-fail-mark { width: 8px; height: 8px; border-radius: 2px; background: var(--fail); }
+.bl-au { color: var(--g-77); font-size: var(--fs-2xs); }
+.bl-k { color: var(--g-e6); font-weight: 600; font-size: var(--fs-sm); white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+.bl-t { min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; color: var(--g-da); }
+.bl-t small { color: var(--text-dim); font-size: var(--fs-sm); }
+.bl-w { color: var(--g-77); font-size: var(--fs-xs); font-variant-numeric: tabular-nums; white-space: nowrap; }
+.bl-acts { display: inline-flex; gap: 4px; }
+.bl-why { grid-column: 3 / -1; color: var(--text-dim); font-size: var(--fs-xs); line-height: 1.35; margin-bottom: 3px; overflow: hidden; display: -webkit-box; -webkit-line-clamp: 2; -webkit-box-orient: vertical; }
+/* a fail's why is in its red words; the caveat of one that ended well is a note to read, neutral */
+.bl-row.bl-fail .bl-why { color: var(--fail-text); }
+.bl-row.bl-read .bl-k { color: var(--g-9e); font-weight: 500; }
+.bl-row.bl-read .bl-t { color: var(--g-99); }
+.bl-row.bl-fail .bl-k { color: var(--g-e6); font-weight: 600; }
+.bl-act { height: 22px; padding: 0 8px; border-radius: 5px; color: var(--g-bd); font-size: var(--fs-xs); font-weight: 500; white-space: nowrap; }
+.bl-act:hover { background: var(--hover-bg); color: var(--g-ff); }
+.bl-act:focus-visible, .bl-filter > button:focus-visible { outline: 1.5px solid var(--focus-ring); outline-offset: 1px; }
+.bl-act.bl-out { box-shadow: inset 0 0 0 1px var(--g-44); color: var(--g-e6); }
+.bl-act:disabled { opacity: .4; cursor: default; }
+.bl-w { position: relative; min-width: 22px; text-align: right; }
+.bl-x { position: absolute; right: 0; top: 50%; translate: 0 -50%; width: 22px; padding: 0; opacity: 0; color: var(--g-da); }
+.bl-row:hover .bl-x, .bl-row:focus-within .bl-x, .bl-row:focus-visible .bl-x { opacity: 1; }
+.bl-row:hover .bl-wt, .bl-row:focus-within .bl-wt, .bl-row:focus-visible .bl-wt { visibility: hidden; }
+@media (hover: none) { .bl-w:has(.bl-x) { padding-right: 24px; } .bl-x { opacity: 1; } .bl-row:is(*, :hover, :focus-within, :focus-visible) .bl-wt { visibility: visible; } }
+
+/* a hold's countdown: a ring that empties, its second in it; under reduced motion the number alone */
+.bl-cd { position: relative; flex: none; display: inline-grid; place-items: center; width: 20px; height: 20px; font: 600 10px var(--ui-font, Inter, sans-serif); color: var(--g-ed); font-variant-numeric: tabular-nums; }
+.bl-cd svg { position: absolute; inset: 0; transform: rotate(-90deg); }
+.bl-cd circle { fill: none; stroke-width: 2; }
+.bl-cd .bl-tr { stroke: color-mix(in srgb, var(--overlay) 16%, transparent); }
+.bl-cd .bl-fg { stroke: var(--g-ed); stroke-linecap: round; }
+.bl-cd.bl-num { width: auto; font-size: var(--fs-xs); color: var(--g-cf); }
+
+/* under 640px the list is a sheet across the window's foot, the key column narrower */
+.bell-pop.bl-sheet .bl-row { grid-template-columns: 20px 60px minmax(0, 1fr) auto auto; }

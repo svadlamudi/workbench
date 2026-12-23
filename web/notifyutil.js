@@ -50,7 +50,7 @@ const notifyutil = (() => {
   // by Workbench itself (auto), taken back (undone), standing for an ask, or poured into a job
   function pillFor(r) {
     if (!r || r.seen || r.auto || r.ask || r.state === 'undone' || (r.hold && (r.hold.into || r.hold.keep === false))) return null;
-    if (r.state === 'failed') return { kind: 'fail', id: 'end-' + r.id, record: r, text: r.text, also: r.also || '', key: r.key || '', action: r.can && r.can.retry ? (r.kind === 'hold' ? 'Send again' : 'Retry') : '' };
+    if (r.state === 'failed') return { kind: 'fail', id: 'end-' + r.id, record: r, text: r.text, also: r.also || '', key: r.key || '', go: r.go && r.go.label ? r.go : null, action: r.can && r.can.retry ? (r.kind === 'hold' ? 'Send again' : 'Retry') : '' };
     if (r.state === 'done' || r.state === 'stopped') return { kind: 'end', id: 'end-' + r.id, record: r, text: r.text, also: r.also || '', key: r.key || '', action: r.go && r.go.label ? r.go.label : '' };
     return null;
   }
@@ -65,10 +65,18 @@ const notifyutil = (() => {
     return !/^(button|checkbox|radio|range|color|file|submit|reset|image)$/i.test(el.type || 'text');
   }
 
+  // keyLead is the key a pill leads with: none when its words name it already, whole (PROJ-1 is
+  // not named by "PROJ-12")
+  const keyLead = (key, text) => {
+    if (!key) return '';
+    const named = new RegExp(`(^|[^\\w-])${key.replace(/[.*+?^${}()|[\]\\]/g, '\\$&')}(?![\\w-])`);
+    return named.test(String(text == null ? '' : text)) ? '' : key;
+  };
+
   // spoken is what a screen reader hears once as a pill comes: the key, the words, and for a timed
   // one how long and the key that undoes it
   function spoken({ kind, key = '', text = '', secs = 0, undoKey = 'Command Z' }) {
-    const lead = (key ? key + ': ' : '') + text;
+    const lead = (keyLead(key, text) ? key + ': ' : '') + text;
     if ((kind === 'hold' || kind === 'undo') && secs) return `${lead}, in ${secs} seconds. Undo: ${undoKey}`;
     if (kind === 'hold' || kind === 'undo') return `${lead}. Undo: ${undoKey}`;
     return lead;
@@ -82,7 +90,7 @@ const notifyutil = (() => {
   // pauseLeft is the ms of pause a hold still has, of PAUSE_CAP in all
   const pauseLeft = used => Math.max(0, PAUSE_CAP - (used || 0));
 
-  return { LIFE, BAR_MAX, PAUSE_CAP, counting, leftOf, ring, bar, newestUndoable, pillFor, typing, spoken, failed, pauseLeft };
+  return { LIFE, BAR_MAX, PAUSE_CAP, counting, leftOf, ring, bar, newestUndoable, pillFor, keyLead, typing, spoken, failed, pauseLeft };
 })();
 
 if (typeof module !== 'undefined') module.exports = notifyutil;

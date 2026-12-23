@@ -190,34 +190,40 @@ func Running(ti *board.TranscriptInfo) []board.Helper {
 	return out
 }
 
-// Since is the summary of a conversation as the claude process started at since runs it. A turn
-// that ended before since ended in another process, and what it left running stopped with that one
-// (a crash, a restart); so did a helper whose transcript was last written before since. A zero since
-// changes nothing.
+// Since is the summary of a conversation as the claude process started at since runs it. One rule
+// drops what an earlier process left (a crash, a restart): a helper whose transcript was last
+// written before since is gone with that process, and one that wrote since is not, whichever process
+// ended the turn (a teammate in a tmux pane of its own outlives its lead). A turn that ended before
+// since was the earlier process's, so what only its counts tell (workflows, agents with no member
+// file) and helpers with no write known are dropped with it. A zero since changes nothing.
 func Since(ti *board.TranscriptInfo, since time.Time) *board.TranscriptInfo {
 	if ti == nil || since.IsZero() || ti.Turn != TurnEnded || ti.PendingAgents+ti.PendingWorkflows+ti.PendingTeammates == 0 {
 		return ti
 	}
+	at := timex.ParseRFC3339(ti.TurnAt)
+	earlier := !at.IsZero() && at.Before(since)
 	cp := *ti
-	if at := timex.ParseRFC3339(ti.TurnAt); !at.IsZero() && at.Before(since) {
-		cp.PendingAgents, cp.PendingWorkflows, cp.PendingTeammates, cp.Teammates, cp.Helpers = 0, 0, 0, nil, nil
-		return &cp
-	}
 	cp.Helpers, cp.Teammates = nil, nil
-	gone := 0
+	gone, agents := 0, 0
 	for _, h := range ti.Helpers {
-		if !h.Wrote.IsZero() && h.Wrote.Before(since) {
+		if h.Wrote.IsZero() && earlier || !h.Wrote.IsZero() && h.Wrote.Before(since) {
 			if h.Kind == board.HelperAgent {
 				gone++
 			}
 			continue
 		}
 		cp.Helpers = append(cp.Helpers, h)
-		if h.Kind == board.HelperTeammate {
+		switch h.Kind {
+		case board.HelperTeammate:
 			cp.Teammates = append(cp.Teammates, h.Name)
+		case board.HelperAgent:
+			agents++
 		}
 	}
 	cp.PendingTeammates, cp.PendingAgents = len(cp.Teammates), max(0, ti.PendingAgents-gone)
+	if earlier {
+		cp.PendingWorkflows, cp.PendingAgents = 0, agents
+	}
 	return &cp
 }
 

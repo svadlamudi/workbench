@@ -117,7 +117,7 @@
   // openShipped opens a file the hand-off names by its path, in the editor beside the pane.
   function openShipped(a) {
     const path = a.dataset.hoFile, line = +a.dataset.line || 0;
-    const go = () => Promise.resolve(openFile(path, line ? { line: line - 1, center: true } : {})).catch(() => toast(`Could not open ${path}`, 4000));
+    const go = () => Promise.resolve(openFile(path, line ? { line: line - 1, center: true } : {})).catch(() => CB.notify.fail({ text: `Could not open ${path}` }));
     if (CB.pane && CB.pane.reveal) CB.pane.reveal(go); else go();
   }
 

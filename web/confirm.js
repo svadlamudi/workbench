@@ -10,7 +10,8 @@
 // alertdialog, labelled by its title and described by its text. The keyboard starts on Cancel for a destructive action, else on the
 // action; Tab and Shift+Tab stay on its buttons, Enter takes the focused one, and once it closes the
 // keyboard goes back where it was. It shows over everything, another dialog too, on a backdrop of its
-// own (.cf-back), which leaves the dialog under it and that dialog's backdrop as they are; a press on
+// own (.cf-back), which fades in and out with the dialog (CB.motion, as modal.js eases its scrim) and
+// leaves the dialog under it and that dialog's backdrop as they are; a press on
 // that dialog's backdrop (#modalBack) leaves the keyboard in that dialog, so that a question its click
 // asks gives it back to the field it was in. While it shows the keys are its own (data-own-keys), and
 // none reaches the page, chords included, as none does under the browser's confirm(): its listener on
@@ -88,6 +89,7 @@
     q.back.addEventListener('mousedown', e => e.preventDefault());
     q.back.addEventListener('click', e => { if (e.detail < 2) answer(q, false); }); // not a double-click's second click, which opened it
     document.body.append(q.back, m);
+    if (window.CB.motion) window.CB.motion.enter(q.back, { grow: false, dy: 0 });
     window.CB.modal.adopt(m, { size: 's', icon: q.icon, danger: q.danger, sub: q.context, action: '.cf-ok', cancel: '.cf-cancel', close: () => answer(q, false) });
     document.addEventListener('focusin', keepIn, true);
     focus(q.danger || q.start === 'cancel' ? no : yes);
@@ -114,6 +116,7 @@
     shown = null;
     document.removeEventListener('focusin', keepIn, true);
     q.el.remove();
+    if (window.CB.motion) window.CB.motion.dismiss(q.back, { dy: 0 });
     q.back.remove();
     const back = document.getElementById('modalBack');
     if (back && !document.querySelector('.modal') && !back.classList.contains('hidden')) { back.classList.add('hidden'); back.onclick = null; }

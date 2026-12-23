@@ -139,7 +139,7 @@ test('opens on the repo it was opened for, else on everything, with drafts and r
 test('plans a round of a scope: its drafts and comments still open, but those of a round queued', () => {
   const { kinds, ...web } = r.submitPlan(STATE, { scope: { repos: ['web'] }, repoAt });
   assert.deepStrictEqual(web, {
-    verdict: 'changes', open: 2, drafts: 1, outdated: 0, files: [{ file: 'web/main.go', open: 2, drafts: 1 }], media: [], docs: [], edited: ['web/main.go'],
+    verdict: 'changes', open: 2, drafts: 1, outdated: 0, left: 0, files: [{ file: 'web/main.go', open: 2, drafts: 1 }], media: [], docs: [], edited: ['web/main.go'],
     round: 3, pending: STATE.rounds[1], queued: [2], key: 'PROJ-1003',
   });
   assert.deepStrictEqual([kinds.code.open, kinds.plan.open], [2, 0]);

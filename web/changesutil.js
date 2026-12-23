@@ -166,9 +166,10 @@ const changesutil = (() => {
       { id: 'local', label: 'Uncommitted', count: c(counts.local), on: !!local, tip: 'Changes not committed yet, against HEAD' }];
   }
 
-  // pullLabel is the Pull button's label: it opens the pull dialog, so it ends in an ellipsis; a pull
-  // that waits for the agent says so.
-  const pullLabel = (queued = false) => (queued ? 'Pull queued' : 'Pull main…');
+  // pullLabel is the Changes head's Pull: "Pull" beside its count of commits behind; a pull this tab
+  // has in flight (the dialog's fetch or its send) says "Pulling…", and one waiting for the agent says
+  // so.
+  const pullLabel = (queued = false, running = false) => (running ? 'Pulling…' : queued ? 'Pull queued' : 'Pull');
 
   // cutBranch is a branch as room (px, ink measuring a text) holds it, keeping its last part (the
   // ticket key: "devuser/KEY-1145"): whole when it fits; else the start cut before the last "/" and

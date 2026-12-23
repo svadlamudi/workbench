@@ -41,3 +41,7 @@ test('the slow band says the server is still at it; down says the old words', ()
   assert.strictEqual(u.line({ slow: true, down: true }), "Can't reach Workbench. This is what it last showed.");
   assert.deepStrictEqual(u.SLOW, { title: 'Workbench is slow to answer.', detail: 'Still waiting.' });
 });
+
+test('a narrow status bar says a short form, whole, in the sentence\'s place', () => {
+  assert.deepStrictEqual([u.short({ down: true }), u.short({ slow: true }), u.short({ slow: true, down: true }), u.short(null)], ['Offline', 'Slow to answer', 'Offline', 'Offline']);
+});

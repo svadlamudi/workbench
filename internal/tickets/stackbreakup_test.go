@@ -20,6 +20,7 @@ import (
 	"testing"
 	"time"
 
+	"github.com/svadlamudi/workbench/internal/activity"
 	"github.com/svadlamudi/workbench/internal/agentrun"
 	"github.com/svadlamudi/workbench/internal/config"
 	"github.com/svadlamudi/workbench/internal/jira"
@@ -62,10 +63,34 @@ func newBreakupEnv(t *testing.T) *breakupEnv {
 	return e
 }
 
+// breakup makes pieces as Create does and answers as the route did before the making was a job: a
+// refusal as it came; a making, once it ended, its result: 200 done, 502 failed.
 func (e *breakupEnv) breakup(t *testing.T, body map[string]any) (int, breakupAnswer) {
 	t.Helper()
+	code, _, raw := e.made(t, body)
+	var ans breakupAnswer
+	if err := json.Unmarshal(raw, &ans); err != nil {
+		t.Fatalf("breakup: %d %s: %v", code, raw, err)
+	}
+	return code, ans
+}
+
+// made posts a Create: a refusal answers its status, no record and its body; a making started answers
+// once it ended, with its record and result, 200 done or stopped, 502 failed.
+func (e *breakupEnv) made(t *testing.T, body map[string]any) (int, *activity.Record, []byte) {
+	t.Helper()
+	ends := endsOf(e.Srv)
 	rec := testkit.Call(t, e.Mux, "POST", "/api/stacks/breakup", body)
-	return rec.Code, testkit.Decode[breakupAnswer](t, rec)
+	if rec.Code != http.StatusAccepted {
+		return rec.Code, nil, rec.Body.Bytes()
+	}
+	r := ends.wait(t, testkit.Decode[struct {
+		Job activity.Record `json:"job"`
+	}](t, rec).Job.ID)
+	if r.State == activity.StateFailed {
+		return http.StatusBadGateway, &r, r.Job.Result
+	}
+	return http.StatusOK, &r, r.Job.Result
 }
 
 func piece(title string, files ...string) map[string]any {
@@ -111,16 +136,16 @@ func TestBreakupStacked(t *testing.T) {
 	e := newBreakupEnv(t)
 	api := filepath.Join(e.space, "api")
 	before := testkit.GitOut(t, api, "status", "--porcelain")
-	made := testkit.Call(t, e.Mux, "POST", "/api/stacks/breakup", map[string]any{"ws": e.space, "mode": "stacked", "pieces": []any{
+	code, _, raw := e.made(t, map[string]any{"ws": e.space, "mode": "stacked", "pieces": []any{
 		piece("Add the token cache", "api/cache.go", "api/cache_test.go", "web/ui.js"),
 		piece("Add the store", "api/store.go", "api/README", "web/README"),
 	}})
-	code, got := made.Code, testkit.Decode[breakupAnswer](t, made)
-	if code != http.StatusOK || got.Key != "ACME-12" || got.Mode != "stacked" || len(got.Groups) != 2 || got.Error != "" {
-		t.Fatalf("breakup: %d %+v", code, got)
+	var got breakupAnswer
+	if err := json.Unmarshal(raw, &got); err != nil || code != http.StatusOK || got.Key != "ACME-12" || got.Mode != "stacked" || len(got.Groups) != 2 || got.Error != "" {
+		t.Fatalf("breakup: %d %s", code, raw)
 	}
-	if !strings.Contains(made.Body.String(), `"notes":[]`) { // every file placed: no notes, as a list
-		t.Errorf("notes not an empty list: %s", made.Body)
+	if !strings.Contains(string(raw), `"notes":[]`) { // every file placed: no notes, as a list
+		t.Errorf("notes not an empty list: %s", raw)
 	}
 	g1, g2 := got.Groups[0], got.Groups[1]
 	if g1.ID != "G1" || g1.Branch != "me/ACME-12-add-the-token-cache" || !reflect.DeepEqual(g1.Repos, []string{"api", "web"}) || g1.Files != 3 || g1.Project == "" ||
@@ -266,15 +291,17 @@ func proposeEnv(t *testing.T) (*breakupEnv, *agentrun.FakeAgentHost, string) {
 	return e, a, log
 }
 
-// propose starts a proposal and returns its job.
+// propose starts a proposal and returns its job's record id.
 func (e *breakupEnv) propose(t *testing.T, body map[string]any) string {
 	t.Helper()
 	rec := testkit.Call(t, e.Mux, "POST", "/api/stacks/breakup/propose", body)
-	got := testkit.Decode[map[string]string](t, rec)
-	if rec.Code != http.StatusAccepted || got["job"] == "" {
+	got := testkit.Decode[struct {
+		Job activity.Record `json:"job"`
+	}](t, rec)
+	if rec.Code != http.StatusAccepted || got.Job.ID == "" {
 		t.Fatalf("propose: %d %s", rec.Code, rec.Body)
 	}
-	return got["job"]
+	return got.Job.ID
 }
 
 // events reads a proposal's events to its done event.
@@ -322,7 +349,8 @@ func steps(events []agentrun.WalkEvent) []string {
 func TestBreakupPropose(t *testing.T) {
 	t.Parallel()
 	e, a, log := proposeEnv(t)
-	events := e.events(t, e.propose(t, map[string]any{"ws": e.space, "mode": "separate", "count": 3, "instructions": "cache first"}))
+	first := e.propose(t, map[string]any{"ws": e.space, "mode": "separate", "count": 3, "instructions": "cache first"})
+	events := e.events(t, first)
 	wantSteps := []string{
 		"read: Reading the changes",
 		"read: Reading the changes: 6 files, +10 −1, in 2 repos",
@@ -373,6 +401,8 @@ func TestBreakupPropose(t *testing.T) {
 	if testkit.Exists(call.cwd) {
 		t.Errorf("the scratch folder %s stays after the job", call.cwd)
 	}
+	// its done is said before the runner ends its record: until then a proposal joins it
+	endsOf(e.Srv).wait(t, first)
 	a.Env = append(a.Env, "BK_STREAM=error")
 	failed := e.events(t, e.propose(t, map[string]any{"ws": e.space, "mode": "stacked"}))
 	if done := failed[len(failed)-1]; done.OK == nil || *done.OK || done.Error != "no pieces were proposed: claude failed: API Error: 529 overloaded" {
@@ -451,10 +481,12 @@ func TestBreakupProposeTools(t *testing.T) {
 	}
 }
 
-// What propose refuses before a job starts, and what a job finds when it reads the workspace.
+// A proposal is refused at once, nothing started, for a bad request and for a ws that is no workspace
+// that breaks up; events of a job no proposal has are 404, and cancel is gone (Stop is the store's).
 func TestBreakupProposeRefused(t *testing.T) {
 	t.Parallel()
 	e, _, _ := proposeEnv(t)
+	missing := filepath.Join(e.Spaces, "ACME-99")
 	for _, c := range []struct {
 		name string
 		body map[string]any
@@ -464,33 +496,35 @@ func TestBreakupProposeRefused(t *testing.T) {
 		{"a mode it lacks", map[string]any{"ws": e.space, "mode": "sideways"}, http.StatusBadRequest, `mode must be "stacked" or "separate"`},
 		{"too many pieces", map[string]any{"ws": e.space, "mode": "stacked", "count": breakupMaxPieces + 1}, http.StatusBadRequest, "count must be 0 (Claude decides) to 20"},
 		{"a relative path", map[string]any{"ws": "ACME-12", "mode": "stacked"}, http.StatusBadRequest, "ws must be a workspace's absolute path"},
+		{"a workspace that is not there", map[string]any{"ws": missing, "mode": "stacked"}, http.StatusBadRequest, missing + " is no workspace in " + e.Spaces},
+		{"a group of a stack", map[string]any{"ws": filepath.Join(e.stack, "G1"), "mode": "stacked"}, http.StatusBadRequest, "a group of a stack is broken up no further: break up the ticket's own space, or split the group off first"},
 	} {
 		rec := testkit.Call(t, e.Mux, "POST", "/api/stacks/breakup/propose", c.body)
 		if got := testkit.Decode[breakupRefused](t, rec); rec.Code != c.code || got.Error != c.err {
 			t.Errorf("%s: %d %q, want %d %q", c.name, rec.Code, got.Error, c.code, c.err)
 		}
 	}
-	events := e.events(t, e.propose(t, map[string]any{"ws": filepath.Join(e.Spaces, "ACME-99"), "mode": "stacked"}))
-	if got, want := steps(events), []string{"read: Reading the changes"}; !reflect.DeepEqual(got, want) {
-		t.Errorf("steps of a workspace that is not there %q, want %q", got, want)
+	if _, _, recs := activity.Of(e.Srv).List(); len(recs) != 0 {
+		t.Errorf("a refusal made records: %+v", recs)
 	}
-	if done := events[len(events)-1]; done.Error != filepath.Join(e.Spaces, "ACME-99")+" is no workspace in "+e.Spaces {
-		t.Errorf("done of a workspace that is not there: %+v", done)
-	}
-	for _, path := range []string{"/api/stacks/breakup/events?job=nope", "/api/stacks/breakup/cancel"} {
-		method := map[bool]string{true: "GET", false: "POST"}[strings.Contains(path, "events")]
-		if rec := testkit.Call(t, e.Mux, method, path, map[string]any{"job": "nope"}); rec.Code != http.StatusNotFound {
-			t.Errorf("%s %s of an unknown job: %d", method, path, rec.Code)
+	for _, c := range []struct {
+		method, path string
+		code         int
+	}{{"GET", "/api/stacks/breakup/events?job=nope", http.StatusNotFound}, {"POST", "/api/stacks/breakup/cancel", http.StatusMethodNotAllowed}} {
+		if rec := testkit.Call(t, e.Mux, c.method, c.path, map[string]any{"job": "nope"}); rec.Code != c.code {
+			t.Errorf("%s %s: %d, want %d", c.method, c.path, rec.Code, c.code)
 		}
 	}
 }
 
-// Claude's text streams while it writes; a second proposal for the workspace names the running one;
-// cancel stops the run, which ends cancelled.
+// Claude's text streams while it writes; a second proposal for the workspace joins the running one, and
+// a making of it is refused while it runs; Stop ends it stopped, its events done "cancelled", and the
+// next proposal is a new job.
 func TestBreakupProposeStop(t *testing.T) {
 	t.Parallel()
 	e, a, log := proposeEnv(t)
 	a.Env = append(a.Env, "BK_STREAM=hold")
+	ends := endsOf(e.Srv)
 	job := e.propose(t, map[string]any{"ws": e.space, "mode": "stacked"})
 
 	srv := httptest.NewServer(e.Mux)
@@ -508,31 +542,46 @@ func TestBreakupProposeStop(t *testing.T) {
 	if texts := agentrun.EventsOf(agentrun.ParseSSE(t, body.String()), "text"); len(texts) != 2 || texts[0].Delta+texts[1].Delta != "Here is the split:" {
 		t.Fatalf("no streamed text while claude writes:\n%s", body.String())
 	}
+	if r, _, _ := activity.JobsOf(e.Srv).Get(job); r.Job == nil || r.Job.Step != "Asking Claude" {
+		t.Errorf("the step line while Claude writes: %+v", r.Job)
+	}
 
 	rec := testkit.Call(t, e.Mux, "POST", "/api/stacks/breakup/propose", map[string]any{"ws": e.space + "/", "mode": "separate"})
-	if got := testkit.Decode[breakupRefused](t, rec); rec.Code != http.StatusConflict || got.Job != job {
-		t.Errorf("a second proposal: %d %+v, want 409 naming %s", rec.Code, got, job)
+	joined := testkit.Decode[struct {
+		Job    activity.Record `json:"job"`
+		Joined bool            `json:"joined"`
+	}](t, rec)
+	if rec.Code != http.StatusOK || !joined.Joined || joined.Job.ID != job {
+		t.Errorf("a second proposal: %d %+v, want 200 joined to %s", rec.Code, joined, job)
 	}
-	if rec := testkit.Call(t, e.Mux, "POST", "/api/stacks/breakup/cancel", map[string]any{"job": job}); rec.Code != http.StatusOK {
-		t.Fatalf("cancel: %d %s", rec.Code, rec.Body)
+	rec = testkit.Call(t, e.Mux, "POST", "/api/stacks/breakup", map[string]any{"ws": e.space, "mode": "stacked", "pieces": []any{piece("Cache", "api/cache.go")}})
+	if got := testkit.Decode[breakupRefused](t, rec); rec.Code != http.StatusConflict || got.Error != e.space+" is busy: suggesting groups" {
+		t.Errorf("a making while it runs: %d %q", rec.Code, got.Error)
+	}
+	if rec := testkit.Call(t, e.Mux, "POST", "/api/activity/"+job+"/stop", nil); rec.Code >= 300 {
+		t.Fatalf("stop: %d %s", rec.Code, rec.Body)
 	}
 	for sc.Scan() {
 		body.WriteString(sc.Text() + "\n")
 	}
 	events := agentrun.ParseSSE(t, body.String())
 	if done := events[len(events)-1].Ev; done.Type != "done" || done.OK == nil || *done.OK || done.Error != "cancelled" || done.Data != nil {
-		t.Errorf("done after cancel: %+v", done)
+		t.Errorf("done after stop: %+v", done)
+	}
+	if r := ends.wait(t, job); r.State != activity.StateStopped || r.Text != "Stopped: no groups suggested" || !r.Seen || !r.Can.Retry || r.Can.Stop {
+		t.Errorf("stopped: %+v", r)
 	}
 	next := e.propose(t, map[string]any{"ws": e.space, "mode": "stacked"})
 	if next == job {
 		t.Error("a proposal after the stop got the stopped one's job")
 	}
-	if rec := testkit.Call(t, e.Mux, "POST", "/api/stacks/breakup/cancel", map[string]any{"job": next}); rec.Code != http.StatusOK {
-		t.Fatalf("cancel the next: %d", rec.Code)
+	if rec := testkit.Call(t, e.Mux, "POST", "/api/activity/"+next+"/stop", nil); rec.Code >= 300 {
+		t.Fatalf("stop the next: %d", rec.Code)
 	}
 	if done := e.events(t, next); done[len(done)-1].Error != "cancelled" {
 		t.Errorf("the next one's done: %+v", done[len(done)-1])
 	}
+	ends.wait(t, next)
 	if call := lastCall(t, log); call.cwd == "" || testkit.Exists(call.cwd) {
 		t.Errorf("the scratch folder %q stays after a stop", call.cwd)
 	}

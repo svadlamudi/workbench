@@ -261,8 +261,8 @@
   // readyRow is Ready for review… of a PR of the workspace shown ({url, ref, draft}), its confirm the
   // PRs tab's.
   const readyRow = pr => ({
-    id: `pra:ready:${pr.url}`, kind: 'action', icon: 'pr', title: 'Ready for review…', effect: 'dialog',
-    subtitle: `Mark ${pr.ref} ready${pr.draft ? '' : ', if it is a draft'}: its reviewers are notified (asks first)`, run: () => { showPRs(); CB.prs.ready(pr.url); },
+    id: `pra:ready:${pr.url}`, kind: 'action', icon: 'pr', title: 'Ready for review', effect: 'write', writes: ['GitHub'],
+    subtitle: `Mark ${pr.ref} ready${pr.draft ? '' : ', if it is a draft'}: its reviewers are notified (5 s to undo)`, run: () => { showPRs(); CB.prs.ready(pr.url); },
   });
 
   // ---- tickets: the Board's, its To Do lane's, its epics' children
@@ -637,11 +637,11 @@
     run: () => CB.prs.send(),
   });
   register({
-    id: 'prs.ready', title: 'Ready for review…', subtitle: 'Mark a draft PR of this workspace ready: its reviewers are notified (asks first)', icon: 'pr',
-    keywords: ['pr', 'draft', 'github', 'reviewers', 'publish'], effect: 'dialog',
+    id: 'prs.ready', title: 'Ready for review', subtitle: 'Mark a draft PR of this workspace ready: its reviewers are notified (5 s to undo)', icon: 'pr',
+    keywords: ['pr', 'draft', 'github', 'reviewers', 'publish'], effect: 'write', writes: ['GitHub'],
     when: ctx => github() && prsHere(ctx) && has(CB.prs, 'ready') && CB.prs.list().some(p => p.draft !== false), origins: ['panel', 'editor'],
     choices: () => CB.prs.list().filter(p => p.draft !== false).map(pr => ({
-      id: `ready:${pr.url}`, kind: 'action', icon: 'pr', title: `${pr.ref}…`, effect: 'dialog', subtitle: pr.draft ? 'A draft' : 'Not read from GitHub yet: marked only if it is a draft',
+      id: `ready:${pr.url}`, kind: 'action', icon: 'pr', title: pr.ref, effect: 'write', writes: ['GitHub'], subtitle: pr.draft ? 'A draft' : 'Not read from GitHub yet: marked only if it is a draft',
       run: () => { showPRs(); CB.prs.ready(pr.url); },
     })),
   });

@@ -38,7 +38,7 @@ function reveal(el, container, center) {
   else if (er.bottom > cr.bottom) container.scrollTop += er.bottom - cr.bottom;
 }
 
-// Passing alerts are notify.js's (CB.notify: hold, undo, result, fail and say; toast() is say, and CB.toast and toastAction stay until their callers move to a kind).
+// Passing alerts are notify.js's (CB.notify: hold, undo, result, fail and say; toast() is say).
 
 // ---------------------------------------------------------------- workbench hooks
 // The editor (editor.js, groups.js, review.js and the menus) and the workbench scripts
@@ -246,7 +246,9 @@ function activeReview() {
 }
 
 let switchGen = 0;     // counts switchProject calls; an older call stops at its next await
+let switchingTo;       // the project the newest switchProject call is on its way to, until it ends
 let restoring = false; // S holds the project only partly while switchProject runs: don't save it
+const lettingGo = new Map(); // pid -> the CB.files.disposeProject a switch away from it waits on, until it answers
 
 // saveSession keeps the project, its recent files and its open folders; groups.js keeps the editor
 // layout and tabs (layout.<project>).
@@ -280,16 +282,28 @@ function projectGone(err) {
 // switchProject may be called again before it finishes (workspace tabs, Back): the newest call wins,
 // and the older one stops at its next await without touching the state or the saved session. A
 // project left with unsaved edits asks whether to discard them; edits kept stay in their models and
-// show again with that project's tabs.
+// show again with that project's tabs. A switch back to a project still being let go (its question
+// open: a projects reload or a job's Open can ask for it behind the dialog) waits for the answer
+// first, so the files it disposes are never the ones the switch shows again.
 async function switchProject(pid, { restore = true, skipActive = false } = {}) {
   const gen = ++switchGen, prev = S.pid;
+  switchingTo = pid;
   saveSession();
   restoring = true;
   try {
+    const going = lettingGo.get(pid);
+    if (going) {
+      await going.catch(() => {});
+      if (gen !== switchGen) return;
+    }
     if (prev && prev !== pid) {
       CB.groups.persist();
       const name = (proj() || {}).name || prev;
-      if (!(await CB.files.disposeProject(prev))) toast(`Kept the unsaved changes in ${name}: they show again when you switch back`, 5000);
+      const letGo = Promise.resolve(CB.files.disposeProject(prev));
+      lettingGo.set(prev, letGo);
+      let kept;
+      try { kept = await letGo; } finally { if (lettingGo.get(prev) === letGo) lettingGo.delete(prev); }
+      if (!kept) toast(`Kept the unsaved changes in ${name}: they show again when you switch back`, 5000);
       if (gen !== switchGen) return;
     }
     CB.groups.reset();
@@ -322,10 +336,15 @@ async function switchProject(pid, { restore = true, skipActive = false } = {}) {
       if (restore) restoreTabs(pid, skipActive);
     }
   } finally {
-    if (gen === switchGen) { restoring = false; S.leaving = null; }
+    if (gen === switchGen) { restoring = false; S.leaving = null; switchingTo = undefined; }
   }
   emit('project-loaded', { pid });
 }
+
+// projectHeading is the project S is on its way to: the one a switch still letting the last one go
+// will load, else the one loaded. A switch asked meanwhile compares with it, not with S.pid, or a
+// switch back to the project still loaded would be no switch and the one on its way would win.
+function projectHeading() { return switchingTo !== undefined ? switchingTo : S.pid; }
 
 // restoreTabs brings back the project's editor groups and tabs (groups.js), each group showing the
 // file it showed, unless skipActive (the caller opens a file itself). Focus stays in a terminal the
@@ -345,6 +364,27 @@ function renderProjectWidgets() {
   const name = p ? p.name : ws ? ws.key || basename(ws.path) : 'No project';
   $('#projBtnName').textContent = name;
   if (CB.shell && CB.shell.markPage) CB.shell.markPage(); // the title, the heading and the main region
+}
+
+// leaveList takes a project off the list (DELETE /api/projects) from its menu, a hold (CB.notify) as
+// settings' Remove is, with no question: it leaves the menu's list at once and comes back on Undo or
+// a refusal. Its tabs and editor groups are let go only once the hold is done, so Undo puts back
+// everything; files on disk are not touched.
+const leavingList = new Set();
+async function leaveList(p) {
+  if (leavingList.has(p.id)) return;
+  leavingList.add(p.id);
+  try {
+    const o = await CB.notify.hold({ text: `${p.auto ? 'Hiding' : 'Removing'} the project “${p.name}”`, failed: p.auto ? 'Not hidden' : 'Not removed', done: `${p.auto ? 'Hid' : 'Removed'} the project “${p.name}”`, also: 'files on disk are not touched', undone: 'it stays on the list',
+      commit: { method: 'DELETE', url: '/api/projects?project=' + encodeURIComponent(p.id) } });
+    if (o.state !== 'done') return;
+    store.set('tabs.' + p.id, []);
+    CB.groups.forget(p.id);
+    await loadProjects().catch(() => {});
+    if (S.pid === p.id) switchProject(S.projects[0] ? S.projects[0].id : null);
+  } finally {
+    leavingList.delete(p.id);
+  }
 }
 
 let projMenuSeq = 0; // a newer open or hideMenu cancels a menu still waiting for the project list
@@ -379,7 +419,7 @@ async function openProjectMenu(anchor, refresh = true) {
       if (open) walk(n.children, depth + 1);
     }
   };
-  walk(projectTree(S.projects), 0);
+  walk(projectTree(S.projects.filter(x => !leavingList.has(x.id))), 0);
   if (items.length) items.push('sep');
   items.push({ html: '<span class="mcheck">+</span><span>Add project…</span>', action: addProjectDialog });
   if (p) {
@@ -389,15 +429,7 @@ async function openProjectMenu(anchor, refresh = true) {
       p.show_ignored = r.show_ignored; S.tree.clear(); refreshTree(true);
     } });
     items.push({ html: '<span class="mcheck">⟳</span><span>Reindex Project</span>', action: async () => { await api('projects/reindex', { project: p.id }, { method: 'POST' }); toast('Reindexing ' + p.name + '…'); setTimeout(() => refreshTree(true), 1500); } });
-    if (!p.stack) items.push({ html: `<span class="mcheck"></span><span>${p.auto ? 'Hide' : 'Remove'} “${esc(p.name)}” from list</span>`, action: async () => {
-      const verb = p.auto ? 'Hide' : 'Remove';
-      if (!(await CB.confirm({ title: `${verb} project "${p.name}" from the list?`, text: 'Files on disk are not touched.', ok: verb }))) return;
-      await api('projects', { project: p.id }, { method: 'DELETE' });
-      store.set('tabs.' + p.id, []);
-      CB.groups.forget(p.id);
-      await loadProjects();
-      switchProject(S.projects[0] ? S.projects[0].id : null);
-    } });
+    if (!p.stack && !leavingList.has(p.id)) items.push({ html: `<span class="mcheck"></span><span>${p.auto ? 'Hide' : 'Remove'} “${esc(p.name)}” from list</span>`, action: () => leaveList(p) });
   }
   showMenu(anchor, items);
 }
@@ -606,7 +638,7 @@ async function locateInTree({ focus = true } = {}) {
 // and Copy path and Copy relative path.
 function treeMenu(p, rel, dir) {
   const path = rel ? p.path + '/' + rel : p.path, item = (label, action) => ({ html: `<span class="mcheck"></span><span>${label}</span>`, action });
-  const copy = (text, what) => navigator.clipboard.writeText(text).then(() => toast(`Copied ${what}`, 2000), err => CB.toast(`Could not copy ${what}`, { tone: 'error', title: String(err && err.message || err) }));
+  const copy = (text, what) => navigator.clipboard.writeText(text).then(() => toast(`Copied ${what}`, 2000), err => CB.notify.fail({ text: `Could not copy ${what}`, also: String(err && err.message || err) }));
   const items = [dir ? item(S.expanded.has(rel) ? 'Close' : 'Open', () => toggleDir(rel)) : item('Open', () => openFile(path, { preview: false }).catch(() => {}))];
   if (!dir && S.chgByPath.has(path)) items.push(item('Open diff', () => CB.groups.open(path, { kind: 'review', preview: true, focus: true, push: true }).catch(() => {})));
   items.push('sep', item('Copy path', () => copy(path, 'the path')));
@@ -753,7 +785,7 @@ function switchFailed(err) {
   if (waited) { CB.pane.answered('switch:' + pid); switchWait = null; emit('switch-wait', { pid }); }
   if (!waited || S.changes) return;
   const name = (proj() || {}).name || pid;
-  switchFail = CB.toast(`Could not read the changes of ${name}`, { tone: 'error', tag: 'switch-changes', title: String(err && err.message || err), actions: [{ label: 'Try again', run: () => { if (S.pid === pid) { waitSwitch(pid); loadChanges(); } } }] });
+  switchFail = CB.notify.fail({ id: 'switch-changes', text: `Could not read the changes of ${name}`, also: String(err && err.message || err), retry: () => { if (S.pid === pid) { waitSwitch(pid); loadChanges(); } } });
 }
 // CB.switchWait is the wait shown: {pid, waited} while a switch waits for its changes, else null
 CB.switchWait = () => (switchWait && switchWait.pid === S.pid ? { pid: switchWait.pid, waited: CB.pane.waiting('switch:' + switchWait.pid).waited() } : null);
@@ -1729,6 +1761,7 @@ function dockedEntry(st) {
 // the leaving tabs' hide hooks. It answers the tabs shown now.
 function enterPlace(key, next) {
   right.key = key;
+  kept = ''; // the slots come back as the place left them: in a narrow window its right pane takes the room
   if (CB.dock) CB.dock.apply(right.place, key);
   const st = dockedEntry(next);
   Object.assign(right, { tab: st.right.tab, shown: st.right.shown, max: st.right.shown && st.right.max });
@@ -1859,6 +1892,7 @@ function showSlot(asked, tab, via = 'api') {
       return;
     }
     if (CB.views && (findShown() || CB.views.current() !== tab)) CB.views.show(tab);
+    else if ($('#app').classList.contains('fold-left')) layoutSizes('left');
     return;
   }
   if (!availHere(tab)) {
@@ -1870,7 +1904,9 @@ function showSlot(asked, tab, via = 'api') {
     return;
   }
   const st = slotState(slot);
-  if (st.shown && st.tab === tab) return;
+  // shown already, but folded in a narrow window: it takes the room, the other side folding (as its
+  // strip button does)
+  if (st.shown && st.tab === tab) { if (slot !== 'bottom' && $('#app').classList.contains(`fold-${slot}`)) layoutSizes(slot); return; }
   unmaxOthers(slot);
   if (slot === 'left') clearLeft();
   else if (st.shown) paneLeave(st.tab);
@@ -3237,6 +3273,11 @@ async function pollStatus() {
 CB.on('gopls-failed', () => updateStatusBar());
 // sbText sets a bar item's words, cross-faded where they change (MO-chrome-12); never its size, so
 // its neighbours take their places at once. The caret's place is set plainly: it changes as you type.
+// sbSay is a status bar sentence with its short form, which the bar swaps in, whole, when it is short
+// of room (fitStatusBar's last step, app.css #statusbar[data-drop~="short"]); never cut with …
+function sbSay(full, short) {
+  return short && short !== full ? `<span class="sb-full">${esc(full)}</span><span class="sb-short">${esc(short)}</span>` : esc(full);
+}
 function sbText(el, s, html = false) {
   if (window.CB && window.CB.motion) return window.CB.motion.text(el, s, { box: null, html });
   if (html) el.innerHTML = s; else el.textContent = s;
@@ -3275,12 +3316,50 @@ function updateStatusBar() {
   if (st.index && st.index !== 'ready') { gtext = 'Indexing…'; cls = 'busy'; }
   else if (st.gopls === 'ready' && CB.goplsFailed) { gtext = 'gopls failing'; cls = 'warn'; }
   else if (st.gopls && st.gopls.startsWith('error')) { gtext = st.gopls; cls = 'err'; }
-  else if (st.gopls && st.gopls !== 'stopped') { gtext = 'gopls: ' + st.gopls; cls = 'busy'; }
-  else if (st.gopls === 'stopped') { gtext = 'gopls idle'; }
+  // idle (stopped) or ready, gopls has nothing to say: the cell shows only starting, at work, failing or missing
+  else if (st.gopls && st.gopls !== 'stopped' && st.gopls !== 'ready') { gtext = 'gopls: ' + st.gopls; cls = 'busy'; }
   // a gopls that is not installed is no idle one: say so, with what installs it (palette-ide-nav.js sets it)
   if (CB.goplsMissing && cls !== 'ok' && cls !== 'busy') { gtext = 'gopls missing'; cls = 'missing'; }
-  sbText(g, gtext); g.title = cls === 'missing' ? CB.goplsMissing : cls === 'warn' ? `gopls requests fail: ${CB.goplsFailed.text}` : gtext; g.className = 'sb-gopls ' + (cls === 'missing' ? 'warn' : cls) + (gtext ? '' : ' hidden');
-  sbText($('#sbIndex'), st.files != null ? `${st.files.toLocaleString()} files indexed` : '');
+  const gshort = cls === 'err' ? 'gopls error' : cls === 'busy' && gtext.startsWith('gopls') ? 'gopls…' : '';
+  sbText(g, sbSay(gtext, gshort), true); g.title = cls === 'missing' ? CB.goplsMissing : cls === 'warn' ? `gopls requests fail: ${CB.goplsFailed.text}` : gtext; g.className = 'sb-gopls ' + (cls === 'missing' ? 'warn' : cls) + (gtext ? '' : ' hidden');
+  fitStatusBar();
+}
+
+// fitStatusBar drops what the bar can spare, in SB_DROPS' order, while a name in its path is cut or
+// the bar spills: the indent, then Copy link, then the branch, then the path, which shortens to the
+// file's name (app.css #statusbar[data-drop]); short of room still (the connection lost, Remote
+// Control on, in a phone's width), the line separator and encoding, then the caret, and last each
+// sentence shown (the connection's, gopls') says its short form (sbSay), whole: never cut with … It measures from nothing dropped each time, so a wider
+// window or shorter words give them back. Under a top view the crumbs are gone and nothing is dropped.
+const SB_DROPS = [['indent', '#sbIndent'], ['link', '#sbLink'], ['branch', '#sbGit'], ['path', ''], ['facts', '#sbEol, #sbEnc'], ['caret', '#sbPos'], ['short', '']];
+function fitStatusBar() {
+  const bar = $('#statusbar'), crumbs = $('#sbCrumbs');
+  if (!bar || !crumbs) return;
+  // a dropped cell is .sb-drop as well, so the cells' separators (app.css .sb-right) pass over it
+  const drop = (sel, on) => { if (sel) for (const el of document.querySelectorAll(sel)) el.classList.toggle('sb-drop', on); };
+  const cut = () => bar.scrollWidth > bar.clientWidth + 1 || crumbs.scrollWidth > crumbs.clientWidth + 1
+    || [...crumbs.querySelectorAll(':scope > span:not(.sep)')].some(n => n.getClientRects().length && n.scrollWidth > n.clientWidth + 1);
+  const drops = [];
+  bar.removeAttribute('data-drop');
+  for (const [, sel] of SB_DROPS) drop(sel, false);
+  if (bar.classList.contains('sb-cover') || !crumbs.getClientRects().length) return;
+  const hasShort = () => [...bar.querySelectorAll('.sb-right .sb-short')].some(s => s.parentElement.closest('.sb-right > *').getClientRects().length);
+  for (const [d, sel] of SB_DROPS) {
+    if (!cut()) break;
+    if (d === 'short' && !hasShort()) break;
+    drops.push(d);
+    drop(sel, true);
+    bar.setAttribute('data-drop', drops.join(' '));
+  }
+}
+// the bar's width, and its right side's as a cell there comes or goes (the connection, Remote Control).
+// The fit runs on the next frame, not in the observer's callback: it resizes the right side it observes,
+// which there would be a ResizeObserver loop (an error event, undelivered notifications).
+if (typeof ResizeObserver === 'function' && document.getElementById('statusbar')) {
+  let queued = 0;
+  const ro = new ResizeObserver(() => { if (!queued) queued = requestAnimationFrame(() => { queued = 0; fitStatusBar(); }); });
+  ro.observe(document.getElementById('statusbar'));
+  ro.observe(document.querySelector('#statusbar .sb-right'));
 }
 
 // updateCrumbs shows the symbols around the caret under the editor, from the outline the editor
@@ -3419,9 +3498,9 @@ function watchReach() {
     const show = (net.down || net.slow) && !homeShows(), words = connutil.line(net);
     el.classList.toggle('hidden', !show);
     if (!show) return;
-    const span = el.querySelector('span');
-    if (span && span.textContent === words) return;
-    el.innerHTML = `<span>${esc(words)}</span><button class="sb-conn-retry" title="${esc(connutil.WORDS.retryTip)}">${esc(connutil.WORDS.retry)}</button>`;
+    if (el.dataset.words === words) return;
+    el.dataset.words = words;
+    el.innerHTML = `<span title="${esc(words)}">${sbSay(words, connutil.short(net))}</span><button class="sb-conn-retry" title="${esc(connutil.WORDS.retryTip)}">${esc(connutil.WORDS.retry)}</button>`;
   };
   // ask is one probe, given up as slow after PROBE_TIMEOUT whether or not the fetch honours its signal
   async function ask() {
@@ -3568,7 +3647,7 @@ async function boot() {
   await askAgain(loadProjects);
   if (CB.pane) CB.pane.answered('boot'); // the tree is the projects' now: switchProject paints it
   // Files open in Monaco, so nothing opens before it loaded; without it the tree still works
-  await CB.monaco.catch(err => toast('Cannot load the editor: ' + err.message, 10000));
+  await CB.monaco.catch(err => CB.notify.fail({ text: 'Cannot load the editor: ' + err.message }));
   // A reload's walkthrough comes back at its step, the right panel staying as its place left it
   const nav = performance.getEntriesByType('navigation')[0];
   const { link, tour } = apputil.reloadLink(resolveLink(new URLSearchParams(location.hash.slice(1))), nav && nav.type);
@@ -3603,5 +3682,5 @@ addEventListener('DOMContentLoaded', () => boot().catch(err => {
   console.error(err);
   if (err.unauthorized) return;
   if (!wbprofile.isLoaded()) bootFailed(err);
-  else toast('Cannot start Workbench: ' + err.message, 10000);
+  else CB.notify.fail({ text: 'Cannot start Workbench: ' + err.message });
 }));

@@ -18,6 +18,8 @@ import (
 // A PR's row forgotten while a query of it runs is not kept from that query, begun before the change,
 // though the requests waiting for it get its answer; a request after the change starts a query of its
 // own.
+// The change waits for the first query to run, not only to be started: a first fetch scheduled late
+// would otherwise take the second query's number and wait on the gate for good.
 func TestPRCacheForget(t *testing.T) {
 	release := make(chan struct{})
 	var queries atomic.Int32
@@ -32,7 +34,7 @@ func TestPRCacheForget(t *testing.T) {
 	const url = "https://github.com/example/web/pull/1"
 	first := make(chan PRStatus)
 	go func() { first <- c.Get(context.Background(), url, false) }()
-	if !testkit.Eventually(5*time.Second, func() bool { c.Mu.Lock(); defer c.Mu.Unlock(); return c.fetches[url] != nil }) {
+	if !testkit.Eventually(5*time.Second, func() bool { return queries.Load() == 1 }) {
 		t.Fatal("no query started")
 	}
 	c.forget(url)

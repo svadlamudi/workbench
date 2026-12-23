@@ -82,11 +82,11 @@ func registerTerminals(s *serverpkg.Server, mux *http.ServeMux) {
 
 // startupSweeps holds, for each server whose terminal routes are registered, the channel closed once
 // the startup's first Ready and sweep of old permission picks have ended: they read the config.
-var startupSweeps sync.Map // *server -> chan struct{}
+var startupSweeps serverpkg.PerServer // *server -> chan struct{}
 
 // sessionTaggers holds terminals.setClaudeSession of each server whose terminal routes are
 // registered, for claudeSessionTaggerFor.
-var sessionTaggers sync.Map
+var sessionTaggers serverpkg.PerServer
 
 // claudeSessionTaggerFor returns the function with which the dashboard points a Workbench claude
 // session's @cb_claude_session at the conversation Claude's registry shows, or nil where the
@@ -102,7 +102,7 @@ func claudeSessionTaggerFor(s *serverpkg.Server) func(session, id string) error 
 const InputKept = 10 * time.Minute
 
 // inputLogs holds each server's InputLog.
-var inputLogs sync.Map // *server -> *InputLog
+var inputLogs serverpkg.PerServer // *server -> *InputLog
 
 // InputLog keeps when each tmux session of a server last got input through Workbench: keys typed
 // into its terminal, a paste, a prompt Workbench typed. A queued review round waits until its
@@ -210,6 +210,7 @@ func (tm *Terminals) Routes(mux *http.ServeMux) {
 	mux.HandleFunc("GET /api/sessions", tm.handle(tm.handleList))
 	mux.HandleFunc("POST /api/sessions", tm.handle(tm.handleCreate))
 	mux.HandleFunc("DELETE /api/sessions", tm.handle(tm.handleKill))
+	mux.HandleFunc("POST /api/sessions/end", tm.handle(tm.handleEnd))
 	mux.HandleFunc("POST /api/sessions/ticket", tm.handle(tm.handleTicket))
 	mux.HandleFunc("POST /api/sessions/resume", tm.handle(tm.handleResume))
 	mux.HandleFunc("POST /api/sessions/relaunch", tm.handle(tm.handleRelaunch))

@@ -89,6 +89,53 @@
     };
   }
 
+  // ---- a dialog's open, as a job (openjob.go, the kind space.open)
+
+  const OPEN_JOB = 'space.open';
+
+  // startJob posts a dialog's open as a job: once the server takes it (202, or the job making the same
+  // space already) the dialog becomes the job's view (watchOpen); a refusal stays in the form. It
+  // answers whether the job was taken. One that joined the job already running says so.
+  async function startJob(d, body, base) {
+    const r = await request('POST', 'askspaces', { ...body, job: true });
+    const job = r.ok && r.json && r.json.job;
+    if (!job || !CB.jobs) { d.error(said(r)); return false; }
+    CB.jobs.started(job);
+    watchOpen(d, job, base);
+    if (r.json.joined) {
+      const note = document.createElement('div'), body = d.m.querySelector('.jb-job');
+      note.className = 'wm-hint as-joined';
+      note.textContent = 'It was running already: this is that run, not a second one.';
+      body.parentNode.insertBefore(note, body);
+    }
+    return true;
+  }
+
+  // watchOpen makes an open's dialog d its job's view (CB.jobs.watch, bg-work 3.1): the line and Run in
+  // background, focused; ended, what it made with Open workspace and Done, or why not with Close and
+  // Try again. Open shows the space as a start did (follow), with its reviewer's terminal where the
+  // job started one; nothing opens by itself.
+  function watchOpen(d, record, base) {
+    for (const x of d.m.querySelectorAll('.form > :not(h2):not(.wm-hd):not(.row-btns)')) x.remove();
+    CB.jobs.watch(d.m, record, { close: () => d.close(true), base, open: r => openResult(r) });
+    const b = d.m.querySelector('.row-btns .btn.ok');
+    if (b) b.focus({ preventScroll: true });
+  }
+
+  async function openResult(r) {
+    const a = r && r.job && r.job.result, term = r && r.go && r.go.args && r.go.args.terminal;
+    if (!a || !a.path) return;
+    await follow(a);
+    if (term && CB.term && typeof CB.term.show === 'function') await CB.term.show(term, { workspace: a.path });
+  }
+
+  // showOpen brings an open's dialog back as it stands: from the bell, or Open on its record.
+  function showOpen(record) {
+    const d = dialog('as-job', 'asJobHead', '<h2 id="asJobHead">Open workspace</h2><div class="row-btns"><button type="button" class="btn cancel">Close</button></div>', () => false);
+    watchOpen(d, record, 'Open workspace');
+  }
+  if (CB.jobs) CB.jobs.kind(OPEN_JOB, { dialog: r => showOpen(r), land: r => openResult(r) });
+
   // ---- the PR space
 
   // openPR shows the dialog that opens a pull request's space: its link (url, else typed in), and once
@@ -137,23 +184,18 @@
     }
 
     async function start() {
-      if (busy) return;
+      if (busy || d.m.dataset.job) return;
       if (!looked || looked.url !== u.normalize(link.value)) { lookUp(); return; }
       busy = true;
       ok.disabled = look.disabled = true;
       d.error('');
-      d.status(looked.exists ? `Fetching ${looked.ref} and bringing its space up to date…` : `Fetching ${looked.ref} and making its worktree…`);
-      const r = await request('POST', 'askspaces', { kind: u.PR, url: looked.url });
+      const took = await startJob(d, { kind: u.PR, url: looked.url }, 'Open PR workspace');
       busy = false;
-      ok.disabled = look.disabled = false;
-      d.status('');
-      if (!r.ok || !r.json) { d.error(said(r)); return; }
-      d.close(false);
-      follow(r.json);
+      if (!took) ok.disabled = look.disabled = false;
     }
 
     link.addEventListener('input', () => { if (looked && u.normalize(link.value) !== looked.url) show(null); });
-    link.addEventListener('keydown', e => { if (e.key === 'Enter') { e.preventDefault(); if (looked && looked.url === u.normalize(link.value)) start(); else lookUp(); } });
+    link.addEventListener('keydown', e => { if (e.key === 'Enter' && !d.m.dataset.job) { e.preventDefault(); if (looked && looked.url === u.normalize(link.value)) start(); else lookUp(); } });
     look.onclick = lookUp;
     ok.onclick = start;
     link.value = String(url || '');
@@ -176,24 +218,19 @@
     const picked = () => [...box.querySelectorAll('input:checked')].map(b => b.value);
 
     async function start() {
-      if (busy) return;
+      if (busy || d.m.dataset.job) return;
       const req = u.mainRequest(picked());
       if (req.message) { d.error(req.message); return; }
       busy = true;
       ok.disabled = true;
       d.error('');
-      d.status(`Fetching origin/main into ${req.body.repos.length === 1 ? req.body.repos[0] : req.body.repos.length + ' clones'} and placing the worktrees…`);
-      const r = await request('POST', 'askspaces', req.body);
+      const took = await startJob(d, req.body, 'Open workspace');
       busy = false;
-      ok.disabled = false;
-      d.status('');
-      if (!r.ok || !r.json) { d.error(said(r)); return; }
-      d.close(false);
-      follow(r.json);
+      if (!took) ok.disabled = false;
     }
 
     d.m.querySelectorAll('.as-pick').forEach(b => { b.onclick = () => { for (const c of box.querySelectorAll('input')) c.checked = b.dataset.pick === 'all'; }; });
-    d.m.addEventListener('keydown', e => { if (e.key === 'Enter' && e.target.tagName !== 'BUTTON') { e.preventDefault(); start(); } });
+    d.m.addEventListener('keydown', e => { if (e.key === 'Enter' && e.target.tagName !== 'BUTTON' && !d.m.dataset.job) { e.preventDefault(); start(); } });
     ok.onclick = start;
     const [repos, spaces] = await Promise.all([request('GET', 'askspaces/repos'), request('GET', 'askspaces')]);
     if (!d.m.isConnected) return;
@@ -228,29 +265,23 @@
     const update = () => { const r = req(); plan.textContent = u.reviewPlan(r, !!(r.body && held.has(u.reviewName(r.body.key)))); };
 
     async function start() {
-      if (busy) return;
+      if (busy || d.m.dataset.job) return;
       const r = req();
       if (r.message) { d.error(r.message); return; }
       busy = true;
       ok.disabled = true;
       d.error('');
-      d.status(`Fetching ${r.body.urls.length === 1 ? 'the pull request' : r.body.urls.length + ' pull requests'} into ${u.reviewName(r.body.key)}…`);
-      const res = await request('POST', 'askspaces', r.body);
+      const size = CB.term && typeof CB.term.size === 'function' ? CB.term.size() : {};
+      const took = await startJob(d, { ...r.body, run: run.checked, cols: size.cols || 0, rows: size.rows || 0 }, 'Open review workspace');
       busy = false;
-      ok.disabled = false;
-      d.status('');
-      if (!res.ok || !res.json) { d.error(said(res)); return; }
-      const andRun = run.checked;
-      d.close(false);
-      await follow(res.json);
-      if (andRun) await runReviewer(res.json.path);
+      if (!took) ok.disabled = false;
     }
 
     keyIn.value = String(key || '');
     links.value = list(urls).join('\n');
     for (const x of [keyIn, links]) x.addEventListener('input', () => { d.error(''); update(); });
     d.m.addEventListener('keydown', e => {
-      if (e.key !== 'Enter' || e.isComposing || e.target.tagName === 'BUTTON' || (e.target === links && !e.metaKey && !e.ctrlKey)) return;
+      if (e.key !== 'Enter' || e.isComposing || d.m.dataset.job || e.target.tagName === 'BUTTON' || (e.target === links && !e.metaKey && !e.ctrlKey)) return;
       e.preventDefault();
       start();
     });
@@ -285,7 +316,7 @@
     if (!s || s.kind !== u.REVIEW) { toast(`${tilde(path)} is no review space`); return null; }
     const size = CB.term && typeof CB.term.size === 'function' ? CB.term.size() : {};
     const r = await request('POST', 'askspaces/review/run', { path, cols: size.cols || 0, rows: size.rows || 0 });
-    if (!r.ok || !r.json || !r.json.name) { toast(`Cannot run the reviewer: ${said(r)}`, 8000); return null; }
+    if (!r.ok || !r.json || !r.json.name) { CB.notify.fail({ text: `Cannot run the reviewer: ${said(r)}` }); return null; }
     if (CB.term && typeof CB.term.show === 'function') await CB.term.show(r.json.name, { workspace: path });
     // the reviewer works at the bottom, under the diff it drafts on (FR02): never a full-screen terminal
     if (CB.panes && CB.panes.maximized('bottom')) CB.panes.maximize('bottom', false);

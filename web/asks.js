@@ -2,7 +2,7 @@
 // asks.js: CB.asks, the client of the ask model (internal/asks): it reads GET /api/asks as the
 // dashboard polls (at most every POLL_EVERY), gives the server's asks to the inventory (source
 // 'asks', which replaces the derived ask of the same session), and answers and dismisses asks. An
-// answer waits undoMs behind an Undo toast, then goes as POST /api/asks/answer; it resolves to
+// answer is a hold (CB.notify.hold): it goes as POST /api/asks/answer at 0 unless undone; it resolves to
 // {status: delivered | queued | failed | undone, name, mode, error}.
 (() => {
   const CB = window.CB;
@@ -76,12 +76,12 @@
     return (s && s.name) || a.session || '';
   }
 
-  // undoToast says a reply is on its way with Undo for CB.asks.undoMs (the app's toast, CB.toast),
-  // and resolves whether Undo was pressed
-  function undoToast(text) {
-    if (!(CB.asks.undoMs > 0) || !CB.toast) return Promise.resolve(false);
-    return CB.toast(text, { ms: CB.asks.undoMs, actions: [{ label: 'Undo', run: () => {} }] }).closed.then(how => how === 'action');
-  }
+  // sent reads what the answer's request said back (a hold's answer, CB.notify) as answer() answers
+  const sent = (o, merge) => {
+    const a = o.answer || {}, body = a.body || {};
+    if (o.state === 'done') return merge ? { status: 'delivered' } : body;
+    return { status: 'failed', error: (body && body.error) || (typeof body === 'string' ? body : '') || 'Not sent' };
+  };
 
   // answer answers one ask or several (sent together as one message): choices per decision, or
   // text in the user's words.
@@ -105,16 +105,10 @@
 
   // A merge run's ask (merge:<KEY>) is answered by the run itself: Merge again starts from the PR that
   // failed, anything else sends the failure to the workspace agent.
-  async function answerMerge(a, { choices = [], text = '' }) {
+  function mergeCommit(a, { choices = [], text = '' }) {
     const options = needsutil.decisionsOf(a)[0] ? needsutil.decisionsOf(a)[0].options : [];
     const label = text || ((options[choices[0]] || {}).label || '');
-    const path = /^retry/i.test(label.trim()) ? '/api/tickets/merge/retry' : '/api/tickets/merge/send';
-    try {
-      const r = await fetch(path, { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ key: a.key }) });
-      return r.ok ? { status: 'delivered' } : { status: 'failed', error: (await r.text()).trim() || r.statusText };
-    } catch (err) {
-      return { status: 'failed', error: err.message };
-    }
+    return { method: 'POST', url: /^retry/i.test(label.trim()) ? '/api/tickets/merge/retry' : '/api/tickets/merge/send', body: { key: a.key } };
   }
 
   async function answer(asks, { choices = [], text = '' } = {}) {
@@ -125,23 +119,21 @@
     for (const a of as) pending.add(a.id);
     CB.emit('asks', { pending: pending.size });
     const n = as.reduce((k, a) => k + needsutil.decisionsOf(a).length, 0);
-    const undone = await undoToast(text ? `Sending reply to ${key || 'the agent'}` : `Sending ${n > 1 ? n + ' answers' : 'answer'} to ${key || 'the agent'}`);
-    if (undone) {
+    // a hold (CB.notify): the answer goes out from Workbench at 0, and its Undo sends nothing
+    const merge = String(as[0].id).startsWith('merge:');
+    const what = text ? 'reply' : n > 1 ? n + ' answers' : 'answer';
+    const o = await CB.notify.hold({
+      key,
+      text: `Sending ${what} to ${key || 'the agent'}`, done: `Sent ${what} to ${key || 'the agent'}`, undone: `the ${what === 'reply' ? 'reply' : 'question'} is still open`,
+      commit: merge ? mergeCommit(as[0], { choices, text })
+        : { method: 'POST', url: '/api/asks/answer', body: { ids: as.map(a => a.id), choices, text, session: tmuxOf(as[0]), key, title: as[0].title || '' } },
+    });
+    if (o.state === 'undone') {
       for (const a of as) pending.delete(a.id);
       CB.emit('asks', { undone: true });
       return { status: 'undone' };
     }
-    let out;
-    if (String(as[0].id).startsWith('merge:')) out = await answerMerge(as[0], { choices, text });
-    else try {
-      const r = await fetch('/api/asks/answer', {
-        method: 'POST', headers: { 'Content-Type': 'application/json' },
-        body: JSON.stringify({ ids: as.map(a => a.id), choices, text, session: tmuxOf(as[0]), key, title: as[0].title || '' }),
-      });
-      out = r.ok ? await r.json() : { status: 'failed', error: (await r.text()).trim() || r.statusText };
-    } catch (err) {
-      out = { status: 'failed', error: err.message };
-    }
+    const out = sent(o, merge);
     for (const a of as) pending.delete(a.id);
     if (out.status === 'delivered' || out.status === 'queued') answered.push(...as.map(a => ({ ...a, state: 'answered', answeredAt: Date.now() })));
     if (CB.inventory) CB.inventory.refresh();
@@ -166,7 +158,6 @@
   }
 
   CB.asks = {
-    undoMs: 10000,
     list,
     // known reports whether GET /api/asks answered once, whatever it said
     known: () => told,

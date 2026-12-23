@@ -12,6 +12,7 @@ import (
 	"sync"
 	"time"
 
+	"github.com/svadlamudi/workbench/internal/activity"
 	gitpkg "github.com/svadlamudi/workbench/internal/git"
 	"github.com/svadlamudi/workbench/internal/httpx"
 	ledgerpkg "github.com/svadlamudi/workbench/internal/ledger"
@@ -149,33 +150,79 @@ func handleAhead(o *TicketOps, w http.ResponseWriter, r *http.Request) {
 	httpx.WriteJSON(w, a)
 }
 
+// pushRequest is what Push sends: the ticket, and the repos to push.
+type pushRequest struct {
+	Key   string   `json:"key"`
+	Repos []string `json:"repos"`
+}
+
+// handlePush checks a push (pushCheck), refusing it at once in its confirm's dialog, and starts it as
+// a job (tickets.push): 202 {job}. The same ticket's push asked again while one runs joins it: 200
+// {job, joined: true}.
 func handlePush(o *TicketOps, w http.ResponseWriter, r *http.Request) {
-	var req struct {
-		Key   string   `json:"key"`
-		Repos []string `json:"repos"`
-	}
+	var req pushRequest
 	dec := json.NewDecoder(http.MaxBytesReader(w, r.Body, 1<<16))
 	dec.DisallowUnknownFields()
 	if err := dec.Decode(&req); err != nil {
 		httpx.HTTPErr(w, http.StatusBadRequest, fmt.Errorf("bad request: %w", err))
 		return
 	}
-	t, code, err := o.LedgerEntry(req.Key)
-	if err != nil {
-		httpx.HTTPErr(w, code, err)
+	t, no := pushCheck(context.WithoutCancel(r.Context()), o, req)
+	if no != nil {
+		no.write(w)
 		return
 	}
-	if len(req.Repos) == 0 {
-		httpx.HTTPErr(w, http.StatusBadRequest, errors.New("name the repos to push"))
+	rec, joined, err := activity.JobsOf(o.S).Start(pushSpec(t, req, ticketSpace(o, t.Key)), pushRun(o, t, req.Repos))
+	if err != nil {
+		httpx.HTTPErr(w, http.StatusConflict, err)
 		return
+	}
+	code := http.StatusAccepted
+	if joined {
+		code = http.StatusOK // the ticket's push that runs answers in its place, as other jobs' joins do
+	}
+	httpx.WriteJSONCode(w, code, map[string]any{"job": rec, "joined": joined})
+}
+
+// pushRefusal is a push refused before anything is pushed: its status, and its words (err) or, for a
+// repo that cannot go, the answer naming it (body).
+type pushRefusal struct {
+	code int
+	err  error
+	body map[string]any
+}
+
+func (no *pushRefusal) Error() string {
+	if no.body != nil {
+		return fmt.Sprint(no.body["error"])
+	}
+	return no.err.Error()
+}
+
+func (no *pushRefusal) write(w http.ResponseWriter) {
+	if no.body != nil {
+		httpx.WriteJSONCode(w, no.code, no.body)
+		return
+	}
+	httpx.HTTPErr(w, no.code, no.err)
+}
+
+// pushCheck refuses a push before anything is pushed: a ticket the ledger lacks, no repos, a repo not
+// the ticket's (400), a repo that cannot be read or has uncommitted changes (409, its ahead).
+func pushCheck(ctx context.Context, o *TicketOps, req pushRequest) (ledgerpkg.LedgerTicket, *pushRefusal) {
+	t, code, err := o.LedgerEntry(req.Key)
+	if err != nil {
+		return t, &pushRefusal{code: code, err: err}
+	}
+	if len(req.Repos) == 0 {
+		return t, &pushRefusal{code: http.StatusBadRequest, err: errors.New("name the repos to push")}
 	}
 	for _, name := range req.Repos {
 		if _, ok := t.Repos[name]; !ok {
-			httpx.HTTPErr(w, http.StatusBadRequest, fmt.Errorf("%s is not a repo of %s", name, t.Key))
-			return
+			return t, &pushRefusal{code: http.StatusBadRequest, err: fmt.Errorf("%s is not a repo of %s", name, t.Key)}
 		}
 	}
-	ctx, cancel := context.WithTimeout(context.WithoutCancel(r.Context()), pushTimeout)
+	ctx, cancel := context.WithTimeout(ctx, pushTimeout)
 	defer cancel()
 	for _, name := range req.Repos {
 		if a := aheadOf(ctx, name, t.Repos[name]); a.Error != "" || a.Dirty {
@@ -183,28 +230,8 @@ func handlePush(o *TicketOps, w http.ResponseWriter, r *http.Request) {
 			if a.Dirty {
 				reason = name + " has uncommitted changes: commit or stash them first"
 			}
-			httpx.WriteJSONCode(w, http.StatusConflict, map[string]any{"key": t.Key, "ok": false, "error": reason, "repos": []repoAhead{a}})
-			return
+			return t, &pushRefusal{code: http.StatusConflict, body: map[string]any{"key": t.Key, "ok": false, "error": reason, "repos": []repoAhead{a}}}
 		}
 	}
-	_, key := aheadKey(t)
-	defer o.aheads.Forget(key) // the pushes moved what a kept answer says
-	results, failed := []repoPushed{}, false
-	for _, name := range req.Repos {
-		repo := t.Repos[name]
-		res := repoPushed{repoAhead: repoAhead{Name: name, Worktree: repo.Worktree, PR: repo.PR}}
-		a, out, err := gitpkg.Push(ctx, repo.Worktree)
-		res.Ahead, res.Output = a, out
-		if err != nil {
-			res.Error, failed = err.Error(), true
-		} else {
-			res.Done = true
-		}
-		results = append(results, res)
-	}
-	code = http.StatusOK
-	if failed {
-		code = http.StatusConflict
-	}
-	httpx.WriteJSONCode(w, code, map[string]any{"key": t.Key, "ok": !failed, "repos": results})
+	return t, nil
 }

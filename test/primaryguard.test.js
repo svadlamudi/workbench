@@ -2,7 +2,8 @@
 // the owner (others act on it, or work is lost), and the click does not already show what happens.
 // Of the primaries (CB.shell.primary.register in web/) those are Merge in order, Approve on GitHub
 // and Push: each carries confirm, which shell.js's runAsked asks with the keyboard on Cancel before
-// it runs, from the header, a chip, the switcher or a pane alike. KINDS places every primary, so a
+// it runs, from the header, a chip, the switcher or a pane alike (or, with asks 'dialog', in a dialog of
+// its own that then shows the work: Approve on GitHub). KINDS places every primary, so a
 // new one fails here until it is placed. Run with: node --test test/
 const test = require('node:test');
 const assert = require('node:assert');

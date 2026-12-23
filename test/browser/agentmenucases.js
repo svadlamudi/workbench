@@ -96,11 +96,22 @@
       check('Model lists the real choices, the current one marked', rows().map(r => [r.label, r.checked]),
         [['Applies on restart', false], ['Default', false], ['Fable', false], ['Opus', true], ['Sonnet', false], ['Haiku', false], ['Opusplan', false]]);
       check('a choice says it restarts in its tooltip, and a list of choices keeps its tick column', [row('Sonnet').el.title, level().classList.contains('nogutter')], ['Restart ACME-12 with the Sonnet model', false]);
+      const relaunching = () => FAKE.records.find(r => r.kind === 'hold' && r.state === 'held' && /^Restarting ACME-12 with /.test(r.text));
       row('Sonnet').el.click();
-      await waitFor(() => !!$1('.cf-dialog'));
-      check('picking one asks before it restarts claude', [$1('.cf-title').textContent, $1('.cf-ok').textContent, posted('/api/sessions/relaunch').length], ['Restart ACME-12 with the Sonnet model?', 'Restart', 0]);
+      await waitFor(() => !!relaunching());
+      check('picking one asks nothing: a hold says what the restart ends, nothing sent yet',
+        [relaunching().text, relaunching().also, !!$1('.cf-dialog'), posted('/api/sessions/relaunch').length],
+        ['Restarting ACME-12 with the Sonnet model', 'This ends the running claude, mid-step, and resumes the same conversation in the same terminal.', false, 0]);
+      await CB.activity.undo(relaunching().id);
+      await sleep(50);
+      check('its Undo restarts nothing', posted('/api/sessions/relaunch').length, 0);
+      await openMenu();
+      row('Model').el.click();
+      await waitFor(() => !!row('Sonnet'));
+      row('Sonnet').el.click();
+      await waitFor(() => !!relaunching());
       LAUNCH['ACME-12'] = { name: 'ACME-12', model: 'sonnet', permissionMode: 'auto', fixed: false };
-      $1('.cf-ok').click();
+      await FAKE.goOutNow(relaunching().id);
       await waitFor(() => posted('/api/sessions/relaunch').length === 1);
       check('Restart relaunches the session with the model, naming no mode: the server keeps the session\'s own pick, else Settings\'', posted('/api/sessions/relaunch'), [{ name: 'ACME-12', model: 'sonnet', permissionMode: '' }]);
       await waitFor(() => CB.shell.menus.items('agent', P.a12).some(i => i.id === 'agent.model' && i.aside === 'Sonnet'));
@@ -123,8 +134,8 @@
       row('Permissions').el.click();
       await waitFor(() => !!row('Plan only'));
       row('Default').el.click();
-      await waitFor(() => !!$1('.cf-dialog'));
-      $1('.cf-ok').click();
+      await waitFor(() => !!relaunching());
+      await FAKE.goOutNow(relaunching().id);
       await waitFor(() => posted('/api/sessions/relaunch').length === 2);
       check('Permissions › Default restarts with default by name, never "" (Settings\' mode)', posted('/api/sessions/relaunch')[1], { name: 'ACME-12', model: 'sonnet', permissionMode: 'default' });
 

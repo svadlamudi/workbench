@@ -433,7 +433,7 @@
 
   // copySecret copies a password: on failure it says so, never showing it as copy does.
   const copySecret = (text, what) => (CB.actions && has(CB.actions, 'copyText') ? CB.actions.copyText(text, what, null, { failed: `Could not copy ${what}: show it and copy it by hand` })
-    : navigator.clipboard ? navigator.clipboard.writeText(text).then(() => toast(`Copied ${what}`), () => toast(`Could not copy ${what}`)) : toast(`Could not copy ${what}`));
+    : navigator.clipboard ? navigator.clipboard.writeText(text).then(() => toast(`Copied ${what}`), () => CB.notify.fail({ text: `Could not copy ${what}` })) : CB.notify.fail({ text: `Could not copy ${what}` }));
 
   // loginOf is login j of card c as the logins read hold it, password included.
   const loginOf = (c, j, ws = here()) => { const cr = c && credsOf(ws, c.name); return (cr && cr.data && (cr.data.logins || [])[j]) || null; };
@@ -457,7 +457,7 @@
   async function remove(c, ws = here(), after = track) {
     const was = ((readOf(ws).data || {}).envs || []).find(e => e && e.name === c.name) || null;
     const res = await request('POST', 'envs/remove', { workspace: ws, name: c.name });
-    if (!res.ok) { toast(`Cannot remove ${c.title}: ${(res.json && res.json.error) || res.text}`); return; }
+    if (!res.ok) { CB.notify.fail({ text: `Cannot remove ${c.title}: ${(res.json && res.json.error) || res.text}` }); return; }
     const took = envs => {
       const r = readOf(ws);
       r.data = { ...(r.data || {}), envs: envs || [] };
@@ -466,15 +466,12 @@
     };
     took(res.json && res.json.envs);
     CB.emit('env-removed', { workspace: ws, name: c.name });
-    const undo = async () => {
-      const env = { name: c.name, replace: true };
-      for (const k of RESTORED) if (was[k] != null && was[k] !== '' && !(Array.isArray(was[k]) && !was[k].length)) env[k] = was[k];
-      const back = await request('POST', 'envs/set', { workspace: ws, env });
-      if (!back.ok) { toast(`Cannot put ${c.title} back: ${(back.json && back.json.error) || back.text}`); return; }
-      took(back.json && back.json.envs);
-    };
     const said = `Removed ${c.title} from the Env tab`;
-    if (was && typeof toastAction === 'function') toastAction(said, 'Undo', undo, 8000); else toast(said);
+    if (!was) { toast(said); return; }
+    const env = { name: c.name, replace: true };
+    for (const k of RESTORED) if (was[k] != null && was[k] !== '' && !(Array.isArray(was[k]) && !was[k].length)) env[k] = was[k];
+    CB.notify.undo({ key: (CB.inventory && CB.inventory.get && (CB.inventory.get(ws) || {}).key) || '', place: { view: 'env', ref: c.name }, text: said, undone: `${c.title} is back`, undo: { method: 'POST', url: '/api/envs/set', body: { workspace: ws, env } } })
+      .then(o => { if (o.state === 'undone') load(ws).then(after, () => {}); });
   }
 
   // flash marks b copied for a moment: its copy mark turns into a tick.

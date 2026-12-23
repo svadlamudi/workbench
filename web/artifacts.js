@@ -1381,6 +1381,9 @@
       });
     }
 
+    // whenSized runs fn once the capture shown has its size (at once if it has), not for one shown after.
+    whenSized(fn) { if (this.size) fn(); else this.sizedFns.push(fn); }
+
     // show loads a capture: over is the after a Swipe lays over the before.
     show(a, { over = null } = {}) {
       this.stopMotion();
@@ -1389,10 +1392,18 @@
       this.seen = false;
       this.broken = false;
       this.size = sizeOf(a);
+      this.sizedFns = [];
       this.canvas.replaceChildren();
       this.layer.replaceChildren();
       this.msg(null);
-      const ready = size => { if (this.a !== a) return; this.size = size; if (!natural.has(a.url) && !(a.width && a.height)) natural.set(a.url, size); this.fit(); this.lb.drawLayers(); };
+      const ready = size => {
+        if (this.a !== a) return;
+        this.size = size;
+        if (!natural.has(a.url) && !(a.width && a.height)) natural.set(a.url, size);
+        this.fit();
+        this.lb.drawLayers();
+        for (const f of this.sizedFns.splice(0)) f();
+      };
       if (a.kind === KINDS.video) this.showVideo(a, ready);
       else if (a.kind === KINDS.animation && typeof ImageDecoder === 'function') this.showGif(a, ready);
       else {
@@ -2076,22 +2087,47 @@
     composing() { return !!this.writing && !!String(this.writing.el.querySelector('textarea').value || '').trim(); }
     flashComposer() { const ta = this.writing && this.writing.el.querySelector('textarea'); if (ta) ta.focus(); }
 
-    // discardWriting closes the box being written, then runs then: at once when it holds no text typed,
-    // else once the reviewer said Discard (CB.confirm). Another close of the box asked for while the
-    // question shows (relist or refresh closing the lightbox on a capture gone) waits for the same
-    // answer: Discard runs each in turn once the box is gone, whether this question or the composer's
-    // own (review.js asks the same) ended it; Cancel runs none and gives the box the keyboard back.
+    // discardWriting closes the box being written, then runs then, asking nothing: with text typed in
+    // it an Undo (this tab's) puts the box back as it was (rewrite).
     discardWriting(then = () => {}) {
       const w = this.writing, ta = w && w.el.querySelector('textarea');
-      if (!ta || !ta.value.trim() || ta.value.trim() === (w.orig || '')) { this.endWriting(); then(); return; }
-      (w.after = w.after || []).push(then);
-      if (w.after.length > 1) return;
-      CB.confirm({ title: 'Discard this comment?', ok: 'Discard', danger: true }).then(yes => {
-        const after = w.after.splice(0);
-        if (!yes) { if (this.writing === w) ta.focus(); return; }
-        if (this.writing === w) this.endWriting();
-        if (!this.writing) for (const f of after) f();
-      });
+      const typed = !!ta && !!ta.value.trim() && ta.value.trim() !== (w.orig || '');
+      this.endWriting();
+      then();
+      if (typed) CB.reviews.discardedComment(() => this.rewrite(w));
+    }
+
+    // rewrite puts a box closed with text typed in it back, as it was: in place while this lightbox
+    // still shows its capture, else in the lightbox opened at that capture again, the words typed in
+    // a new box; a capture gone is a failure saying so, the words in it for its Copy.
+    rewrite(w) {
+      const ta = w.el.querySelector('textarea'), typed = ta ? ta.value : '', name = w.stage.a && w.stage.a.name, t = this.t;
+      const here = !this.closed && this.el.isConnected && this.stages.includes(w.stage) && w.stage.el.isConnected && !!w.stage.a && w.stage.a.name === name;
+      if (!here) {
+        if (!t.listing || !captureOf(t, name)) { CB.notify.fail({ key: t.key, text: 'Not brought back: the capture the comment was on is gone', also: typed }); return; }
+        if (!shown()) showPane();
+        openLightbox(t, name);
+        const box = lb, stage = box && box.t === t && (box.stages.find(s => s.a && s.a.name === name) || box.stages[0]);
+        if (stage) stage.whenSized(() => box.writeAgain(w, stage, typed));
+        return;
+      }
+      if (this.writing) { toast('Save or cancel the comment being written first, then undo', 4000); return; }
+      w.stage.el.append(w.el);
+      this.writing = w;
+      this.drawLayers();
+      this.drawRail();
+      this.placeComposer();
+      requestAnimationFrame(() => { const ta = w.el.querySelector('textarea'); ta.focus(); ta.setSelectionRange(ta.value.length, ta.value.length); });
+    }
+
+    // writeAgain opens a new box for what w was writing (a comment on its region, or the edit of its
+    // comment) on stage, the words typed in it.
+    writeAgain(w, stage, typed) {
+      if (this.writing) { toast('Save or cancel the comment being written first, then undo', 4000); return; }
+      if (!w.id) { this.compose(stage, w.region, { text: typed }); return; }
+      const c = this.commentOf(w.id);
+      if (c) this.edit(c, { text: typed });
+      else CB.notify.fail({ key: this.t.key, text: 'Not brought back: the comment was deleted meanwhile', also: typed });
     }
 
     endWriting() {
@@ -2114,19 +2150,21 @@
     // compose opens the box a comment on a spot is written in, beside its region, as review.js's
     // composer (CB.reviews.composer): a draft of kind media saved in the review of the ticket's space.
     // clicked: a click dropped its point, which a double-click takes back (dropClickedPoint).
-    compose(stage, region, { clicked = false } = {}) {
-      if (this.writing) { this.discardWriting(() => this.el.isConnected && this.compose(stage, region, { clicked })); return; }
+    compose(stage, region, { clicked = false, text = '' } = {}) {
+      if (this.writing) { this.discardWriting(() => this.el.isConnected && this.compose(stage, region, { clicked, text })); return; }
       const a = stage.a, size = stage.size, firstOnly = a.kind === KINDS.animation && (!stage.motion || stage.motion.kind === 'img-gif');
+      let w = null;
       const el = CB.reviews.composer({
         title: R.spotLabel({ ...region, width: size.w, height: size.h }) + (stage.now() && !firstOnly ? ` · ${R.frameLabel(this.frameOf(stage))}` : ''),
-        placeholder: 'Feedback for the agent',
+        placeholder: 'Feedback for the agent', text, orig: '',
         onSave: body => this.saveNew(stage, region, body),
         onCancel: () => this.endWriting(),
+        onReopen: () => this.rewrite(w),
       });
       el.classList.add('af-composer');
       if (firstOnly) el.querySelector('.cb-cm-head').insertAdjacentHTML('afterend', '<div class="af-cnote">Comments on this GIF go on its first frame in this browser</div>');
       stage.el.append(el);
-      this.writing = { stage, region, el, clicked, at: performance.now() };
+      w = this.writing = { stage, region, el, clicked, at: performance.now() };
       if (stage.playing()) stage.togglePlay();
       this.drawLayers();
       this.drawRail();
@@ -2135,17 +2173,19 @@
     }
 
     // edit opens the box of a comment's body, beside its region.
-    edit(c) {
-      if (this.writing) { this.discardWriting(() => this.el.isConnected && this.edit(c)); return; }
+    edit(c, { text = c.body } = {}) {
+      if (this.writing) { this.discardWriting(() => this.el.isConnected && this.edit(c, { text })); return; }
       const s = this.stages.find(x => x.a && x.a.name === c.media.name) || this.stages[0], space = spaceOf(this.t.key);
+      let w = null;
       const el = CB.reviews.composer({
-        title: `Edit comment · ${R.mediaPlace(c)}`, placeholder: '', text: c.body, draft: c.status === 'draft' && !c.round,
+        title: `Edit comment · ${R.mediaPlace(c)}`, placeholder: '', text, orig: c.body || '', draft: c.status === 'draft' && !c.round,
         onSave: async body => { await CB.reviews.update(space, c.id, { body }); this.endWriting(); },
         onCancel: () => this.endWriting(),
+        onReopen: () => this.rewrite(w),
       });
       el.classList.add('af-composer');
       s.el.append(el);
-      this.writing = { stage: s, region: c.media, el, id: c.id, orig: c.body };
+      w = this.writing = { stage: s, region: c.media, el, id: c.id, orig: c.body };
       this.drawLayers();
       this.placeComposer();
       requestAnimationFrame(() => { const ta = el.querySelector('textarea'); ta.focus(); ta.setSelectionRange(ta.value.length, ta.value.length); });
@@ -2195,7 +2235,7 @@
     }
 
     async moveComment(c, region) {
-      try { await CB.reviews.update(spaceOf(this.t.key), c.id, { media: { shape: region.shape, x: region.x, y: region.y, w: region.w, h: region.h } }); } catch (e) { toast(`Cannot move the comment: ${e.message || e}`, 5000); }
+      try { await CB.reviews.update(spaceOf(this.t.key), c.id, { media: { shape: region.shape, x: region.x, y: region.y, w: region.w, h: region.h } }); } catch (e) { CB.notify.fail({ text: `Cannot move the comment: ${e.message || e}` }); }
       this.drawLayers();
     }
 
@@ -2529,7 +2569,8 @@
     root.classList.toggle('qa-split', split);
     if (split) { nav.drop(v.el); v.el.classList.remove('pa-view'); if (v.el.parentElement !== root) root.append(v.el); }
     else if (nav.top() && nav.top().el === v.el) nav.remount();
-    else nav.push(v.el, { focus: false, onBack: () => v.close({ force: true }) });
+    // Esc (the pane's back) closes the comment box being written first, as the lightbox's own Esc does
+    else nav.push(v.el, { focus: false, onBack: () => (v.writing ? v.discardWriting() : v.close({ force: true })) });
   }
 
   // syncViewer follows the pane's width and tab: wide, a capture always shows beside the list (the

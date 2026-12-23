@@ -26,6 +26,7 @@ import (
 	"time"
 	"unicode"
 	"unicode/utf8"
+	"weak"
 
 	"github.com/svadlamudi/workbench/internal/agentrun"
 	boardpkg "github.com/svadlamudi/workbench/internal/board"
@@ -1642,11 +1643,17 @@ func (a *agents) start(c *agentConv, q agentrun.AgentMessage, applied []agentrun
 		done := a.finish(j, t, res, err)
 		j.Emit(done)
 		slog.Info("agent turn finished", "conversation", t.id, "turn", j.ID, "error", done.Error)
+		// the keep holds a and the turn weakly: a test's server goes with its test, not a keep later
+		id, owner, turn := t.id, weak.Make(a), weak.Make(j)
 		time.AfterFunc(a.keep, func() {
+			a := owner.Value()
+			if a == nil {
+				return
+			}
 			a.mu.Lock()
 			defer a.mu.Unlock()
-			if a.turns[t.id] == j {
-				delete(a.turns, t.id)
+			if j := a.turns[id]; j != nil && j == turn.Value() {
+				delete(a.turns, id)
 			}
 		})
 	}()

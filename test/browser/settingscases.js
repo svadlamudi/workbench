@@ -102,6 +102,31 @@
         await until(() => page() && $all('.set-page [data-key="refresh_every"]').length);
         await new Promise(r => setTimeout(r, 50));
       }
+      {
+        // Remove (notify-core): a hold (CB.notify) with no question; the project's row leaves the list at
+        // once, and its Undo brings it back with nothing sent
+        const holdWas = notifyutil.LIFE.hold, plain = window.fetch, sent = [];
+        notifyutil.LIFE.hold = 60000;
+        window.fetch = (u, o = {}) => { if (/\/api\/projects\b/.test(String(u)) && o.method === 'DELETE') sent.push(String(u)); return plain(u, o); };
+        CB.settings.close();
+        CB.settings.open('projects');
+        await until(() => $1('.set-page [data-remove]'));
+        const rm = $1('.set-page [data-remove]'), id = rm.dataset.remove, rowOf = () => $1(`.set-page .set-row[data-project="${CSS.escape(id)}"]`);
+        rm.click();
+        await until(() => !rowOf() && !!$1('#toast > .nb:not(.mo-ghost) .nb-undo'), 3000);
+        const pill = $all('#toast > .nb:not(.mo-ghost)').at(-1);
+        check('Remove asks nothing: a hold, the project\'s row off the list at once, nothing sent yet',
+          [!!$1('.modal:not(.hidden)'), !!rowOf(), /^(Removing|Hiding) the project “/.test(pill.querySelector('.nb-t').textContent), sent], [false, false, true, []]);
+        pill.querySelector('.nb-undo').click();
+        await until(() => !!rowOf(), 3000);
+        check('its Undo brings the row back and sends nothing', [!!rowOf(), sent], [true, []]);
+        window.fetch = plain;
+        notifyutil.LIFE.hold = holdWas;
+        CB.settings.close();
+        CB.settings.open();
+        await until(() => page() && $all('.set-page [data-key="refresh_every"]').length);
+        await new Promise(r => setTimeout(r, 50));
+      }
       check('every control is a control\'s height, 24px at least, not a list row\'s 22px (L-17)',
         $all('.set-page .set-seg button, .set-page .set-size .set-step, .set-page .sw-recheck').filter(b => b.getClientRects().length && Math.min(b.getBoundingClientRect().height, b.getBoundingClientRect().width) < 24).map(b => b.className + ':' + b.textContent.trim()), []);
       check('keys nobody edits here fold under Advanced', [!!rowOf('agent_model').closest('[data-sec="advanced"] .set-raw'), !!rowOf('refresh_every').closest('.set-raw')], [true, false]);
@@ -249,17 +274,17 @@
       // a3-42: Reset order's toast has Undo, which puts the kept orders back; with none kept it says so
       {
         const orderKeys = () => Object.keys(localStorage).filter(k => k.startsWith('cb.ui.order.')).sort();
-        const lastSaid = () => { const p = $all('#toast > .nb:not(.mo-ghost)').at(-1); return p ? p.querySelector('.nb-t').textContent : ''; };
-        const toastNow = () => [$1('#toast').classList.contains('hidden'), lastSaid(), ($1('#toast [data-nb="ta"]') || {}).textContent || ''];
+        const pillsNow = () => $all('#toast > .nb:not(.mo-ghost)'), saidNow = () => pillsNow().map(p => p.querySelector('.nb-t').textContent);
+        const toastNow = () => { const p = pillsNow().at(-1); return [$1('#toast').classList.contains('hidden'), p ? p.querySelector('.nb-t').textContent : '', p && p.querySelector('.nb-undo') ? p.querySelector('.nb-undo').firstChild.textContent.trim() : '']; };
         CB.prefs.set('ui.order.settings-case', ['b', 'a']);
         const kept = orderKeys(), resetBtn = () => $1('#settingsView [data-act="reset-order"], .set-page [data-act="reset-order"], [data-act="reset-order"]');
         resetBtn().click();
         check('Reset order clears the kept orders and its toast offers Undo', [kept.length > 0, orderKeys(), toastNow()], [true, [], [false, 'Every list is back in its own order', 'Undo']]);
-        $1('#toast [data-nb="ta"]').click();
-        check('Undo puts them back and says so', [orderKeys(), CB.prefs.get('ui.order.settings-case', null), lastSaid()], [kept, ['b', 'a'], 'Your order is back']);
+        pillsNow().at(-1).querySelector('.nb-undo').click();
+        check('Undo puts them back and says so', [orderKeys(), CB.prefs.get('ui.order.settings-case', null), saidNow().at(-1)], [kept, ['b', 'a'], 'Your order is back']);
         CB.reorder.reset();
         resetBtn().click();
-        check('with no order kept, Reset order changes nothing and says so', [orderKeys(), lastSaid()], [[], 'Nothing to reset: every list is in its own order']);
+        check('with no order kept, Reset order changes nothing and says so', [orderKeys(), saidNow().at(-1)], [[], 'Nothing to reset: every list is in its own order']);
       }
       const m2 = CB.settings.openWorkspace(P.a12);
       $1('.set-wsmodal [data-key="ui.stripHover"] [data-v="tooltip"]').click();

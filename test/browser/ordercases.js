@@ -40,7 +40,7 @@
 
   async function first() {
     const { P } = OV;
-    check('the lists that reorder', CB.reorder.lists(), ['strip.left', 'strip.leftfoot', 'strip.right', 'strip.rightfoot', 'tabs.left', 'tabs.right', 'tabs.bottom', 'rail.foot', 'views.tabs', 'views.card', 'header.right', 'header.tools', 'menu', 'ticket.tabs']);
+    check('the lists that reorder', CB.reorder.lists(), ['strip.left', 'strip.leftfoot', 'strip.right', 'strip.rightfoot', 'tabs.left', 'tabs.right', 'tabs.bottom', 'rail.foot', 'views.tabs', 'views.card', 'header.right', 'menu', 'ticket.tabs']);
     const right0 = strip('#rstrip', true);
     check('the right strip starts with at least three icons', right0.length >= 3, true);
     const [a, b, c] = right0;
@@ -196,18 +196,13 @@
     key('ArrowLeft', { altKey: true });
     check('Alt+Left on Message agent moves it back before the menu', [rightNow().slice(-2), kept('header.right')], [['agent', 'more'], ['agent', 'more']]);
     key('ArrowRight', { altKey: true });
-    const TOOLS = '#sbGit > #tbBranch, #sbGit > #tbBase, #sbGit > #tbPull';
-    const toolsNow = () => [...document.querySelectorAll(TOOLS)].filter(seen).sort((x, y) => x.getBoundingClientRect().left - y.getBoundingClientRect().left).map(x => x.id);
-    // the stand-in workspace has no base to compare with: its tools are shown by hand
-    const showTools = () => { for (const id of ['tbChanges', 'tbPull']) $1('#' + id).classList.remove('hidden'); $1('#tbBranch').classList.remove('hidden'); for (const id of ['sbGit', 'cvNav']) $1('#' + id).removeAttribute('data-nobase'); };
-    showTools();
-    const t0 = toolsNow(), lastTool = t0[t0.length - 1], firstTool = t0[0];
-    check('the git tools sit in the status bar with their ids; the change nav is one tool in the Changes pane', [t0, $1('#statusbar').contains($1('#sbGit')), $1('#cvNav').contains($1('#tbNav')) && $1('#cvNav').contains($1('#chgFilter')), $1('#tbNav').contains($1('#chgPrev')) && $1('#tbNav').contains($1('#chgNext'))], [['tbBranch', 'tbBase', 'tbPull'], true, true, true]);
-    dragTo($1('#' + lastTool), $1('#' + firstTool), { axis: 'x' });
-    const t1 = [lastTool, ...t0.slice(0, -1)];
-    check('the last tool dragged first: placed by its id, the markup untouched', [toolsNow(), kept('header.tools').filter(id => t0.includes(id)), $1('#sbGit').hasAttribute('data-ordered'), [...$1('#sbGit').children].map(c => c.id)], [t1, t1, true, ['tbBranch', 'tbBase', 'tbPull']]);
+    // the git tools left the header: the branch is the status bar's one (Compare with is the Changes
+    // head's menu and Pull its count), so no tool order is kept; the change nav is one tool in the pane
+    $1('#tbChanges').classList.remove('hidden');
+    $1('#cvNav').removeAttribute('data-nobase');
+    check('no git tool is ordered by hand: the branch alone in the status bar; the change nav is one tool in the Changes pane', [CB.reorder.lists().includes('header.tools'), [...$1('#sbGit').children].map(c => c.id), $1('#cvNav').contains($1('#tbNav')) && $1('#cvNav').contains($1('#chgFilter')), $1('#tbNav').contains($1('#chgPrev')) && $1('#tbNav').contains($1('#chgNext'))], [false, ['tbBranch'], true, true]);
     $1('#chgNext').click();
-    check('a click on a tool inside the nav is still a click, not a drag', [CB.reorder.dragging(), toolsNow()], [false, t1]);
+    check('a click on a tool inside the nav is still a click, not a drag', CB.reorder.dragging(), false);
 
     // the rail's foot
     const nav = $1('#wsnav');
@@ -256,7 +251,7 @@
     check('no errors on the page', ERRORS, []);
     // the stand-in server starts each load from a clean localStorage: order.html hands the kept orders over the reload
     sessionStorage.setItem('order.kept', JSON.stringify(Object.fromEntries(Object.keys(localStorage).filter(k => k.startsWith('cb.ui.order.')).map(k => [k, localStorage.getItem(k)]))));
-    sessionStorage.setItem('order.want', JSON.stringify({ hright: r1, htools: t1, right: right2, left: left1, foot: foot1, views: views3, menu: g1[big], path: P.a12 }));
+    sessionStorage.setItem('order.want', JSON.stringify({ hright: r1, right: right2, left: left1, foot: foot1, views: views3, menu: g1[big], path: P.a12 }));
   }
 
   async function second() {
@@ -271,20 +266,15 @@
     await until(() => S.pid === 'acme-12' && !CB.shell.tabs.current(), 5000);
     await sleep(200);
     const RIGHT = '#wsheadLine1 .wh-right > button[data-wh]';
-    const TOOLS = '#sbGit > #tbBranch, #sbGit > #tbBase, #sbGit > #tbPull';
-    const toolsNow = () => [...document.querySelectorAll(TOOLS)].filter(seen).sort((x, y) => x.getBoundingClientRect().left - y.getBoundingClientRect().left).map(x => x.id);
     const rightNow = () => [...document.querySelectorAll(RIGHT)].filter(seen).map(x => x.dataset.wh);
-    for (const id of ['tbChanges', 'tbPull']) $1('#' + id).classList.remove('hidden');
-    $1('#tbBranch').classList.remove('hidden');
-    $1('#sbGit').removeAttribute('data-nobase');
-    check('after a reload the header keeps both orders', [rightNow(), toolsNow()], [want.hright, want.htools]);
+    check('after a reload the header keeps its order', rightNow(), want.hright);
     const snap = CB.reorder.snapshot();
     const n = CB.reorder.reset();
-    check('Reset order puts the header back: Message agent then the menu, no tool placed by order', [rightNow().slice(-2), $1('#sbGit').hasAttribute('data-ordered'), $1('#tbBase').style.order], [['agent', 'more'], false, '']);
+    check('Reset order puts the header back: Message agent then the menu', rightNow().slice(-2), ['agent', 'more']);
     check('Reset order forgets every ui.order key', [n >= 7, Object.keys(localStorage).filter(k => k.startsWith('cb.ui.order.'))], [true, []]);
     // a3-42: Reset order can be undone: the orders kept until then come back, on screen too
     CB.reorder.putBack(snap);
-    check('Undo puts every kept order back, the header drawn in it again', [Object.keys(snap).length >= 7, Object.keys(localStorage).filter(k => k.startsWith('cb.ui.order.')).length, rightNow(), toolsNow()], [true, Object.keys(snap).length, want.hright, want.htools]);
+    check('Undo puts every kept order back, the header drawn in it again', [Object.keys(snap).length >= 7, Object.keys(localStorage).filter(k => k.startsWith('cb.ui.order.')).length, rightNow()], [true, Object.keys(snap).length, want.hright]);
     CB.reorder.reset();
     check('and a second Reset order clears them again', [Object.keys(localStorage).filter(k => k.startsWith('cb.ui.order.')), Object.keys(CB.reorder.snapshot())], [[], []]);
     const home = got();

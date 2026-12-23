@@ -44,7 +44,7 @@ func newTestAdds(t *testing.T) (*reviewAdds, *addSteps) {
 	t.Helper()
 	st := &addSteps{calls: make(chan addCall), settled: make(chan string, 16)}
 	ra := newReviewAdds(NewAskspaces(nil))
-	t.Cleanup(func() { ra.stop(); ra.wg.Wait() })
+	t.Cleanup(func() { ra.stop(); ra.jobs.Shutdown(time.Now().Add(10 * time.Second)); ra.wg.Wait() })
 	ask := func(kind, arg string) addReply {
 		c := addCall{kind: kind, arg: arg, reply: make(chan addReply)}
 		select {
@@ -194,7 +194,7 @@ func wantState(t *testing.T, ra *reviewAdds, id string, want ...string) {
 func TestReviewAddFillsInThenStarts(t *testing.T) {
 	ra, st := newTestAdds(t)
 	j, err := ra.add(addRequest{Groups: []addAsk{{addGroup: addGroup{Key: "proj-41", Title: "Export the audit log", URLs: []string{addAPI, addWeb}}}},
-		Start: true, Run: true, Guidance: "mind the migration", Card: "ticket"})
+		Start: true, Run: true, Guidance: "mind the migration", Card: "ticket"}, nil)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -219,7 +219,7 @@ func TestReviewAddFillsInThenStarts(t *testing.T) {
 // no ticket is started under its no-ticket key; GitHub off leaves the PRs unread, not failed.
 func TestReviewAddRequests(t *testing.T) {
 	ra, st := newTestAdds(t)
-	j, _ := ra.add(addRequest{Groups: []addAsk{{addGroup: addGroup{Key: "PROJ-41", URLs: []string{addAPI}}}}})
+	j, _ := ra.add(addRequest{Groups: []addAsk{{addGroup: addGroup{Key: "PROJ-41", URLs: []string{addAPI}}}}}, nil)
 	st.answer(t, "pr", addAPI, addReply{out: "off"})
 	st.settle(t, j.ID)
 	wantState(t, ra, j.ID, "PROJ-41 read | api#301 unread")
@@ -229,7 +229,7 @@ func TestReviewAddRequests(t *testing.T) {
 
 	j, _ = ra.add(addRequest{Start: true, Groups: []addAsk{
 		{addGroup: addGroup{Key: "PROJ-9", URLs: []string{addWeb}}, Request: &addStartReq{Key: "PROJ-1", URLs: []string{addWeb, addLib}}},
-		{addGroup: addGroup{Title: "Fix the widget", URLs: []string{addLib + "0"}}}}})
+		{addGroup: addGroup{Title: "Fix the widget", URLs: []string{addLib + "0"}}}}}, nil)
 	st.answer(t, "pr", addWeb, addReply{rows: []review.ReviewsPR{addRow(addWeb, "w")}})
 	st.answer(t, "open", "PROJ-1", addReply{out: "/ws/review-proj-1"})
 	st.answer(t, "pr", addLib+"0", addReply{rows: []review.ReviewsPR{addRow(addLib+"0", "l")}})
@@ -243,7 +243,7 @@ func TestReviewAddRequests(t *testing.T) {
 // at the link is added as a link: no failure, the start goes on.
 func TestReviewAddFailuresRetry(t *testing.T) {
 	ra, st := newTestAdds(t)
-	j, _ := ra.add(addRequest{Start: true, Run: true, Groups: []addAsk{{addGroup: addGroup{Key: "PROJ-7", URLs: []string{addAPI, addWeb, addLib}}}}})
+	j, _ := ra.add(addRequest{Start: true, Run: true, Groups: []addAsk{{addGroup: addGroup{Key: "PROJ-7", URLs: []string{addAPI, addWeb, addLib}}}}}, nil)
 	st.answer(t, "pr", addAPI, addReply{rows: []review.ReviewsPR{addRow(addAPI, "a")}})
 	st.answer(t, "pr", addWeb, addReply{failure: "GitHub answered 502"})
 	st.answer(t, "pr", addLib, addReply{})
@@ -288,7 +288,7 @@ func TestReviewAddFailuresRetry(t *testing.T) {
 func TestReviewAddSlack(t *testing.T) {
 	ra, st := newTestAdds(t)
 	const link = "https://example-team.slack.com/archives/C0EXAMPLE1/p1797877508410399"
-	j, _ := ra.add(addRequest{Slack: link})
+	j, _ := ra.add(addRequest{Slack: link}, nil)
 	if j.Slack == nil || j.Slack.State != addReading || len(j.Cards) != 0 {
 		t.Fatalf("the add as it starts: %+v", j)
 	}
@@ -306,14 +306,14 @@ func TestReviewAddSlack(t *testing.T) {
 		t.Errorf("the Slack read: %+v", got)
 	}
 
-	j, _ = ra.add(addRequest{Slack: link + "1"})
+	j, _ = ra.add(addRequest{Slack: link + "1"}, nil)
 	st.answer(t, "slack", link+"1", addReply{err: &review.SlackFailure{Code: http.StatusUnprocessableEntity, Err: errors.New("the message links no pull request on GitHub")}})
 	st.settle(t, j.ID)
 	if got := ra.list()[1].Slack; got.State != addEmpty || got.Error != "No PRs in that thread" {
 		t.Errorf("a thread with no PR: %+v", got)
 	}
 
-	j, _ = ra.add(addRequest{Slack: link + "2"})
+	j, _ = ra.add(addRequest{Slack: link + "2"}, nil)
 	st.answer(t, "slack", link+"2", addReply{err: &review.SlackFailure{Code: http.StatusFailedDependency, Err: errors.New("signed out"), MCPServer: "claude.ai Slack", MCPStatus: "needs-auth"}})
 	st.settle(t, j.ID)
 	if got := ra.list()[2].Slack; got.State != addFailed || got.Error != "signed out" || got.MCP["server"] != "claude.ai Slack" {
@@ -333,7 +333,7 @@ func TestReviewAddSlack(t *testing.T) {
 func TestReviewAddSlackReadByThePage(t *testing.T) {
 	ra, st := newTestAdds(t)
 	const link = "https://example-team.slack.com/archives/C0EXAMPLE1/p1797877508410399"
-	j, _ := ra.add(addRequest{Slack: link, React: true, Groups: []addAsk{{addGroup: addGroup{Key: "PROJ-1", URLs: []string{addAPI}}}}})
+	j, _ := ra.add(addRequest{Slack: link, React: true, Groups: []addAsk{{addGroup: addGroup{Key: "PROJ-1", URLs: []string{addAPI}}}}}, nil)
 	react, read := st.both(t, [2]string{"react", link}, [2]string{"pr", addAPI})
 	react.reply <- addReply{}
 	read.reply <- addReply{rows: []review.ReviewsPR{addRow(addAPI, "a")}}
@@ -349,30 +349,30 @@ func TestReviewAddSlackReadByThePage(t *testing.T) {
 // adds nothing and is not kept.
 func TestReviewAddJoins(t *testing.T) {
 	ra, st := newTestAdds(t)
-	first, _ := ra.add(addRequest{Groups: []addAsk{{addGroup: addGroup{Key: "PROJ-1", URLs: []string{addAPI}}}}})
+	first, _ := ra.add(addRequest{Groups: []addAsk{{addGroup: addGroup{Key: "PROJ-1", URLs: []string{addAPI}}}}}, nil)
 	read := st.next(t, "pr", addAPI)
-	second, err := ra.add(addRequest{Groups: []addAsk{{addGroup: addGroup{Key: "PROJ-2", URLs: []string{"https://github.com/ACME/api/pull/301", addWeb}}}}})
+	second, err := ra.add(addRequest{Groups: []addAsk{{addGroup: addGroup{Key: "PROJ-2", URLs: []string{"https://github.com/ACME/api/pull/301", addWeb}}}}}, nil)
 	if err != nil {
 		t.Fatal(err)
 	}
 	if len(second.Cards) != 1 || len(second.Cards[0].PRs) != 1 || second.Cards[0].PRs[0].URL != addWeb || len(second.Joined) != 1 {
 		t.Errorf("the second add: %+v joined %q", second.Cards, second.Joined)
 	}
-	third, _ := ra.add(addRequest{Groups: []addAsk{{addGroup: addGroup{URLs: []string{addAPI}}}}})
+	third, _ := ra.add(addRequest{Groups: []addAsk{{addGroup: addGroup{URLs: []string{addAPI}}}}}, nil)
 	if len(third.Cards) != 0 || !reflect.DeepEqual(third.Joined, []string{addAPI}) || len(ra.list()) != 2 {
 		t.Errorf("an add of a held PR alone: %+v, %d kept", third, len(ra.list()))
 	}
 	read.reply <- addReply{rows: []review.ReviewsPR{addRow(addAPI, "a")}}
 	st.answer(t, "pr", addWeb, addReply{})
 	st.settle(t, first.ID, second.ID)
-	again, _ := ra.add(addRequest{Start: true, Groups: []addAsk{{addGroup: addGroup{Key: "PROJ-1", URLs: []string{addAPI}}}}})
+	again, _ := ra.add(addRequest{Start: true, Groups: []addAsk{{addGroup: addGroup{Key: "PROJ-1", URLs: []string{addAPI}}}}}, nil)
 	if len(again.Cards) != 1 || len(again.Joined) != 0 {
 		t.Errorf("a PR an add read and left be is added again, to start it: %+v joined %q", again.Cards, again.Joined)
 	}
 	st.answer(t, "pr", addAPI, addReply{rows: []review.ReviewsPR{addRow(addAPI, "a")}})
 	st.next(t, "open", "PROJ-1").reply <- addReply{err: errors.New("no clone")}
 	st.settle(t, again.ID)
-	if j, _ := ra.add(addRequest{Groups: []addAsk{{addGroup: addGroup{URLs: []string{addAPI}}}}}); len(j.Cards) != 0 || len(j.Joined) != 1 {
+	if j, _ := ra.add(addRequest{Groups: []addAsk{{addGroup: addGroup{URLs: []string{addAPI}}}}}, nil); len(j.Cards) != 0 || len(j.Joined) != 1 {
 		t.Errorf("a PR whose start failed joins its card: %+v joined %q", j.Cards, j.Joined)
 	}
 }
@@ -381,7 +381,7 @@ func TestReviewAddJoins(t *testing.T) {
 // took onto the board folded.
 func TestReviewAddForget(t *testing.T) {
 	ra, st := newTestAdds(t)
-	j, _ := ra.add(addRequest{Groups: []addAsk{{addGroup: addGroup{Key: "PROJ-1", URLs: []string{addAPI}}}, {addGroup: addGroup{Key: "PROJ-2", URLs: []string{addWeb}}}}})
+	j, _ := ra.add(addRequest{Groups: []addAsk{{addGroup: addGroup{Key: "PROJ-1", URLs: []string{addAPI}}}, {addGroup: addGroup{Key: "PROJ-2", URLs: []string{addWeb}}}}}, nil)
 	read := st.next(t, "pr", addAPI)
 	zero, one := 0, 1
 	if _, err := ra.forget(addTarget{ID: j.ID, Card: &zero}); err != nil {
@@ -446,8 +446,8 @@ func TestReviewAddOpensTheReviewSpace(t *testing.T) {
 	ra.settled = func(id string) { settled <- id }
 	ra.readPRs = func(context.Context, []string) ([]review.ReviewsPR, string, bool) { return nil, "", false }
 	ra.listURLs = func(string, string) []string { return nil }
-	t.Cleanup(func() { ra.stop(); ra.wg.Wait() })
-	j, err := ra.add(addRequest{Start: true, Groups: []addAsk{{addGroup: addGroup{Key: "ABC-12", URLs: []string{f.Link7, f.Link12}}}}})
+	t.Cleanup(func() { ra.stop(); ra.jobs.Shutdown(time.Now().Add(10 * time.Second)); ra.wg.Wait() })
+	j, err := ra.add(addRequest{Start: true, Groups: []addAsk{{addGroup: addGroup{Key: "ABC-12", URLs: []string{f.Link7, f.Link12}}}}}, nil)
 	if err != nil {
 		t.Fatal(err)
 	}

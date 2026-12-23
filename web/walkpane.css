@@ -87,7 +87,8 @@
 #wtStatus:empty { display: none; }
 #wtStatus code { font: var(--fs-2xs, 11px) var(--code-font); color: var(--g-d6); }
 .wk #wtStatus .pa-note .ld-spin { margin-right: 6px; vertical-align: -1px; }
-.wk #wtStatus .pa-err .why { max-height: 120px; overflow: auto; white-space: pre-wrap; }
+/* why a run failed is the agent's or Workbench's words, set as the pane's text, not as code */
+.wk #wtStatus .pa-err .why { max-height: 120px; overflow: auto; white-space: pre-wrap; font: 400 var(--fs-sm, 12px)/1.45 var(--ui-font); overflow-wrap: break-word; }
 .wt-run { display: flex; flex-direction: column; min-width: 0; }
 .wt-run-title b { font-weight: 600; }
 .wt-elapsed { font-variant-numeric: tabular-nums; }

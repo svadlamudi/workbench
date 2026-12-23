@@ -1,0 +1,127 @@
+<!doctype html>
+<html><head><meta charset="utf-8"><title>Workbench: Create Workspace as a job, in a browser</title>
+<!-- The browser tests of Create Workspace as a job (design/bg-work/SPEC.md 3.1, the kind
+     space.create; run.mjs runs it in headless Chrome): dashboard.js and its helpers as they are,
+     CB.activity and CB.jobs over a stand-in of the server's activity store (JOBSRV), with stubs of
+     what app.js gives them. GET /api/dashboard answers a conversation of no ticket idle in a terminal;
+     POST /api/sessions/workspace starts its job as createjob.go does (202 {job}, the same
+     conversation's joining, a refusal when JOBSRV.refuse says so; jobsrvstub.js), and the cases move
+     the job on (JOBSRV.step, .end). A tab opened after it (?tab) is the same page in an iframe, whose store,
+     server and board data are the top page's. createwscases.js writes its findings as JSON into #out. -->
+<link rel="stylesheet" href="../../web/app.css">
+<link rel="stylesheet" href="../../web/shell.css">
+<link rel="stylesheet" href="../../web/dashboard.css">
+<link rel="stylesheet" href="../../web/modal.css">
+<style>
+  #host { width: 1400px; height: 760px; display: flex; flex-direction: column; }
+  #host > #dash { flex: 1; }
+  .hidden { display: none !important; }
+</style>
+</head><body>
+<div id="host"><div id="dash" class="hidden"></div></div>
+<div id="menu" class="hidden"></div><div id="toast" class="hidden"></div><div id="modalBack" class="modal-back hidden"></div>
+<pre id="out">pending</pre>
+<script>
+'use strict';
+window.ERRORS = [];
+addEventListener('error', e => ERRORS.push(String(e.error && e.error.stack || e.message)));
+addEventListener('unhandledrejection', e => ERRORS.push(String(e.reason && e.reason.stack || e.reason)));
+window.requestAnimationFrame = cb => setTimeout(() => cb(performance.now()), 16);
+window.cancelAnimationFrame = id => clearTimeout(id);
+window.ResizeObserver = class { observe() {} unobserve() {} disconnect() {} };
+
+const TOP = window.top;
+const $ = (s, el = document) => el.querySelector(s);
+const esc = s => String(s).replace(/[&<>"]/g, c => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;' }[c]));
+const mem = TOP === window ? (window.CW_MEM = new Map()) : TOP.CW_MEM;
+const store = { get(k, d) { return mem.has(k) ? mem.get(k) : d; }, set(k, v) { mem.set(k, JSON.parse(JSON.stringify(v))); } };
+const S = { projects: [] };
+window.TOASTS = [];
+function toast(m) { TOASTS.push(m); }
+function toastAction(m) { TOASTS.push(m); }
+function showMenu() {}
+function hideMenu() {}
+function closeHelp() {}
+const ownsKeys = el => !!(el && el.closest && el.closest('[data-own-keys]'));
+const inRightPanel = () => false;
+// OPENED: what a press opened, a workspace (CB.ws.open) or a terminal (CB.term.show); COPIED: what
+// was put on the clipboard
+window.OPENED = [];
+window.COPIED = [];
+Object.defineProperty(navigator, 'clipboard', { configurable: true, value: { writeText: async text => { COPIED.push(text); } } });
+window.CB = {
+  emit(n, d) { document.dispatchEvent(new CustomEvent('cb:' + n, { detail: d })); },
+  on(n, fn) { const h = e => fn(e.detail); document.addEventListener('cb:' + n, h); return () => document.removeEventListener('cb:' + n, h); },
+  chords: [], help: [],
+  inventory: { get: () => null, all: () => [] },
+  ws: { open: (path) => OPENED.push(['workspace', path]) },
+  term: { show: (name, o = {}) => OPENED.push(['terminal', name, o.workspace || '']), size: () => ({ cols: 120, rows: 32 }) },
+};
+
+const ago = min => new Date(Date.now() - min * 60000).toISOString();
+// the conversation of no ticket: a claude idle at its turn in Workbench's terminal scratch-1, in api
+window.SID = 'c0ffee00-0000-4000-8000-000000000001';
+window.SID2 = 'c0ffee00-0000-4000-8000-000000000002';
+const conversation = (id, tmux, title) => ({ id, agent: 'claude', state: 'idle', detail: 'your turn', since: ago(9), lastActive: ago(9), cwd: '/home/you/code/api',
+  tmux: { session: tmux }, transcript: { title } });
+window.DASHBOARD = TOP === window ? {
+  generatedAt: ago(0), refreshEvery: 0, epics: [], untracked: { checked: ago(2), issues: [] }, todo: { ok: true, checked: ago(2), issues: [] },
+  sessions: [conversation(SID, 'scratch-1', 'Fix the export'), conversation(SID2, 'scratch-2', 'Tidy the copy')],
+  tickets: [],
+} : TOP.DASHBOARD;
+window.DASH_READS = 0;
+async function api(path, params) {
+  if (path === 'dashboard') { DASH_READS++; return JSON.parse(JSON.stringify(DASHBOARD)); }
+  if (path === 'sessions/workspace') return { cwd: '/home/you/code/api', repo: 'api', branch: 'main', repos: ['api', 'web'], prompt: 'Fix the export' };
+  throw new Error('no route ' + path);
+}
+
+const json = (v, status = 200) => new Response(JSON.stringify(v), { status, headers: { 'Content-Type': 'application/json' } });
+window.fetch = async (url, opts = {}) => {
+  const path = String(url).replace(/^\/api\//, '').replace(/\?.*$/, '');
+  if (path === 'sessions/workspace' && opts.method === 'POST') {
+    const body = JSON.parse(opts.body);
+    return JOBSRV.start(body, { name: 'space.create', key: body.ticket || '', text: body.ticket ? `Making ${body.ticket}'s workspace` : 'Making a workspace for a new item',
+      place: { view: 'board', ref: 'session:' + body.id }, join: body.id, stop: true });
+  }
+  if (path === 'settings') return json({ settings: [] });
+  return json({});
+};
+</script>
+<script src="../../web/profile.js"></script>
+<script>
+function read(rel) {
+  const x = new XMLHttpRequest();
+  x.open('GET', new URL(rel, location.href).href, false);
+  x.send();
+  return x.responseText;
+}
+wbprofile.set(JSON.parse(read('../fixtures/profile.json')));
+document.documentElement.dataset.profile = 'fixture';
+</script>
+<script src="../../web/modalutil.js"></script>
+<script src="../../web/modal.js"></script>
+<script src="../../web/confirm.js"></script>
+<script src="../../web/wbutil.js"></script>
+<script src="../../web/motionutil.js"></script>
+<script src="../../web/motion.js"></script>
+<script src="../../web/connutil.js"></script>
+<script src="../../web/paneutil.js"></script>
+<script src="../../web/load.js"></script>
+<script src="../../web/pane.js"></script>
+<script src="../../web/dashutil.js"></script>
+<script src="../../web/reviewutil.js"></script>
+<script src="../../web/steputil.js"></script>
+<script src="../../web/chiputil.js"></script>
+<script src="../../web/wsjumputil.js"></script>
+<script src="../../web/crewutil.js"></script>
+<script src="jobsrvstub.js"></script>
+<script src="jobsshim.js"></script>
+<script src="../../web/activityutil.js"></script>
+<script src="../../web/activity.js"></script>
+<script src="../../web/jobsutil.js"></script>
+<script src="../../web/jobs.js"></script>
+<script src="../../web/dashboard.js"></script>
+<script>if (new URLSearchParams(location.search).has('tab')) { CB.dash.show(); CB.dash.setView('board'); }</script>
+<script>if (!new URLSearchParams(location.search).has('tab')) { const s = document.createElement('script'); s.src = 'createwscases.js'; document.body.appendChild(s); }</script>
+</body></html>

@@ -323,8 +323,9 @@
 
   let openRow = { list: '', id: '' }; // the row open in place: of the outline (its k), the other plans (its name) or the comments (its id)
   const isOpen = (listName, id) => openRow.list === listName && openRow.id === String(id);
-  function threadRows(h) {
-    const p = shownPlan(h), st = h.key && CB.reviews ? CB.reviews.state(spaceOf(h.key)) : null;
+  // threadRows are a plan's comments as rows: the plan shown's, or the one named.
+  function threadRows(h, name = '') {
+    const p = name ? { name } : shownPlan(h), st = h.key && CB.reviews ? CB.reviews.state(spaceOf(h.key)) : null;
     return p ? U.threadsOf(list(st && st.comments).filter(c => R.isDoc(c)), h.key, p.name, { resolved: true }) : [];
   }
   const threadActs = r => (r.st === 'draft' ? [['edit', 'Edit', 'E'], ['delete', 'Discard', '']] : r.st === 'ok' ? [['reopen', 'Reopen', '']] : [['edit', 'Edit', 'E'], ['resolve', 'Resolve', '']]);
@@ -615,7 +616,8 @@
     const h = here(), cur = shownPlan(h);
     showMenu(anchor, (plansHere() || []).map(p => ({
       html: `<span class="mcheck">${cur && p.name === cur.name ? '✓' : ''}</span><span>${esc(p.name)}</span><span class="msub">${p.brief ? 'brief · ' : p.research ? 'research · ' : ''}${esc(P.when(p.modified))}`
-        + `${(dc.counts().byName.get(p.name) || {}).open ? ` · ${esc(plural(dc.counts().byName.get(p.name).open, 'comment'))}` : ''}</span>`,
+        // counted as its Comments tab counts them, the outdated included (Z6-30)
+        + `${U.openThreads(threadRows(h, p.name)) ? ` · ${esc(plural(U.openThreads(threadRows(h, p.name)), 'comment'))}` : ''}</span>`,
       title: tilde(p.path),
       action: () => choose(p.name),
     })));
@@ -1072,11 +1074,10 @@
     }
 
     // failedToast says the answers did not get through, with the way to answer by hand: the agent's
-    // terminal, where the picker or the prompt is (the app's failure toast, CB.toast)
+    // terminal, where the picker or the prompt is (CB.notify.fail)
     function failedToast(item, text) {
       const open = () => { if (CB.crew && CB.crew.openTerminal) CB.crew.openTerminal(item.path); };
-      if (CB.toast) CB.toast(text, { tone: 'error', actions: [{ label: 'Open agent terminal', title: 'Shows the agent\'s terminal, to answer there', run: open }] });
-      else if (typeof toastAction === 'function') toastAction(text, 'Open agent terminal', open, 12000);
+      CB.notify.fail({ key: item.key || '', place: { view: 'plan' }, text, go: { label: 'Open agent terminal', run: open } });
     }
 
     async function send(item) {

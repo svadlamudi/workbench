@@ -166,11 +166,15 @@ type taskspaceLocal struct {
 	bodies []map[string]any
 	code   int
 	item   tickets.LocalItem
+	gate   chan struct{} // when set, each call waits for it
 }
 
 func (l *taskspaceLocal) serve(w http.ResponseWriter, r *http.Request) {
 	var body map[string]any
 	_ = json.NewDecoder(r.Body).Decode(&body)
+	if l.gate != nil {
+		<-l.gate
+	}
 	l.mu.Lock()
 	defer l.mu.Unlock()
 	l.bodies = append(l.bodies, body)

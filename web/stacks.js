@@ -613,7 +613,7 @@
     const w = here(), d = w && stackOf(w.parent).data;
     if (!d) return;
     const r = await request('stacks/check', { root: d.root, groups: [id] }), job = r.json && r.json.job;
-    if (!job) { toast(`Cannot check ${id}: ${said(r)}`); return; }
+    if (!job) { CB.notify.fail({ text: `Cannot check ${id}: ${said(r)}` }); return; }
     if (r.status === 409) toast('The stack is being checked already: following that check');
     followCheck(w.parent, job);
     if (shown()) render();
@@ -747,6 +747,33 @@
 
   // ---- Split Off
 
+  // resultOf is a job record's result: a split's answer as POST /api/stacks/split gave it before it
+  // was a job
+  const resultOf = r => (r && r.job && r.job.result && typeof r.job.result === 'object' ? r.job.result : {});
+
+  // openSplit is a split's Open: the new workspace, its way back leading to the one it was split from
+  function openSplit(o) {
+    const cameFrom = has(CB.ws, 'current') ? CB.ws.current() : '';
+    if (cameFrom && o.path && CB.shell && CB.shell.tabs && has(CB.shell.tabs, 'openedFrom')) CB.shell.tabs.openedFrom(cameFrom, o.path);
+    if (has(CB.ws, 'openTicket') && o.key) CB.ws.openTicket(o.key, o.path || undefined);
+  }
+
+  // afterSplit reads again what a split that ended changed, its dialog open or not: the projects and
+  // its stack, this tab back on the ticket's space if it showed the group. What it could not finish
+  // after the move is its record's also (stacksplitjob.go splitCaveat), on its own row and dialog.
+  // Nothing opens by itself (bg-work 3.1).
+  async function afterSplit(r) {
+    const o = U.splitOutcome({ ok: r.state === 'done', status: r.state === 'done' ? 200 : 502, json: resultOf(r) });
+    if (r.state !== 'done' && !o.moved.length) return;
+    const w = here(), parent = w && stackOf(w.parent) ? w.parent : '';
+    if (r.state === 'done' && w && w.group && r.place && r.place.ref === `${w.parent}-stack/${w.group}` && has(CB.ws, 'setStack')) CB.ws.setStack('');
+    if (typeof loadProjects === 'function') await loadProjects().catch(() => {});
+    for (const [p, st] of stacks) if (st) { st.at = 0; if (p === parent || st.data) load(p, true); }
+  }
+  document.addEventListener('cb:activity', e => {
+    for (const r of (e.detail && e.detail.ended) || []) if (r && r.kind === 'job' && r.job && r.job.name === 'stack.split') afterSplit(r);
+  });
+
   // splitDialog asks where a group of the stack splits off to and splits it (POST /api/stacks/split):
   // an existing ticket (the ledger's and Jira's, the branch's other key suggested), a new Jira issue
   // in the parent's project (created by the server first) or a new no-ticket item, its key suggested
@@ -777,7 +804,7 @@
     m.setAttribute('aria-labelledby', 'skSplitHead');
     m.innerHTML = `<div class="form"><h2 id="skSplitHead">Split off ${h(g.id)}</h2>
       <div class="dc-title">${h(U.titleOf(g))} · ${h(list(g.repos).map(r => r.repo).join(', '))} · from ${h(data.key)}'s stack</div>
-      <div class="dn-mode" role="radiogroup" aria-label="What the group splits off to">${sides.map(([s, label, tip]) => `<button type="button" role="radio" data-mode="${s}" title="${h(tip)}">${label}</button>`).join('')}</div>
+      <div class="sk-io"><div class="dn-mode" role="radiogroup" aria-label="What the group splits off to">${sides.map(([s, label, tip]) => `<button type="button" role="radio" data-mode="${s}" title="${h(tip)}">${label}</button>`).join('')}</div>
       <div class="dn-part" data-part="link">
         <label for="skFind">Ticket</label><input id="skFind" class="sk-find" spellcheck="false" autocomplete="off" placeholder="Search your tickets${jiraOn() ? ' and Jira' : ''}, or type a key">
         <div class="sk-hits" role="listbox" aria-label="Tickets found"></div>
@@ -792,7 +819,7 @@
       </div>
       <div class="dn-hint sk-plan"></div>
       <div class="as-status hidden" aria-live="polite">${SPIN}<span class="sk-status-text"></span></div>
-      <div class="err" role="alert"></div>
+      <div class="err" role="alert"></div></div>
       <div class="row-btns"><button type="button" class="btn cancel">Cancel</button><button type="button" class="btn primary ok">Split off</button></div></div>`;
     document.body.appendChild(m);
     back.classList.remove('hidden');
@@ -870,45 +897,38 @@
       }, SEARCH_WAIT);
     }
 
-    // split sends the split; a Jira issue created on the way stays the target of a retry.
+    // split sends the split. A refusal stays in the form (a Jira issue created on the way stays the
+    // target of the next press); a split that checks out is a job (stack.split), and the dialog becomes
+    // its view (CB.jobs.watch, bg-work 3.1): its line, Run in background, then how it ended with Open
+    // workspace, or Try again. What a split changes is read again once it ends (afterSplit).
     async function split() {
       const t = target();
       if (busy || U.splitCheck(t)) return;
       busy = true;
+      // pressed, it holds the top it stands at (modal.js keepTop): neither its Checking… line nor the
+      // job's view that follows moves it
+      m.setAttribute('data-wm-keep-top', '');
       err.textContent = '';
       update();
-      say(mode === 'jira' ? `Creating the issue in ${t.project.trim()}, then moving the repos…` : `Moving the repos to ${t.key.trim()}…`);
-      const o = U.splitOutcome(await request('stacks/split', U.splitBody(data.parent, g.id, { ...t, force })));
+      say(mode === 'jira' ? `Creating the issue in ${t.project.trim()}…` : `Checking ${g.id}…`);
+      const r = await request('stacks/split', U.splitBody(data.parent, g.id, { ...t, force }));
       busy = false;
       say('');
-      if (!o.ok) {
-        const was = mode, created = mode === 'jira' && o.created && o.key ? o.key : '';
-        if (created) { mode = 'link'; picked = { key: created, title: t.summary }; find.value = created; }
-        if (mode === 'jira' && o.jiraOff) { jiraOff = o.error; mode = g.keyHint ? 'link' : 'nt'; }
-        force = o.busy.length > 0;
-        err.textContent = force ? `Still in use: ${o.busy.join(', ')}. End them and split?` : mode !== was && jiraOff ? `New Jira issue is off: ${jiraOff}` : U.failText(o, was);
-        update();
-        if (o.moved.length) { // worktrees moved before the failure: the projects and the stack changed
-          stackOf(data.parent).at = 0;
-          if (typeof loadProjects === 'function') loadProjects().catch(() => {});
-          load(data.parent, true);
-        }
+      const job = r.status === 202 && r.json && r.json.job;
+      if (job && CB.jobs) {
+        CB.jobs.started(job);
+        const body = document.createElement('div');
+        $('.sk-io', m).replaceWith(body);
+        CB.jobs.watch(m, job, { close, body, base: `Split off ${g.id}`, open: rec => openSplit(U.splitOutcome({ ok: true, json: resultOf(rec) })) });
         return;
       }
-      close();
-      const wasShown = here() && here().parent === data.parent && here().group === g.id;
-      if (wasShown && has(CB.ws, 'setStack')) CB.ws.setStack('');
-      // what the split could not finish is said as a failure, after the news that it split
-      const said = U.splitToast(o, g.id);
-      toast(said.text, said.error ? 10000 : 3000, said.error ? { tone: 'error', title: said.title } : {});
-      stackOf(data.parent).at = 0;
-      if (typeof loadProjects === 'function') await loadProjects().catch(() => {});
-      await load(data.parent, true); // the last group gone, a 404: the tab goes
-      // the new workspace's way back leads to the one it was split off from
-      const cameFrom = has(CB.ws, 'current') ? CB.ws.current() : '';
-      if (cameFrom && o.path && CB.shell && CB.shell.tabs && has(CB.shell.tabs, 'openedFrom')) CB.shell.tabs.openedFrom(cameFrom, o.path);
-      if (has(CB.ws, 'openTicket') && o.key) CB.ws.openTicket(o.key, o.path || undefined);
-      follow();
+      const o = U.splitOutcome(r);
+      const was = mode, created = mode === 'jira' && o.created && o.key ? o.key : '';
+      if (created) { mode = 'link'; picked = { key: created, title: t.summary }; find.value = created; }
+      if (mode === 'jira' && o.jiraOff) { jiraOff = o.error; mode = g.keyHint ? 'link' : 'nt'; }
+      force = o.busy.length > 0;
+      err.textContent = force ? `Still in use: ${o.busy.join(', ')}. End them and split?` : mode !== was && jiraOff ? `New Jira issue is off: ${jiraOff}` : U.failText(o, was);
+      update();
     }
 
     back.onclick = dismiss;
@@ -1012,4 +1032,6 @@
     run: toggle,
   });
   CB.help.push([U.SHORTCUT, 'Show / hide the Stacks tab: the groups of the ticket\'s stack and where each is at (focuses a shown one first)']);
+  // a build check's record (internal/tickets/stackcheckjob.go) opens here, where its strip is drawn
+  if (CB.jobs && CB.jobs.pane) CB.jobs.pane('stack.check', 'stacks', { line: '.sk-check .bk-prog-line' });
 })();

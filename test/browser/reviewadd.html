@@ -36,13 +36,12 @@ const $ = (s, el = document) => el.querySelector(s);
 const esc = s => String(s).replace(/[&<>"]/g, c => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;' }[c]));
 // the store is the browser's: every tab's (iframe's) the top page's
 const mem = window.top === window ? (window.ADD_MEM = new Map()) : window.top.ADD_MEM;
-const store = { get(k, d) { return mem.has(k) ? mem.get(k) : d; }, set(k, v) { mem.set(k, JSON.parse(JSON.stringify(v))); } };
+// a set tells the other tabs, as localStorage's storage event does, under app.js's cb. prefix
+const otherTabs = () => [window.top, ...[...window.top.document.querySelectorAll('iframe')].map(f => f.contentWindow)].filter(w => w && w !== window);
+const store = { get(k, d) { return mem.has(k) ? mem.get(k) : d; }, set(k, v) { mem.set(k, JSON.parse(JSON.stringify(v))); for (const w of otherTabs()) w.dispatchEvent(new StorageEvent('storage', { key: 'cb.' + k })); } };
 const S = { projects: [] };
 window.TOASTS = [];
 function toast(m) { TOASTS.push(m); }
-// a toast with an action (app.js's toastAction): its words in TOASTS, its action in TOAST_ACTS
-window.TOAST_ACTS = [];
-function toastAction(m, label, run) { TOASTS.push(m); TOAST_ACTS.push({ label, run }); }
 function showMenu() {}
 function hideMenu() {}
 const ownsKeys = el => !!(el && el.closest && el.closest('[data-own-keys]'));
@@ -103,7 +102,8 @@ api.SAME = Object.freeze({ same: true });
 window.TAGGED = [];
 window.fetch = async (url, opts = {}) => {
   const path = String(url);
-  if (path.startsWith('/api/reviews/adds')) { if (opts.method) POSTS.push({ path, body: JSON.parse(opts.body || '{}') }); else ADD_READS++; return window.top.ADDSRV.handle(path, opts); }
+  // HOLD_ADDS, while set, holds this tab's reads of the adds until it resolves
+  if (path.startsWith('/api/reviews/adds')) { if (opts.method) POSTS.push({ path, body: JSON.parse(opts.body || '{}') }); else { ADD_READS++; if (window.HOLD_ADDS) await window.HOLD_ADDS; } return window.top.ADDSRV.handle(path, opts); }
   if (path === '/api/askspaces' && !opts.method) { SPACE_READS++; if (window.top.SPACES_GATE) await window.top.SPACES_GATE; return json(MARKS); }
   if (!opts.method) return json({}); // what else the scripts read (dashutil's translit.json)
   const body = JSON.parse(opts.body || '{}');
@@ -127,6 +127,7 @@ window.CB = {
   actions: { copyText: async (text, what) => { COPIES.push([text, what]); } },
 };
 </script>
+<script src="notifystub.js"></script>
 <!-- The profile the scripts read (web/profile.js): the example's, GitHub on -->
 <script src="../../web/profile.js"></script>
 <script>
@@ -153,6 +154,11 @@ document.documentElement.dataset.profile = 'fixture';
 <script src="../../web/dashboard.js"></script>
 <script src="../../web/reviewsutil.js"></script>
 <script src="../../web/reviewboardutil.js"></script>
+<script src="jobsshim.js"></script>
+<script src="../../web/activityutil.js"></script>
+<script src="../../web/activity.js"></script>
+<script src="../../web/jobsutil.js"></script>
+<script src="../../web/jobs.js"></script>
 <script src="../../web/reviewboard.js"></script>
 <script src="upon.js"></script>
 <script>

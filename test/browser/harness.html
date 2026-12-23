@@ -143,6 +143,8 @@ CB.reviews = {
     ta.addEventListener('keydown', e => { if (e.key === 'Escape') { e.preventDefault(); onCancel(); } });
     return el;
   },
+  // the Undo of a box closed with text typed in it, as review.js's discardedComment raises it
+  discardedComment: reopen => CB.notify.undo({ text: 'Closed the comment you were writing', undone: 'The comment is back as you left it', undo: reopen }),
   cardOf(c) {
     const el = document.createElement('div');
     el.className = `cb-cm cb-cm-${c.status}`;
@@ -219,6 +221,7 @@ window.fetch = async (url, opts = {}) => {
   return answer('', 200);
 };
 </script>
+<script src="notifystub.js"></script>
 <!-- The profile the util scripts read (web/profile.js): the example's, as GET /api/profile answers it -->
 <script src="../../web/motionutil.js"></script>
 <script src="../../web/motion.js"></script>

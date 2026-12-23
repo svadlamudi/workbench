@@ -1,0 +1,26 @@
+<!doctype html>
+<html lang="en"><head><meta charset="utf-8"><title>Workbench: the status bar in a review space, in a browser</title>
+<!-- The browser test of the status bar in a review space (run.mjs runs it in headless Chrome, and
+     again in 412px and 380px frames): web/index.html's own head, markup and scripts as the app ships
+     them, on overviewstub.js's stand-in server with wsscopesstub.js's three review spaces.
+     statusbarspacecases.js writes its findings as JSON into #out. -->
+<base href="../../web/">
+<script src="../test/browser/overviewstub.js"></script>
+<script src="../test/browser/wsscopesstub.js"></script>
+<script src="../test/browser/narrow.js"></script>
+<script>
+// INDEX is web/index.html as the app ships it, its web fonts left out: the page reaches no network.
+window.INDEX = (() => {
+  const x = new XMLHttpRequest();
+  x.open('GET', 'index.html', false);
+  x.send();
+  return x.responseText.replace(/<link[^>]*fonts\.(googleapis|gstatic)\.com[^>]*>\n?/g, '');
+})();
+const part = tag => INDEX.slice(INDEX.indexOf(`<${tag}>`) + tag.length + 2, INDEX.indexOf(`</${tag}>`));
+document.write(part('head'));
+</script>
+</head><body>
+<script>document.write(part('body'));</script>
+<pre id="out">pending</pre>
+<script src="../test/browser/statusbarspacecases.js"></script>
+</body></html>

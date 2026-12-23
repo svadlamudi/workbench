@@ -22,6 +22,7 @@ import (
 	"sync"
 	"time"
 
+	"github.com/svadlamudi/workbench/internal/activity"
 	boardpkg "github.com/svadlamudi/workbench/internal/board"
 	"github.com/svadlamudi/workbench/internal/config"
 	"github.com/svadlamudi/workbench/internal/fsx"
@@ -132,6 +133,9 @@ func registerTickets(s *serverpkg.Server, mux *http.ServeMux) {
 	}
 	o := newTicketOps(s)
 	tickettool.TicketsBySrv.Store(s, o)
+	o.jobs = activity.JobsOf(s)
+	o.jobs.Kind(createJobName, o.createKind())
+	o.jobs.Kind(cleanupJobName, o.cleanupKind())
 	mux.HandleFunc("POST /api/dashboard/refresh", o.Handle(o.handleRefresh))
 	mux.HandleFunc("POST /api/tickets/clean", o.Handle(o.NeedsTool(o.handleClean)))
 	mux.HandleFunc("POST /api/tickets/cleanup", o.Handle(o.NeedsTool(o.handleCleanup)))
@@ -165,6 +169,7 @@ type TicketOps struct {
 	Merges  *github.MergeNotes                                                         `json:"-"` // what the refresh keeps of the merged tickets' issues (ticketmerge.go)
 	reviews *github.MergeNotes                                                         // likewise of the issues of the tickets in review (ticketreview.go)
 	devEnv  *devEnvOps                                                                 // the dev env's lock and its queue, and the notices about it
+	jobs    *activity.Jobs                                                             // the server's job runner: Create Workspace runs on it (createjob.go)
 	within  func(context.Context, time.Duration) (context.Context, context.CancelFunc) // a refresh's deadlines (deadline); nil: the clock's
 
 	refresh  *TicketRefresh

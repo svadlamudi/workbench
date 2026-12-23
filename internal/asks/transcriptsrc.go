@@ -33,7 +33,7 @@ type parsedAsk struct {
 	ask  *transcript.PendingAsk
 }
 
-var transcriptSources sync.Map // *serverpkg.Server -> *transcriptAsks
+var transcriptSources serverpkg.PerServer // *serverpkg.Server -> *transcriptAsks
 
 func init() {
 	Sources = append(Sources, func(s *serverpkg.Server) []Ask {

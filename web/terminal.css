@@ -31,16 +31,15 @@
 .term-empty b { color: var(--text); font-weight: 500; }
 .term-empty-btns { display: flex; align-items: center; justify-content: center; flex-wrap: wrap; gap: 8px; }
 
-/* Closing a tab (askClose) and ending sessions (askEnd) */
-.term-close .form .tc-check, .term-end .form .tc-check { display: flex; align-items: flex-start; gap: 8px; color: var(--text); font-size: var(--fs-base, 13px); cursor: pointer; }
-.term-close .form .tc-check input, .term-end .form .tc-check input { flex: none; width: 14px; height: 14px; margin: 2px 0 0; padding: 0; accent-color: var(--accent); }
+/* Ending several sessions (askEnd) */
+.term-end .form .tc-check { display: flex; align-items: flex-start; gap: 8px; color: var(--text); font-size: var(--fs-base, 13px); cursor: pointer; }
+.term-end .form .tc-check input { flex: none; width: 14px; height: 14px; margin: 2px 0 0; padding: 0; accent-color: var(--accent); }
 .tc-note { display: block; color: var(--text-dimmer); font-size: var(--fs-sm, 12px); }
 .tc-state { color: var(--text-dim); font-size: var(--fs-sm, 12px); margin-left: 8px; }
 .tc-state.tc-warn { color: var(--warn); }
 .tc-list { display: grid; gap: 8px; max-height: 50vh; overflow: auto; }
 .tc-sel { font-size: var(--fs-sm, 12px); color: var(--text-dimmer); }
 .tc-sel button { color: var(--accent); background: none; border: 0; padding: 0; cursor: pointer; font-size: var(--fs-sm, 12px); }
-.term-end .err, .term-close .err { white-space: pre-line; }
 .term-end .btn.danger { background: transparent; border-color: color-mix(in srgb, var(--fail) 55%, transparent); color: var(--fail-text); }
 .term-end .btn.danger:hover { background: color-mix(in srgb, var(--overlay) 8%, transparent); border-color: var(--fail); }
 .term-end .btn.danger:disabled { opacity: .5; }

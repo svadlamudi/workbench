@@ -100,6 +100,7 @@ test('an outcome sums up what went, and what stayed with why, each kind one item
 test('a row\'s plan and outcome list what else of the ticket goes, or stays and why', () => {
   const dry = [{ cmd: 'tix clean PROJ-1 --dry-run', exitCode: 0, output: 'PROJ-1 clean would:\n  nothing to remove' }];
   const line = { key: 'PROJ-1', ok: true, steps: dry, sessions: ['PROJ-1-1'], markDone: false, belongings: BELONGINGS.filter(b => b.kind !== 'jobs') };
+  assert.strictEqual(cleanupPlan(ticket('PROJ-1', 'done'), line).tool, 0, 'the tool\'s "nothing to remove" is words, not a line of its list');
   assert.strictEqual(cleanupPlan(ticket('PROJ-1', 'done'), line).goes, 'nothing to remove\nkills PROJ-1-1\n' +
     'keeps a claude outside its terminals: claude (pid 42) works on PROJ-1 outside Workbench, in ~/ws/PROJ-1 (Workbench never ends it: end it where it runs)\n' +
     'ends its hold on the dev lock\nends 1 Agent tab conversation: Why does the API retry?\n' +
@@ -118,7 +119,7 @@ test('a row\'s plan is what the dry run lists and the terminals killed, then whe
   const dry = (key, lines) => [{ cmd: `tix clean ${key} --dry-run`, exitCode: 0, output: [`${key} clean would:`, ...lines].join('\n') }];
   const lines = ['  web: remove ~/ws/PROJ-1/web (wtg delete)', '  web: delete merged branch me/PROJ-1', '  space: remove ~/ws/PROJ-1/ticket-docs: 2 docs'];
   assert.deepStrictEqual(cleanupPlan(ticket('PROJ-1', 'done'), { key: 'PROJ-1', ok: true, steps: dry('PROJ-1', lines), sessions: ['PROJ-1-sh-1', 'PROJ-1-2'], markDone: false }), {
-    ok: true, goes: 'web: remove ~/ws/PROJ-1/web (wtg delete)\nweb: delete merged branch me/PROJ-1\nspace: remove ~/ws/PROJ-1/ticket-docs: 2 docs\nkills PROJ-1-sh-1, PROJ-1-2', then: '',
+    ok: true, goes: 'web: remove ~/ws/PROJ-1/web (wtg delete)\nweb: delete merged branch me/PROJ-1\nspace: remove ~/ws/PROJ-1/ticket-docs: 2 docs\nkills PROJ-1-sh-1, PROJ-1-2', then: '', tool: 3,
   });
   for (const path of ['/Users/Shared/spaces/PROJ-1/web', '/home/build/spaces/PROJ-1/web']) { // the server shows the home directory as ~; a row guesses none
     assert.strictEqual(cleanupPlan(ticket('PROJ-1', 'done'), { key: 'PROJ-1', ok: true, steps: dry('PROJ-1', [`  web: remove ${path} (wtg delete)`]), markDone: false }).goes,
@@ -126,9 +127,9 @@ test('a row\'s plan is what the dry run lists and the terminals killed, then whe
   }
   const staged = ticket('PROJ-2', 'merged', { jira: { status: 'Released' } });
   assert.deepStrictEqual(cleanupPlan(staged, { key: 'PROJ-2', ok: true, steps: dry('PROJ-2', []), sessions: [], markDone: true }),
-    { ok: true, goes: 'nothing to remove', then: 'marks it done' });
+    { ok: true, goes: 'nothing to remove', then: 'marks it done', tool: 0 });
   assert.deepStrictEqual(cleanupPlan(ticket('PROJ-3', 'merged'), { key: 'PROJ-3', ok: true, steps: dry('PROJ-3', ['  web: delete merged branch me/PROJ-3']), markDone: false }),
-    { ok: true, goes: 'web: delete merged branch me/PROJ-3', then: 'stays in Ready to Ship until Jira has it done' });
+    { ok: true, goes: 'web: delete merged branch me/PROJ-3', then: 'stays in Ready to Ship until Jira has it done', tool: 1 });
   assert.deepStrictEqual(cleanupPlan(ticket('PROJ-4', 'done'), { key: 'PROJ-4', ok: false, reason: 'claude in PROJ-4-1 is busy', steps: dry('PROJ-4', []) }),
     { ok: false, goes: 'claude in PROJ-4-1 is busy', then: '' });
   assert.deepStrictEqual(cleanupPlan(ticket('PROJ-5', 'done'), null), { ok: false, goes: 'it cannot be cleaned up now', then: '' });

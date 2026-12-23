@@ -164,7 +164,7 @@ func Joined(calls [][]string) []string {
 // .merge-KEY to merged, those with a .review-KEY to in-review, and stamps every jira_sync checked now, as a Jira read does, unless
 // .jira-fails exists: then it only warns. clean KEY refuses, printing .refuse-KEY, while that exists
 // (its dry run lists the refusal's lines as blocking), fails printing .fail-KEY while that exists,
-// and else has nothing to remove; set fails while .refuse-set exists. While .slow exists, board
+// and else has nothing to remove, or its dry run lists the lines of .plan-KEY; set fails while .refuse-set exists. While .slow exists, board
 // sleeps for the seconds in it once it has done its work, and clean first. A call HoldCLI holds
 // waits, logged, until the test lets it go.
 const StandInCloseOut = `#!/bin/sh
@@ -199,7 +199,8 @@ board)
 clean)
 	if [ -e "$dir/.slow" ]; then sleep "$(cat "$dir/.slow")"; fi
 	if [ "$3" = --dry-run ]; then
-		printf '%s clean would:\n  nothing to remove\n' "$2"
+		printf '%s clean would:\n' "$2"
+		if [ -e "$dir/.plan-$2" ]; then cat "$dir/.plan-$2"; else echo '  nothing to remove'; fi
 		if [ -e "$dir/.refuse-$2" ]; then echo 'but is blocked by:'; sed 1d "$dir/.refuse-$2"; fi
 		exit 0
 	fi

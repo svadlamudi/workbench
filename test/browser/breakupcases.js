@@ -4,11 +4,14 @@
 // tab's head), in a group of its stack not; its dialog lists the changed files in no piece, Suggest
 // Pieces sends the mode, the number and the words and draws the pieces proposed with their groups,
 // branches and bases; files move by selection and the mode changes the bases; Create sends the pieces
-// and closes. Suggest groups' progress strip: one quiet line that opens on its steps, done ones ticked,
-// and what Claude writes, read as the groups it forms (the raw text when it is no answer); Stop cancels
-// the job and keeps the plan; a failure opens it; a
-// job running already is followed; closing the dialog cancels it. It writes {cases: [{label, ok, got,
-// want}], error} into #out.
+// as a job the same dialog then shows (bg-work round 2: a part per group, how it went, Open stack and
+// Done; nothing moves by itself; Open stack goes to the Stacks tab). Suggest groups' progress strip:
+// one quiet line that opens on its steps, done ones ticked, and what Claude writes, read as the groups
+// it forms (the raw text when it is no answer); Stop stops the job and keeps the plan; a failure opens
+// it; a job running already is joined and followed; closing the dialog leaves it going, its line in
+// the Changes pane, which brings the dialog back following it, and the dialog opened again takes the
+// proposal kept. A making held: Run in background, its line, brought back, Stop keeping the group
+// made. It writes {cases: [{label, ok, got, want}], error} into #out.
 (() => {
   const OUT = { cases: [] };
   const check = (label, got, want) => OUT.cases.push({ label, ok: JSON.stringify(got) === JSON.stringify(want), got, want });
@@ -45,6 +48,15 @@
     }).map(c => `${x.tagName.toLowerCase()}.${[...x.classList].join('.')}: ${c}`);
   });
   const neutral = el => !coloured(el).length;
+  // the job a dialog shows (CB.jobs.watch): how it ended, its parts, its buttons
+  const ended = () => (q('.jb-end .jb-t') || {}).textContent || '';
+  const parts = () => qa('.jb-part').map(x => [x.dataset.state, (x.querySelector('.jb-name') || {}).textContent, (x.querySelector('.jb-words') || {}).textContent]);
+  const btns = () => qa('.row-btns button').map(b => b.textContent);
+  // marks are the parts' marks: the turning ring, else the still mark (✓, ✕, or – for one not at work)
+  const marks = () => qa('.jb-part').map(x => (x.querySelector('.ld-spin') ? 'ring' : (x.querySelector('.jb-g') || {}).textContent));
+  const subLine = () => (q('.wm-sub:not(.hidden)') || {}).textContent || '';
+  const stops = () => BREAKUP.calls.filter(c => /^\/api\/activity\/[^/]+\/stop$/.test(c[0])).map(c => c[0].split('/')[3]);
+  const jobLine = () => document.querySelector('#viewChanges .cvp-job .bk-line.ld-job');
   addEventListener('DOMContentLoaded', async () => {
     try {
       const { SPACE, ROOT } = STACK;
@@ -115,10 +127,17 @@
       check('the footer says what will happen', [q('.bk-plan').textContent, q('.ok').textContent, q('.ok').disabled],
         ['Creates 2 groups (G11–G12), each on its own branch off the base, one commit each. The workspace itself stays as it is.', 'Create 2 groups', false]);
 
+      const shownBefore = CB.rp.active(), toasts = document.querySelectorAll('#toast .toast, .nt-pill').length;
       q('.ok').click();
-      await until(() => !dlg());
-      check('Create sends the pieces and closes', BREAKUP.calls[1], ['/api/stacks/breakup', { ws: SPACE, mode: 'separate', pieces: [
+      await until(() => dlg() && dlg().dataset.state === 'done');
+      check('Create sends the pieces', BREAKUP.calls[1], ['/api/stacks/breakup', { ws: SPACE, mode: 'separate', pieces: [
         { title: 'Add the token cache', files: ['api/cache.go', 'api/cache_test.go'] }, { title: 'Wire the UI', files: ['api/store.go', 'web/ui.js', 'web/old.js'] }] }]);
+      check('as a job the same dialog shows: the form gone, how it went, a part per group, Open stack and Done', [!!q('.bk-buckets'), q('h2').textContent, ended(), parts(), btns()],
+        [false, 'Break up changes · ACME-12', 'Made 2 groups', [['done', 'G11', 'Add the token cache'], ['done', 'G12', 'Wire the UI']], ['Open stack', 'Done']]);
+      check('nothing moved by itself: the dialog stays, the right panel as it was, no toast', [!!dlg(), CB.rp.active(), document.querySelectorAll('#toast .toast, .nt-pill').length], [true, shownBefore, toasts]);
+      q('.row-btns [data-act="open"]').click();
+      await until(() => !dlg() && CB.rp.active() === 'stacks');
+      check('Open stack closes it and shows the Stacks tab', [!!dlg(), CB.rp.active()], [false, 'stacks']);
 
       const cmd = CB.palette.commands().find(c => c.id === 'stack.breakup');
       check('the palette offers it beside the editor, not on the Board', [!!cmd && cmd.when({ place: 'editor' }), !!cmd && cmd.when({ place: 'board' })], [true, false]);
@@ -139,7 +158,10 @@
       BREAKUP.hold = true;
       BREAKUP.calls.length = 0;
       q('.bk-propose').click();
-      await until(() => BREAKUP.reads === 2 && BREAKUP.running === 'job-2', 20000, 'the job\'s events are read');
+      await until(() => BREAKUP.reads === 2 && !!BREAKUP.running, 20000, 'the job\'s events are read');
+      const job2 = BREAKUP.running;
+      check('Suggest groups is a job of the store: its record, on the Changes pane, about the ticket', (r => [r.job.name, r.key, r.place, r.text])(CB.activity.all().find(x => x.id === job2) || { job: {} }),
+        ['breakup.propose', 'ACME-12', { view: 'changes', ref: SPACE }, 'Suggesting groups']);
       pushed(BREAKUP.steps.slice(0, 1));
       await until(() => strip() && strip().line === 'Reading the changes');
       // (the loading standard: a long job's time so far shows from 10 s, loadcases.js)
@@ -176,12 +198,14 @@
       CB.motion.reduced(null);
 
       q('.bk-prog-stop').click();
-      check('Stop cancels the job at once, and the groups stay as they were', [BREAKUP.calls.filter(c => c[0] === '/api/stacks/breakup/cancel'), strip().state, secs(strip()).line, strip().stop, buckets(), q('.bk-propose').disabled],
-        [[['/api/stacks/breakup/cancel', { job: 'job-2' }]], 'stopped', 'Stopped after Ns; the groups are as they were', false, before, false]);
+      await until(() => stops().length === 1);
+      check('Stop stops the job (the store\'s Stop) at once, and the groups stay as they were', [stops(), JOBSRV.rec(job2).state, strip().state, secs(strip()).line, strip().stop, buckets(), q('.bk-propose').disabled],
+        [[job2], 'stopped', 'stopped', 'Stopped after Ns; the groups are as they were', false, before, false]);
       check('stopped, nothing is coloured as an error', [coloured(q('.bk-prog')), strip().steps.filter(x => x.startsWith('failed'))], [[], []]);
 
       q('.bk-propose').click();
-      await until(() => BREAKUP.running === 'job-3' && BREAKUP.reads === 3, 20000, 'the next job\'s events are read');
+      await until(() => !!BREAKUP.running && BREAKUP.running !== job2 && BREAKUP.reads === 3, 20000, 'the next job\'s events are read');
+      const job3 = BREAKUP.running;
       check('the next suggestion starts the strip anew, closed', [strip().state, strip().open], ['running', false]);
       // an error longer than the line: it wraps, whole
       const why = 'claude failed: API Error: 529 overloaded: ' + 'the service is busy, try again in a minute; '.repeat(4).trim();
@@ -192,17 +216,21 @@
           true, before]);
       check('failed, it is coloured: its line and its step; the steps to come stay neutral', [neutral(q('.bk-prog-now')), neutral(q('.bk-step[data-st="failed"]')), neutral(q('.bk-step[data-st="todo"]'))], [false, false, true]);
       BREAKUP.end();
+      await until(() => JOBSRV.rec(job3).state === 'failed' && JOBSRV.rec(job3).seen, 5000, false);
+      check('its record failed with why, Retry offered; watched here, so seen', [JOBSRV.rec(job3).text, JOBSRV.rec(job3).can.retry, JOBSRV.rec(job3).seen], ['No groups suggested: ' + why, true, true]);
 
-      BREAKUP.running = 'job-77';
+      // another tab started one for the space: Suggest groups joins it and follows it to its groups
+      const other = await (await fetch('/api/stacks/breakup/propose', { method: 'POST', body: JSON.stringify({ ws: SPACE, mode: 'stacked', count: 0, instructions: '' }) })).json();
       q('.bk-propose').click();
       await until(() => BREAKUP.reads === 4, 20000, 'the running job\'s events are read');
       pushed(BREAKUP.steps);
-      await until(() => strip().state === 'done');
-      check('a job running already for the space is followed to its groups', [buckets().length, strip().state, secs(strip()).line, strip().open], [3, 'done', 'Suggested 2 groups in Ns', false]);
       BREAKUP.end();
+      await until(() => strip().state === 'done');
+      check('a job running already for the space is joined and followed to its groups', [BREAKUP.running, buckets().length, strip().state, secs(strip()).line, strip().open, JOBSRV.rec(other.job.id).state], ['', 3, 'done', 'Suggested 2 groups in Ns', false, 'done']);
 
       q('.bk-propose').click();
-      await until(() => BREAKUP.reads === 5 && BREAKUP.running === 'job-4', 20000, 'the last job\'s events are read');
+      await until(() => BREAKUP.reads === 5 && !!BREAKUP.running, 20000, 'the last job\'s events are read');
+      const job4 = BREAKUP.running;
       // Claude's reads and searches, in the server's words, on the line as it is at them and listed open
       const tool = (name, text) => ({ type: 'tool', name, detail: 'x', text });
       pushed(BREAKUP.steps.slice(0, 5).concat([tool('Read', 'Reading the diff of api/cache.go')]));
@@ -237,8 +265,86 @@
       check('both whole, and the note as it streams', rows(), ['G11 · Add the token cache · 2 files', 'G12 · Use the cache in the UI · 1 file', 'Cache first']);
       dlg().dispatchEvent(new KeyboardEvent('keydown', { key: 'Escape', bubbles: true }));
       await until(() => !dlg());
-      check('closing the dialog cancels the job running', BREAKUP.calls.filter(c => c[0] === '/api/stacks/breakup/cancel').map(c => c[1].job), ['job-2', 'job-4']);
+      check('closing the dialog leaves the job going: no Stop sent, its record running', [stops(), JOBSRV.rec(job4).state], [[job2], 'running']);
+      CB.views.show('changes');
+      await until(() => !!jobLine());
+      check('the Changes pane shows its line while it runs', jobLine().querySelector('.ld-t').textContent, 'Suggesting groups');
+      jobLine().click();
+      await until(() => q('.bk-prog') && strip() && strip().state === 'running' && BREAKUP.reads === 6, 20000, 'the dialog brought back follows the job');
+      check('a click on the line brings the dialog back, following the job from its first event', [strip().state, BREAKUP.running], ['running', job4]);
+      pushed(BREAKUP.steps);
+      BREAKUP.end();
+      await until(() => strip().state === 'done');
+      await until(() => !jobLine());
+      check('done there: its groups, the line gone, seen as it ended in sight', [buckets().length, !!jobLine(), JOBSRV.rec(job4).seen], [3, false, true]);
+      dlg().dispatchEvent(new KeyboardEvent('keydown', { key: 'Escape', bubbles: true }));
+      await until(() => !dlg());
+      CB.breakup.open();
+      await until(() => q('.bk-buckets') && strip());
+      check('opened again, the dialog takes the proposal the store keeps, as asked', [buckets().length, strip().state, q('.bk-note').textContent, q('.bk-words').value],
+        [3, 'done', 'Cache first, then the UI.', '']);
       BREAKUP.hold = false;
+
+      // a making held: Run in background, its line, brought back, Stop keeping the group made
+      BREAKUP.makeHold = true;
+      q('.bk-title').value = q('.bk-title').value || 'Add the token cache';
+      const formSub = subLine();
+      q('.ok').click();
+      await until(() => dlg() && dlg().dataset.state === 'running');
+      check('making: its line counting the groups, a part per group, Run in background and Stop', [q('.jb-line .ld-t') && q('.jb-line .ld-t').textContent, parts().map(p => p[0]), btns()],
+        ['Making 2 groups', ['running', 'queued'], ['Run in background']]);
+      check('only the group being made turns; the one waiting its turn is still', marks(), ['ring', '–']);
+      q('.row-btns .btn.ok').click();
+      await until(() => !dlg() && !!jobLine());
+      check('Run in background leaves it going, its line in the Changes pane', jobLine().querySelector('.ld-t').textContent, 'Making 2 groups');
+      CB.breakup.open();
+      await until(() => dlg() && dlg().dataset.job);
+      check('Break up again on the workspace brings the making back, not a new form', [!!q('.bk-buckets'), dlg().dataset.state], [false, 'running']);
+      check('brought back, it keeps the changes\' line the form had', [!!formSub, subLine()], [true, formSub]);
+      q('.ld-cancel').click();
+      await until(() => dlg().dataset.state === 'stopped');
+      const second = BREAKUP.makeBody.pieces[1].title;
+      check('Stop keeps the group made and says so, with why it is not retried; Open stack and Done', [ended(), (q('.jb-also') || {}).textContent, parts().map(p => p[0]), btns()],
+        ['Stopped: made 1 of 2 groups', 'G11 is made already: break up what is left anew', ['done', 'queued'], ['Open stack', 'Done']]);
+      check('the group it never started reads not made, still, in no colour', [marks(), parts()[1][2], neutral(qa('.jb-part')[1])], [['✓', '–'], `${second} (not made)`, true]);
+      q('.row-btns [data-act="done"]').click();
+      await until(() => !dlg());
+
+      // a making that fails undoes what it made: the group it failed on ✕, the one undone still and
+      // neutral; Try again runs it anew, timed from the Retry
+      CB.breakup.open();
+      await until(() => q('.bk-buckets') && q('.ok') && !q('.ok').disabled);
+      q('.ok').click();
+      await until(() => dlg() && dlg().dataset.state === 'running');
+      BREAKUP.made('failed', 'G12 web: cannot commit', 1);
+      await until(() => dlg().dataset.state === 'failed');
+      const failedJob = dlg().dataset.job, first = BREAKUP.makeBody.pieces[0].title;
+      check('failed: why, what it undid, the undone group still and neutral, the failed one ✕; Close and Try again',
+        [ended(), (q('.jb-also') || {}).textContent, parts().map(p => [p[0], p[1]]), parts()[0][2], marks(), neutral(qa('.jb-part')[0]), btns()],
+        ['Not made: G12 web: cannot commit', 'Undid G11', [['undone', 'G11'], ['failed', 'G12']], `${first} (undone)`, ['–', '✕'], true, ['Close', 'Try again']]);
+      JOBSRV.rec(failedJob).at -= 13000;
+      await sleep(600);
+      q('.row-btns [data-act="retry"]').click();
+      await until(() => dlg().dataset.state === 'running');
+      BREAKUP.made('done');
+      await until(() => dlg().dataset.state === 'done');
+      check('Try again makes them: its time is the Retry\'s own, not counted from the first Create', [ended(), marks(), (q('.jb-took') || {}).textContent || ''], ['Made 2 groups', ['✓', '✓'], '']);
+      q('.row-btns [data-act="done"]').click();
+      await until(() => !dlg());
+
+      // a making brought back where it was not started (another tab): the changes' line read again
+      const elsewhere = await (await JOBSRV.start({ ws: SPACE }, { name: 'breakup.create', key: 'ACME-12', text: 'Making 2 groups', place: { view: 'stack', ref: ROOT }, stop: true,
+        go: { label: 'Open stack', view: 'workspace', args: { path: SPACE, pane: 'stacks' } } })).json();
+      await CB.activity.refresh();
+      CB.jobs.open(elsewhere.job.id);
+      await until(() => dlg() && dlg().dataset.job === elsewhere.job.id && subLine());
+      check('brought back in another tab, the making reads the changes\' line again', subLine(), formSub);
+      JOBSRV.end(elsewhere.job.id, { state: 'stopped', text: 'Stopped: made 0 of 2 groups' });
+      await CB.activity.refresh();
+      await until(() => dlg().dataset.state === 'stopped');
+      q('.row-btns [data-act="done"]').click();
+      await until(() => !dlg());
+      BREAKUP.makeHold = false;
       check('the page threw no error', ERRORS, []);
     } catch (err) { OUT.error = String((err && err.stack) || err); }
     OUT.passed = `${OUT.cases.filter(c => c.ok).length} of ${OUT.cases.length}`;

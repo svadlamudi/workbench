@@ -44,6 +44,7 @@
       { id: 'd3', pr: WEB, body: 'Q: who can unblock?', thread: 'T3', resolved: false, replies: [{ author: 'alex', body: 'Yes, holding' }], myCheck: false },
     ] };
   window.POSTS = [];
+  window.GONE = [];
   window.WATCHED = { spaces: {} };
   const ROUTES = {
     'GET /api/projects': () => PROJECTS,
@@ -60,9 +61,25 @@
       { url: API, repo: 'acme/api', number: 308, head: 'a'.repeat(40), own: false, inline: ['d1'], folded: ['d2'] },
       { url: WEB, repo: 'acme/web', number: 44, head: 'b'.repeat(40), own: false, inline: ['d3'], folded: [] }] }),
     'GET /api/reviews/outdated': () => ({ workspace: SPACE, moves: [{ id: 'o1', file: 'api-308/pkg/x.go', was: 42, line: 5, text: 'if r.Reason {' }] }),
+    // a draft deleted is kept aside, so the Undo that writes it again (POST /api/reviews/comments, at
+    // the same place with the same words) brings it back as it was
+    'POST /api/reviews/comments/delete': b => { const i = REVIEW.comments.findIndex(x => x.id === b.id); if (i >= 0) GONE.push(REVIEW.comments.splice(i, 1)[0]); return { ok: true }; },
+    'POST /api/reviews/comments': b => {
+      const i = GONE.findIndex(c => c.file === b.file && c.start === b.start && c.body === b.body), c = i >= 0 ? GONE.splice(i, 1)[0] : draft('n' + (REVIEW.comments.length + 1), b.file, b.start, b.body);
+      REVIEW.comments.push(c);
+      return c;
+    },
     'POST /api/reviews/comments/move': b => { const c = REVIEW.comments.find(x => x.id === b.id); c.status = 'draft'; c.start = c.end = b.line; c.updated = iso(Date.now()); return c; },
-    // GH_HOLD (a promise) holds the answer back; a PR in GH_FAIL is refused
+    // with job (round 4), a job on JOBSRV that ends as the server's does once GH_HOLD lets it go
+    // (ghJob); GH_HOLD (a promise) holds the answer back; a PR in GH_FAIL is refused
     'POST /api/reviews/github': async b => {
+      if (b.job) {
+        const approve = !b.ids.length && b.reviews.every(r => r.event === 'approve' && !r.body);
+        const res = JOBSRV.start(b, { name: 'review.post', key: 'PROJ-12', text: approve ? 'Approving on GitHub' : 'Posting reviews to GitHub', place: { view: 'workspace', ref: SPACE } });
+        const { job } = await res.clone().json();
+        ghJob(job.id, b);
+        return res;
+      }
       if (window.GH_HOLD) await window.GH_HOLD;
       const prOf = c => (c.file.startsWith('web') ? WEB : API);
       for (const c of REVIEW.comments) if (b.ids.includes(c.id) && !window.GH_FAIL.has(prOf(c))) { c.status = 'resolved'; c.github = prOf(c); }
@@ -76,6 +93,29 @@
     'POST /api/reviews/comments/update': b => { const c = REVIEW.comments.find(x => x.id === b.id); if ('out' in b) c.out = b.out; c.updated = iso(Date.now()); return c; },
     'POST /api/reviews/comments/checked': b => { const t = RE.threads.find(x => x.id === b.id); t.myCheck = b.checked; return { workspace: SPACE, checks: {} }; },
   };
+  // ghJob runs a post's job as the server does: once GH_HOLD lets it go, each PR posted (a PR in
+  // GH_FAIL refused), the drafts of those that went resolved, then its end in the server's words, with
+  // Open PRs on an approval that went whole. GH_JOBS keeps each job's post, for Retry, which posts
+  // again the PRs that did not go.
+  window.GH_JOBS = new Map();
+  const ref = url => url.split('/')[4] + '#' + url.split('/').pop();
+  async function ghJob(id, b) {
+    GH_JOBS.set(id, b);
+    if (window.GH_HOLD) await window.GH_HOLD;
+    const approve = !b.ids.length && b.reviews.every(r => r.event === 'approve' && !r.body);
+    const prOf = c => (c.file.startsWith('web') ? WEB : API);
+    for (const c of REVIEW.comments) if (b.ids.includes(c.id) && !GH_FAIL.has(prOf(c))) { c.status = 'resolved'; c.github = prOf(c); }
+    const urls = [...new Set([...REVIEW.comments.filter(c => b.ids.includes(c.id)).map(prOf), ...b.reviews.map(r => r.url)])].sort((x, y) => (x === API ? -1 : y === API ? 1 : 0));
+    const results = urls.map(u => { const ev = (b.reviews.find(r => r.url === u) || { event: 'comment' }).event; return GH_FAIL.has(u) ? { url: u, ok: false, event: ev, error: 'the pull request is locked' } : { url: u, ok: true, event: ev, posted: 1, folded: 0, review_url: u + '#pullrequestreview-1' }; });
+    const went = results.filter(r => r.ok), bad = results.filter(r => !r.ok), w = approve ? ['Approved ', 'approved'] : ['Posted reviews on ', 'posted'];
+    const result = { workspace: SPACE, results };
+    const word = { approve: 'approved', request_changes: 'changes requested' };
+    JOBSRV.rec(id).job.parts = results.map(r => ({ key: ref(r.url), state: r.ok ? 'done' : 'failed', text: r.ok ? word[r.event] || 'commented' : '', error: r.ok ? '' : r.error }));
+    if (!bad.length) { JOBSRV.end(id, { text: w[0] + went.map(r => ref(r.url)).join(', '), result, go: approve ? { label: 'Open PRs', view: 'workspace', args: { path: SPACE, pane: 'prs' } } : null }); return; }
+    const why = bad.map(r => `${ref(r.url)}: ${r.error}`), lead = `Not ${went.length ? 'all ' : ''}${w[1]}`;
+    JOBSRV.end(id, { state: 'failed', text: results.length > 1 ? `${lead}: ${went.length} of ${results.length} ${w[1]} · ${why[0]}` : `${lead}: ${why[0]}`, also: why.slice(1).join('; '), result });
+  }
+
   const readFile = rel => new Promise((resolve, reject) => {
     const x = new XMLHttpRequest();
     x.open('GET', new URL(rel, document.baseURI).href);
@@ -87,15 +127,33 @@
   window.CALLS = [];
   window.GH_FAIL = new Set();
   window.GH_HOLD = null;
+  // JOBS_ACTIVITY is the jobs' /api/activity (JOBSRV), a post's Retry posting again the PRs that did
+  // not go; jobsrvfake.js sends the jobs' requests here, beside the activity fake's
+  window.JOBS_ACTIVITY = async (path, opts = {}) => {
+    const u = new URL(path, 'http://workbench.test'), method = String(opts.method || 'GET').toUpperCase();
+    if (method === 'POST') POSTS.push([u.pathname, opts.body ? JSON.parse(opts.body) : null]);
+    const m = /^\/api\/activity\/([^/]+)\/retry$/.exec(u.pathname), was = m && JOBSRV.rec(m[1]), last = was && was.job.result;
+    const res = await JOBSRV.activity(path, opts);
+    // Retry of a post: the PRs that did not go, again
+    if (m && res.status === 202 && GH_JOBS.has(m[1])) {
+      const b = GH_JOBS.get(m[1]);
+      const failed = new Set((last || { results: b.reviews.map(r => ({ url: r.url })) }).results.filter(r => !r.ok).map(r => r.url));
+      const prOf = c => (c.file.startsWith('web') ? WEB : API);
+      ghJob(m[1], { ...b, ids: b.ids.filter(id => failed.has(prOf(REVIEW.comments.find(c => c.id === id)))), reviews: b.reviews.filter(r => failed.has(r.url)) });
+    }
+    return res;
+  };
   window.fetch = async (url, opts = {}) => {
     const u = new URL(String(url), 'http://workbench.test');
     const method = String(opts.method || 'GET').toUpperCase(), key = method + ' ' + u.pathname;
     CALLS.push(key + u.search);
     if (key === 'GET /api/profile') return answer(await readFile('../test/fixtures/profile.json'));
+    if (u.pathname.startsWith('/api/activity')) return JOBS_ACTIVITY(u.pathname + u.search, opts);
     const route = ROUTES[key];
     if (!route) return new Response('404 page not found', { status: 404 });
     const body = opts.body ? JSON.parse(opts.body) : null;
     if (method === 'POST') POSTS.push([u.pathname, body]);
-    return answer(await route(method === 'POST' ? body : u.searchParams));
+    const v = await route(method === 'POST' ? body : u.searchParams);
+    return v instanceof Response ? v : answer(v);
   };
 })();

@@ -12,6 +12,10 @@
 //   node testdata/demo/demo.mjs all   --out DIR --workbench BIN   both, one after the other
 //   node testdata/demo/demo.mjs serve --out DIR --workbench BIN   run Workbench in it until Ctrl-C
 //
+// --github, with world (once the world is built) or serve, puts the made-up GitHub of gh.mjs on the
+// world's PATH: Workbench turns GitHub on, and a merge run, the PRs pane and the inbox read the
+// board's PRs from it. shots refuses a world that has it: the screenshots are of GitHub off.
+//
 // Options: --port (7979), --tmux-socket (workbench-demo), --cdp-port (9339), --chrome (Chrome's
 // binary: $CHROME, else macOS's, else google-chrome or chromium on PATH), --docs (where the
 // screenshots go, DIR/shots by default) and --fonts DIR: a folder holding Inter and JetBrains Mono
@@ -22,16 +26,19 @@
 //
 // The world, all of it in DIR: home/, the HOME every program of the demo runs with: code/ the clones,
 // code/spaces/PROJ-12 the ticket's space, tickets/ the ledger, .cache/tix the sandbox's made-up logins, bin/tix the ticket tool (tix.mjs) and
-// bin/agent, which stands in for claude and codex (agent.mjs); config/, Workbench's config folder,
+// bin/agent, which stands in for claude and codex (agent.mjs), bin/walk, which stands in for claude
+// writing a walkthrough (walk.mjs), and with --github bin/gh (gh.mjs, its state in github/prs.json);
+// config/, Workbench's config folder,
 // examples/profile as its profile; logs/. Workbench answers on 127.0.0.1 only, its terminals on a tmux
 // socket of their own, which the demo refuses to share with a tmux server already running and stops
 // once done. Its login password is in config/config.json.
 import { execFileSync, spawn, spawnSync } from 'node:child_process';
-import { randomBytes } from 'node:crypto';
+import { createHash, randomBytes } from 'node:crypto';
 import { closeSync, copyFileSync, cpSync, existsSync, mkdirSync, openSync, readFileSync, readdirSync, realpathSync, rmSync, utimesSync, writeFileSync } from 'node:fs';
 import { homedir, hostname, userInfo } from 'node:os';
 import { dirname, join, resolve } from 'node:path';
 import { fileURLToPath, pathToFileURL } from 'node:url';
+import { jobAnswer, settled } from './jobs.mjs';
 
 const here = dirname(fileURLToPath(import.meta.url));
 const root = resolve(here, '..', '..');
@@ -45,17 +52,20 @@ const MAC_CHROME = '/Applications/Google Chrome.app/Contents/MacOS/Google Chrome
 const sleep = ms => new Promise(r => setTimeout(r, ms));
 
 const USAGE = `usage: node testdata/demo/demo.mjs world|shots|all|serve --out DIR --workbench BIN
-  [--port 7979] [--tmux-socket workbench-demo] [--cdp-port 9339] [--chrome PATH] [--docs DIR] [--fonts DIR]`;
+  [--port 7979] [--tmux-socket workbench-demo] [--cdp-port 9339] [--chrome PATH] [--docs DIR] [--fonts DIR] [--github]`;
 
 function options(argv) {
   const [verb, ...rest] = argv;
-  const o = { verb, port: 7979, tmuxSocket: 'workbench-demo', cdpPort: 9339, chrome: '', docs: '', fonts: '', out: '', workbench: '' };
-  for (let i = 0; i < rest.length; i += 2) {
+  const o = { verb, port: 7979, tmuxSocket: 'workbench-demo', cdpPort: 9339, chrome: '', docs: '', fonts: '', out: '', workbench: '', github: false };
+  for (let i = 0; i < rest.length; i++) {
     const name = rest[i].replace(/^--/, '').replace(/-([a-z])/g, (_, c) => c.toUpperCase());
-    if (!(name in o) || name === 'verb' || rest[i + 1] === undefined) throw new Error(USAGE);
-    o[name] = typeof o[name] === 'number' ? Number(rest[i + 1]) : rest[i + 1];
+    if (!(name in o) || name === 'verb') throw new Error(USAGE);
+    if (typeof o[name] === 'boolean') { o[name] = true; continue; }
+    if (rest[i + 1] === undefined) throw new Error(USAGE);
+    o[name] = typeof o[name] === 'number' ? Number(rest[++i]) : rest[++i];
   }
   if (!['world', 'shots', 'all', 'serve'].includes(verb) || !o.out || !o.workbench) throw new Error(USAGE);
+  if (o.github && !['world', 'serve'].includes(verb)) throw new Error('--github goes with world or serve: the screenshots are of a world with GitHub off');
   if (!/^[A-Za-z0-9_.-]+$/.test(o.tmuxSocket)) throw new Error(`bad --tmux-socket ${o.tmuxSocket}: letters, digits, '.', '_' and '-'`);
   o.workbench = resolve(o.workbench);
   return o;
@@ -79,6 +89,7 @@ function world(out) {
     PATH: `${w.bin}:/usr/bin:/bin:/usr/sbin:/sbin`, TMPDIR: w.tmp,
     XDG_CONFIG_HOME: join(home, '.config'), XDG_CACHE_HOME: join(home, '.cache'), XDG_DATA_HOME: join(home, '.local', 'share'),
     GIT_CONFIG_NOSYSTEM: '1', DEMO_AGENT_LOG: join(w.logs, 'agent.log'),
+    DEMO_GH_STATE: join(dir, 'github', 'prs.json'), DEMO_GH_LOG: join(dir, 'logs', 'gh.log'),
     TIX_TICKETS: w.tickets, TIX_CLONES: w.clones, TIX_SPACES: w.spaces, TIX_DOCS: DOCS,
   };
   return w;
@@ -100,21 +111,23 @@ function script(path, body) {
   writeFileSync(path, `#!/bin/sh\n${body}\n`, { mode: 0o755 });
 }
 
-// tools puts the ticket tool and the agent's stand-in in the world's bin, run by the node running
-// this, and gives the login shell the world's PATH, and a prompt that names no user or machine, and
+// tools puts the ticket tool and the stand-ins of the agent and of claude writing a walkthrough in
+// the world's bin, run by the node running this, and gives the login shell the world's PATH, and a prompt that names no user or machine, and
 // git the demo's author, whom Workbench's own commits (Break Up Changes') name too.
 function tools(w) {
   mkdirSync(w.bin, { recursive: true });
-  for (const f of ['tix.mjs', 'agent.mjs']) copyFileSync(join(here, f), join(w.bin, f));
+  for (const f of ['tix.mjs', 'agent.mjs', 'walk.mjs']) copyFileSync(join(here, f), join(w.bin, f));
   const vars = ['TIX_TICKETS', 'TIX_CLONES', 'TIX_SPACES', 'TIX_DOCS', 'DEMO_AGENT_LOG'].map(k => `${k}=${q(w.env[k])}`).join(' ');
   script(join(w.bin, 'tix'), `${vars} exec ${q(process.execPath)} ${q(join(w.bin, 'tix.mjs'))} "$@"`);
   script(join(w.bin, 'agent'), `DEMO_AGENT_LOG=${q(w.env.DEMO_AGENT_LOG)} exec ${q(process.execPath)} ${q(join(w.bin, 'agent.mjs'))} "$@"`);
+  script(join(w.bin, 'walk'), `DEMO_AGENT_LOG=${q(w.env.DEMO_AGENT_LOG)} exec ${q(process.execPath)} ${q(join(w.bin, 'walk.mjs'))} "$@"`);
   writeFileSync(join(w.home, '.profile'), `PATH=${q(w.env.PATH)}\nexport PATH\nPS1='\\W $ '\nexport PS1\n`);
   writeFileSync(join(w.home, '.gitconfig'), `[user]\n\tname = ${AUTHOR.name}\n\temail = ${AUTHOR.email}\n`);
 }
 
 // configure writes Workbench's config, its machine keys as examples/profile/config-additions.json
-// has them (but jira_rest: Jira is off here), every agent command the stand-in, and copies
+// has them (but jira_rest: Jira is off here), every agent command the stand-in (the walkthrough's
+// bin/walk), and copies
 // examples/profile in as the profile.
 function configure(w, o) {
   mkdirSync(w.config, { recursive: true });
@@ -126,7 +139,7 @@ function configure(w, o) {
     ticket_cwd: '~/code', docs_dir: '~/notes/docs', artifact_dirs: ['~/captures'],
     claude_sessions_dir: '~/.claude/sessions', claude_projects_dir: '~/.claude/projects',
     ticket_command: [...agent, '{key}', '{prompt}'], terminal_claude_cmd: agent, terminal_codex_cmd: agent, agent_cmd: agent,
-    walkthrough_cmd: agent, codex_cmd: agent,
+    walkthrough_cmd: [join(w.bin, 'walk')], codex_cmd: agent,
   };
   writeFileSync(join(w.config, 'config.json'), JSON.stringify(cfg, null, 2) + '\n', { mode: 0o600 });
   const profile = join(w.config, 'profile');
@@ -220,6 +233,36 @@ function team(w) {
     };
     writeFileSync(join(w.tickets, t.key + '.json'), JSON.stringify(entry, null, 2) + '\n');
   }
+}
+
+// fakeGitHub puts gh.mjs in the world's bin as gh, which turns Workbench's GitHub on at its next
+// start, and writes its state, github/prs.json, unless the world has one: a PR for each the board's
+// ledger entries record, its ticket, branch, state and CI as board.json has them, its reviews as
+// github.json does, and how long a PR's CI runs.
+function fakeGitHub(w) {
+  const state = w.env.DEMO_GH_STATE;
+  if (!existsSync(state)) {
+    const gh = JSON.parse(readFileSync(join(here, 'github.json'), 'utf8'));
+    const minutesAgo = n => new Date(Date.now() - n * 60000).toISOString().replace(/\.\d+Z$/, 'Z');
+    const prs = [];
+    for (const t of JSON.parse(readFileSync(join(here, 'board.json'), 'utf8')).tickets) {
+      for (const r of Object.values(t.repos || {})) {
+        const m = /^https:\/\/github\.com\/([^/]+)\/([^/]+)\/pull\/(\d+)$/.exec(r.pr || '');
+        if (!m) continue;
+        const state = r.state || 'OPEN', more = gh.prs[r.pr] || {};
+        prs.push({ url: r.pr, owner: m[1], repo: m[2], number: Number(m[3]), ticket: t.key, title: `${t.key}: ${t.title}`, state, draft: false,
+          ci: r.ci || t.ci || 'none', head: r.branch, base: 'main', sha: createHash('sha1').update(r.pr).digest('hex'),
+          createdAt: minutesAgo(t.started * 1440), updatedAt: minutesAgo(t.updated), mergedAt: state === 'MERGED' ? minutesAgo(t.updated) : null,
+          additions: more.additions || 0, deletions: more.deletions || 0, requested: more.requested || [],
+          reviews: (more.reviews || []).map(v => ({ ...v, at: minutesAgo(t.updated + 30) })) });
+      }
+    }
+    mkdirSync(dirname(state), { recursive: true });
+    writeFileSync(state, JSON.stringify({ ciSeconds: gh.ciSeconds, prs }, null, 2) + '\n');
+  }
+  copyFileSync(join(here, 'gh.mjs'), join(w.bin, 'gh.mjs'));
+  const vars = ['DEMO_GH_STATE', 'DEMO_GH_LOG'].map(k => `${k}=${q(w.env[k])}`).join(' ');
+  script(join(w.bin, 'gh'), `${vars} exec ${q(process.execPath)} ${q(join(w.bin, 'gh.mjs'))} "$@"`);
 }
 
 // revise is the ticket session's answer to review round 1: the plan and the hand-off revised in place
@@ -351,7 +394,8 @@ const STACK = { key: 'PROJ-14', pieces: [
 
 // stack gives PROJ-14 of the board its space, a worktree of each repo on me/PROJ-14 with the change
 // committed, its ledger entry's time kept as board.json has it, then breaks the space up through
-// Break Up Changes' own route (POST /api/stacks/breakup) into PROJ-14-stack/G1 and G2.
+// Break Up Changes' own route (POST /api/stacks/breakup, a job waited on to its end, and the stack
+// check it starts after) into PROJ-14-stack/G1 and G2.
 async function stack(w, srv) {
   const { key, pieces } = STACK, space = join(w.spaces, key), entry = join(w.tickets, key + '.json');
   const was = JSON.parse(readFileSync(entry, 'utf8'));
@@ -364,7 +408,10 @@ async function stack(w, srv) {
   }
   const changes = await api(srv, 'GET', '/api/stacks/breakup?' + new URLSearchParams({ ws: space }));
   const body = { ws: space, mode: 'stacked', pieces: pieces.map(p => ({ title: p.title, slug: p.slug, files: changes.files.filter(f => f.repo === p.repo).map(f => f.path) })) };
-  const made = await api(srv, 'POST', '/api/stacks/breakup', body);
+  const { job } = await api(srv, 'POST', '/api/stacks/breakup', body);
+  const activity = () => api(srv, 'GET', '/api/activity');
+  const made = await jobAnswer(activity, job.id);
+  await settled(activity, key);
   const got = made.groups.map(g => [g.id, g.branch]), want = pieces.map((p, i) => [`G${i + 1}`, `me/${key}-${p.slug}`]);
   if (JSON.stringify(got) !== JSON.stringify(want)) throw new Error(`${key}'s stack is ${JSON.stringify(got)}, not ${JSON.stringify(want)}`);
 }
@@ -965,7 +1012,8 @@ async function buildWorld(w, o) {
     await rounds(w, srv, spots);
     await stack(w, srv);
   } finally { await srv.stop(); }
-  console.log(`demo: the world of ${KEY} is in ${w.dir}`);
+  if (o.github) fakeGitHub(w);
+  console.log(`demo: the world of ${KEY} is in ${w.dir}${o.github ? ', its GitHub the made-up one of bin/gh' : ''}`);
 }
 
 async function main() {
@@ -973,6 +1021,8 @@ async function main() {
   const w = world(o.out);
   if (o.verb === 'world' || o.verb === 'all') await buildWorld(w, o);
   else if (!existsSync(join(w.config, 'config.json'))) throw new Error(`${w.dir} holds no world: build one with world first`);
+  if (o.verb === 'shots' && existsSync(join(w.bin, 'gh'))) throw new Error(`${w.dir} has the made-up GitHub (home/bin/gh): take the screenshots on a world built without --github`);
+  if (o.verb === 'serve' && o.github) fakeGitHub(w);
   if (o.verb === 'shots' || o.verb === 'all') {
     const srv = await serve(w, o);
     try { await shots(w, o, srv); } finally { await srv.stop(); }

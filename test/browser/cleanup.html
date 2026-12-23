@@ -4,9 +4,9 @@
      its helpers as they are, with stubs of what app.js gives it, GET /api/dashboard answered with
      three finished tickets that keep a workspace, one in Released and two in Done, one of which its
      dry run finds blocked, and a ticket in In Review, and POST /api/tickets/cleanup recorded in POSTS
-     and answered as the server answers it, a line of JSON per ticket as each lands: a run held after
-     its first line until a case lets it go (RUN). cleanupcases.js writes its findings as JSON into
-     #out. -->
+     and answered as the server answers it: a dry run a line of JSON per ticket as each lands, a run
+     (job: true) 202 {job} at once, a job on jobsrvstub.js's stand-in store that the cases move on
+     (JOBSRV.parts, .end; cleanupjob.go). cleanupcases.js writes its findings as JSON into #out. -->
 <link rel="stylesheet" href="../../web/app.css">
 <link rel="stylesheet" href="../../web/shell.css">
 <link rel="stylesheet" href="../../web/dashboard.css">
@@ -114,10 +114,15 @@ window.fetch = async (url, opts = {}) => {
   const path = String(url).replace(/^\/api\//, ''), body = opts.body ? JSON.parse(opts.body) : null;
   POSTS.push({ path, body });
   if (path === 'tickets/cleanup' && body.dryRun) return lines(body.keys.map(preview), false);
+  if (path === 'tickets/cleanup' && body.job) {
+    return JOBSRV.start(body, { name: 'cleanup', text: body.keys.length === 1 ? 'Cleaning up ' + body.keys[0] : `Cleaning up ${body.keys.length} tickets`,
+      place: { view: 'board', ref: 'cleanup' }, stop: true, parts: body.keys.map(key => ({ key, state: 'queued' })), go: { label: 'Show on Board', view: 'board' } });
+  }
   if (path === 'tickets/cleanup') return lines(body.keys.map(ran), true);
   return new Response('{}', { status: 200, headers: { 'Content-Type': 'application/json' } });
 };
 </script>
+<script src="notifystub.js"></script>
 <!-- The profile the util scripts read (web/profile.js): the example's, as GET /api/profile answers it -->
 <script src="../../web/profile.js"></script>
 <script>
@@ -148,6 +153,12 @@ document.documentElement.dataset.profile = 'fixture';
 <script src="../../web/modalutil.js"></script>
 <script src="../../web/modal.js"></script>
 <script src="modalanatomy.js"></script>
+<script src="jobsrvstub.js"></script>
+<script src="jobsshim.js"></script>
+<script src="../../web/activityutil.js"></script>
+<script src="../../web/activity.js"></script>
+<script src="../../web/jobsutil.js"></script>
+<script src="../../web/jobs.js"></script>
 <script src="../../web/dashboard.js"></script>
 <script src="upon.js"></script>
 <script src="cleanupcases.js"></script>

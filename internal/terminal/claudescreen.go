@@ -210,7 +210,7 @@ type screenRead struct {
 }
 
 // screensBySrv holds each server's claudeScreens, which its dashboard and its ticket routes share.
-var screensBySrv sync.Map // *server -> *claudeScreens
+var screensBySrv serverpkg.PerServer // *server -> *claudeScreens
 
 func ScreensOf(s *serverpkg.Server) *claudeScreens {
 	cs, _ := screensBySrv.LoadOrStore(s, &claudeScreens{reads: map[string]screenRead{}, logged: map[int]int64{}})

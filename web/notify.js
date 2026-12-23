@@ -1,11 +1,12 @@
 // notify.js: CB.notify, the one way the page tells you something passing (design/activity/CONTRACT.md
 // sections 5, 7 and 9). Five kinds, and the kind decides the words' lifetime and place, never the
 // call site:
-//   hold({ key, place, text, done, undone, also, go, commit: { method, url, body }, hides, keep })
+//   hold({ key, place, text, done, failed, undone, also, go, commit: { method, url, body }, hides, keep })
 //        nothing has left yet: it goes out at 0, on the server's clock → Promise<{ state, answer }>
 //   undo({ key, place, text, undone, go, auto, undo: { method, url, body } | fn })   done already, 5 s of Undo
 //   result({ key, place, text, also, go, auto })      what an action ended with
-//   fail({ key, place, text, also, retry: { method, url, body } })   it did not work; stays until dismissed
+//   fail({ key, place, text, also, retry: { method, url, body } | fn, action })   it did not work; stays until dismissed
+//                                                     (a function retry is this tab's, its button named action)
 //   say(text)                                         a passing word, this tab only
 // Holds, undos, results and failures are records of the activity store, read through CB.activity and
 // cb:activity; CB.notify keeps no list of its own. Until the server has that store (F1, F3) an in-tab
@@ -32,6 +33,9 @@
 
   // ---------------------------------------------------------------- the store: the server's, or this tab's
 
+  // NO_ANSWER is why a request that reached no Workbench failed (the network, or Workbench down)
+  const NO_ANSWER = "Workbench didn't answer";
+
   async function send(method, url, body) {
     const res = await fetch(url, { method, headers: body === undefined ? {} : { 'Content-Type': 'application/json' }, body: body === undefined ? undefined : JSON.stringify(body) });
     let json = null;
@@ -39,24 +43,35 @@
     return { status: res.status, ok: res.ok, json };
   }
 
-  // serverStore is CB.activity (o-board) with the routes of holds, undos and notes (b8deep)
+  // serverStore is CB.activity (b8deep's F1 client) with the routes of holds, undos and notes: a
+  // record made is put in the list at once (CB.activity.put with the 201's {record, now}), so this
+  // tab's bar shows it before the read that tells the other tabs; Undo is CB.activity.undo (a hold's
+  // DELETE, an undo's way back), its answer {record, now} with its status: 409 once it went out, 502
+  // when the way back was refused (the record failed, its also saying why).
   const serverStore = A => ({
     all: () => A.all(),
     now: () => A.now(),
-    async make(what, body) { const r = await send('POST', '/api/activity/' + what, body); if (!r.ok || !r.json) throw new Error((r.json && r.json.error) || 'Workbench did not take it'); return r.json.record; },
+    async make(what, body) {
+      let r;
+      try { r = await send('POST', '/api/activity/' + what, body); } catch { throw new Error(NO_ANSWER); }
+      if (!r.ok || !r.json || !r.json.record) throw new Error((r.json && r.json.error) || 'Workbench did not take it');
+      A.put(r.json.record, r.json.now);
+      return r.json.record;
+    },
     async takeBack(rec) {
-      const r = rec.kind === 'hold' ? await send('DELETE', '/api/activity/holds/' + encodeURIComponent(rec.id)) : await send('POST', `/api/activity/${encodeURIComponent(rec.id)}/undo`);
-      return { ok: r.ok, record: r.json && r.json.record };
+      const r = await A.undo(rec.id);
+      return { ok: r.status === 200, refused: r.status === 502, record: r.record || null };
     },
     pause: (id, on) => A.pause(id, on),
     seen: ids => A.seen(ids),
     retry: id => A.retry(id),
+    forget: ids => A.forget(ids),
   });
 
   // store is the one seam: the server's activity store when CB.activity is there, else the in-tab
   // stand-in (notifylocal.js), which goes once the server has holds, undos and notes. No call site
   // knows which it has.
-  const NONE = { local: true, all: () => [], now: () => Date.now(), make: () => Promise.reject(new Error('Workbench has no activity store here')), takeBack: async () => ({ ok: false }), pause() {}, seen() {}, retry() {} };
+  const NONE = { local: true, all: () => [], now: () => Date.now(), make: () => Promise.reject(new Error('Workbench has no activity store here')), takeBack: async () => ({ ok: false }), pause() {}, seen() {}, retry() {}, forget() {} };
   const store = () => (window.CB && CB.activity && typeof CB.activity.all === 'function' ? serverStore(CB.activity) : window.notifyLocal || NONE);
 
   // ---------------------------------------------------------------- what this tab shows
@@ -99,7 +114,7 @@
   }
   function announce(x) {
     const r = x.record || {};
-    const kind = x.kind === 'end' ? 'result' : x.kind === 'toast' ? (x.tone === 'error' ? 'fail' : 'result') : x.kind;
+    const kind = x.kind === 'end' ? 'result' : x.kind;
     const secs = (kind === 'hold' || kind === 'undo') && x.record ? U.ring(r, store().now()).secs : 0;
     speak(U.spoken({ kind, key: x.key || r.key || '', text: x.text || r.text || '', secs, undoKey: UNDO_KEY }), kind === 'fail');
   }
@@ -119,12 +134,14 @@
   const reqOf = q => (q && typeof q === 'object' && q.url ? { method: q.method || 'POST', url: q.url, body: q.body } : null);
 
   // hold answers once it ends: { state: 'done' | 'undone' | 'failed', answer: { status, body } }; its
-  // cancel() takes it back, as its Undo does (for a surface that offers its own Undo in place)
+  // cancel() takes it back, as its Undo does (for a surface that offers its own Undo in place).
+  // failed leads its failure's line ("Not archived", "Not removed"…; the store's "Not sent" without
+  // it). A hold the store did not make fails at once, saying why, with Try again holding it anew.
   function hold(o = {}) {
     const S = store();
     let id = '', early = false;
     const out = new Promise(resolve => {
-      S.make('holds', { key: o.key || '', place: o.place || null, text: o.text, also: o.also || '', done: o.done || o.text, go: goOf(o.go), commit: reqOf(o.commit), hides: o.hides || [], keep: o.keep !== false })
+      S.make('holds', { key: o.key || '', place: o.place || null, text: o.text, also: o.also || '', done: o.done || o.text, ...(o.failed ? { failed: o.failed } : {}), go: goOf(o.go), commit: reqOf(o.commit), hides: o.hides || [], keep: o.keep !== false })
         .then(r => {
           id = r.id;
           mine.set(r.id, { resolve, undone: o.undone || '', done: o.done || '', go: o.go || null });
@@ -132,7 +149,10 @@
           draw();
           if (early) out.cancel();
         })
-        .catch(err => { fail({ key: o.key, text: 'Not sent: ' + (err && err.message || err) }); resolve({ state: 'failed', answer: null }); });
+        .catch(err => {
+          fail({ key: o.key, place: o.place, text: `${o.failed || 'Not sent'}: ${err && err.message || err}`, also: o.text, retry: () => { hold(o); } });
+          resolve({ state: 'failed', answer: null });
+        });
     });
     out.cancel = () => {
       if (!id) { early = true; return; }
@@ -148,7 +168,7 @@
     return new Promise(resolve => {
       const expire = () => setTimeout(() => resolve({ state: 'done' }), U.LIFE.undo + 50);
       if (typeof o.undo === 'function') {
-        const it = pill({ kind: 'undo', key: o.key || '', text: o.text, undone: o.undone || '', undo: () => { o.undo(); resolve({ state: 'undone' }); }, go: o.go || null });
+        const it = pill({ kind: 'undo', key: o.key || '', text: o.text, undone: o.undone || '', undo: () => { const back = o.undo(); resolve({ state: 'undone' }); return back; }, go: o.go || null });
         setTimeout(() => unpill(it.id), U.LIFE.undo);
         expire();
         return;
@@ -162,22 +182,27 @@
   function result(o = {}) {
     const seen = visible() && !o.auto;
     raised.push({ kind: 'result', key: o.key || '', text: o.text, at: Date.now() });
-    store().make('notes', { kind: 'result', key: o.key || '', place: o.place || null, text: o.text, also: o.also || '', go: goOf(o.go), auto: !!o.auto, seen }).catch(() => {});
-    if (!o.auto) pill({ kind: 'result', key: o.key || '', text: o.text, also: o.also || '', go: o.go || null });
+    const it = o.auto ? null : pill({ kind: 'result', key: o.key || '', text: o.text, also: o.also || '', go: o.go || null });
+    store().make('notes', { kind: 'result', key: o.key || '', place: o.place || null, text: o.text, also: o.also || '', go: goOf(o.go), auto: !!o.auto, seen })
+      .then(r => { if (it) it.record = r; }).catch(() => {});
   }
 
   // fail stays until acted on; retry is a request (kept with its record) or a function (this tab's
-  // pill only). It answers { close(), gone }: gone resolves how the pill went ('retry', 'go',
-  // 'dismiss' or 'close'), for a failure whose ✕ means more than the pill
+  // pill only). It answers { close(), gone, forget() }: gone resolves how the pill went ('retry',
+  // 'go', 'dismiss' or 'close'), for a failure whose ✕ means more than the pill; close() takes the
+  // pill down and nothing else (the record stays new); forget(), for a failure put right by another
+  // path, takes the pill down and forgets its record, once the record exists
   function fail(o = {}) {
     raised.push({ kind: 'fail', key: o.key || '', text: o.text, at: Date.now() });
     let went;
     const gone = new Promise(r => { went = r; });
-    const it = pill({ kind: 'fail', key: o.key || '', text: o.text, also: o.also || '', retry: o.retry || null, go: o.go || null, failNote: o, went, id: o.id ? 'fail-' + o.id : undefined });
+    const it = pill({ kind: 'fail', key: o.key || '', text: o.text, also: o.also || '', retry: o.retry || null, action: o.retry ? o.action || '' : '', done: o.done || '', go: o.go || null, failNote: o, went, id: o.id ? 'fail-' + o.id : undefined });
+    let forgetting = false;
     store().make('notes', { kind: 'fail', key: o.key || '', place: o.place || null, text: o.text, also: o.also || '', go: goOf(o.go), retry: reqOf(o.retry), seen: false })
-      .then(r => { it.record = r; }).catch(() => {});
+      .then(r => { it.record = r; if (forgetting) store().forget([r.id]); }).catch(() => {});
     desktop(o.text, o.key);
-    return { close: () => { if (pills.includes(it)) { unpill(it.id); went('close'); } }, gone };
+    const close = () => { if (pills.includes(it)) { unpill(it.id); went('close'); } };
+    return { close, gone, forget: () => { close(); forgetting = true; if (it.record) store().forget([it.record.id]); } };
   }
 
   function say(text) {
@@ -215,7 +240,7 @@
       if ((r.kind === 'result' || r.kind === 'fail') && raisedHere(r)) continue; // this tab raised it, and said it
       const p = U.pillFor(r);
       if (!p) continue;
-      pill(p);
+      pill({ ...p, watch: true });
       if (p.kind === 'end') setTimeout(() => unpill(p.id), U.LIFE.end);
       if (p.kind === 'fail') desktop(r.text, r.key);
     }
@@ -228,8 +253,9 @@
     if (!x) return false;
     if (x.pill) { // an Undo of a view setting: this tab only
       unpill(x.pill.id);
-      try { x.pill.undo(); } catch { /* its own */ }
-      if (x.pill.undone) { const it = pill({ kind: 'said', mark: 'undone', key: x.pill.key, text: x.pill.undone }); setTimeout(() => unpill(it.id), U.LIFE.said); }
+      let back;
+      try { back = x.pill.undo(); } catch { /* its own */ }
+      if (x.pill.undone && back !== false) { const it = pill({ kind: 'said', mark: 'undone', key: x.pill.key, text: x.pill.undone }); setTimeout(() => unpill(it.id), U.LIFE.said); }
       return true;
     }
     const r = x.record, m = mine.get(r.id);
@@ -238,7 +264,8 @@
     if (!res.ok && m) m.saidUndone = '';
     if (res.ok && !m) { const it = pill({ kind: 'said', mark: 'undone', key: r.key, text: r.kind === 'hold' ? 'Not sent' : 'Undone' }); setTimeout(() => unpill(it.id), U.LIFE.said); }
     // Undo and going out race on one lock: the loser hears 409 with the record as it now is
-    if (!res.ok && res.record && res.record.state !== 'held' && res.record.state !== 'undone') say(r.kind === 'hold' ? 'Too late to undo: it went out' : 'Too late to undo');
+    // a way back the server tried and was refused (502) ends the record failed, its also saying why
+    if (!res.ok && !res.refused && res.record && res.record.state !== 'held' && res.record.state !== 'undone') say(r.kind === 'hold' ? 'Too late to undo: it went out' : 'Too late to undo');
     if (res.record && res.record.state !== 'held' && store().local !== true) ended([res.record]);
     draw();
     return res.ok;
@@ -280,6 +307,17 @@
 
   const keyTyping = () => U.typing(document.activeElement);
 
+  // kindRetries says whether a failed job's kind tries it again where the store cannot (CB.jobs.retry)
+  const kindRetries = r => !!r && !(r.can && r.can.retry) && !!(window.CB && CB.jobs && CB.jobs.canRetry && CB.jobs.canRetry(r));
+
+  // goTo takes a go where it says (CB.jobs.goTo: the Board, a workspace, a view); a view alone
+  // without it
+  function goTo(go) {
+    if (!go || !go.view || !window.CB) return;
+    if (CB.jobs && CB.jobs.goTo) { CB.jobs.goTo(go); return; }
+    if (go.view !== 'workspace' && go.view !== 'board' && CB.views && CB.views.show) CB.views.show(go.view, go.args);
+  }
+
   function actsOf(x, newest) {
     const r = x.record, p = x.pill;
     const kbd = newest && !keyTyping() ? ` <kbd>${UNDO_KBD}</kbd>` : '';
@@ -289,16 +327,13 @@
     if (!p) return '';
     if (p.kind === 'undo') return goBtn(p.go) + undoBtn;
     const x2 = `<button type="button" class="nb-x" data-nb="x" aria-label="Dismiss" title="Dismiss">${window.CB && CB.icon ? CB.icon('x', 12) : X}</button>`;
-    if (p.kind === 'toast') return p.actions.map((a, i) => `<button type="button" class="nb-act" data-nb="ta" data-i="${i}"${a.keys ? ` aria-keyshortcuts="${esc(a.keys)}"` : ''}${a.title ? ` title="${esc(a.title)}"` : ''}>${esc(a.label)}</button>`).join('')
-      + (p.tone === 'error' ? '<button type="button" class="nb-act plain" data-nb="copy">Copy</button>' : '') + x2;
-    if (p.kind === 'fail') return `${goBtn(p.go)}${p.retry || (p.record && p.record.can && p.record.can.retry) || p.action ? `<button type="button" class="nb-act" data-nb="retry">${esc(p.action || 'Try again')}</button>` : ''}<button type="button" class="nb-act plain" data-nb="copy">Copy</button>${x2}`;
+    if (p.kind === 'fail') return `${goBtn(p.go)}${p.retry || (p.record && p.record.can && p.record.can.retry) || p.action || kindRetries(p.record) ? (p.busy ? `<button type="button" class="nb-act is-busy" data-nb="retry" disabled aria-busy="true"><span class="ld-spin" aria-hidden="true"></span>${esc(p.action || 'Try again')}</button>` : `<button type="button" class="nb-act" data-nb="retry">${esc(p.action || 'Try again')}</button>`) : ''}<button type="button" class="nb-act plain" data-nb="copy">Copy</button>${x2}`;
     if (p.kind === 'result' || p.kind === 'end') return `${(p.go && p.go.label) || p.action ? `<button type="button" class="nb-act" data-nb="go">${esc((p.go && p.go.label) || p.action)}</button>` : ''}${x2}`;
     return '';
   }
 
   function leadOf(x) {
     const r = x.record, p = x.pill;
-    if (p && p.kind === 'toast') return p.tone === 'error' ? MARK.fail : p.tone === 'success' ? MARK.done : '';
     if (r && U.counting(r, store().now())) return RING;
     if (!p) return '';
     if (p.kind === 'undo') return RING;
@@ -308,16 +343,33 @@
     return '';
   }
 
+  // html is a pill: its lead, its words led by its key (none when the words name it), a dim second
+  // line, then its buttons, one group that drops under the words before it squeezes them
   function html(x, newest) {
-    const src = x.pill || x.record, key = src.key || (x.record && x.record.key) || '';
+    const src = x.pill || x.record, text = x.pill && x.pill.text != null ? x.pill.text : x.record.text;
+    const key = U.keyLead(src.key || (x.record && x.record.key) || '', text);
     const also = src.also || (x.record && x.record.also) || '';
-    const text = x.pill && x.pill.text != null ? x.pill.text : x.record.text;
-    return `${leadOf(x)}${key ? `<b class="nk">${esc(key)}</b>` : ''}<span class="nb-w"><span class="nb-t">${esc(text)}</span>${also ? `<small>${esc(also)}</small>` : ''}</span>${actsOf(x, newest)}`;
+    const acts = actsOf(x, newest);
+    return `${leadOf(x)}<span class="nb-w"><span class="nb-l">${key ? `<b class="nk">${esc(key)}</b> ` : ''}<span class="nb-t">${esc(text)}</span></span>${also ? `<small>${esc(also)}</small>` : ''}</span>${acts ? `<span class="nb-acts">${acts}</span>` : ''}`;
+  }
+
+  // seenElsewhere drops the pills of records that ended elsewhere, new when drawn, once they are seen:
+  // opened from another tab, the list or its place (CONTRACT 5). Not this tab's own failures, nor a
+  // hold that failed on this bar: they stay until acted on here, whoever marks them seen
+  function seenElsewhere(S) {
+    for (const p of [...pills]) {
+      if (!p.watch || !p.record) continue;
+      const r = S.all().find(x => x.id === p.record.id);
+      if (!r || !r.seen) continue;
+      pills.splice(pills.indexOf(p), 1);
+      if (p.went) p.went('close');
+    }
   }
 
   function draw() {
     if (!document.body) return;
     const b = box(), S = store(), now = S.now();
+    seenElsewhere(S);
     const { shown, more } = U.bar({ records: S.all(), pills: pills.filter(p => !p.until || p.until > Date.now() || p.kind === 'fail'), now, bellOpen });
     const newest = U.newestUndoable({ records: S.all(), pills, now });
     const keep = new Set(shown.map(x => x.id));
@@ -343,8 +395,6 @@
       el.dataset.html = inner;
       el.dataset.kind = x.pill ? x.pill.kind : x.record.kind;
       el.classList.toggle('paused', !!(x.record && x.record.hold && x.record.hold.paused));
-      el.toggleAttribute('data-own-keys', !!(x.pill && x.pill.ownKeys));
-      if (x.pill && x.pill.title) el.title = x.pill.title;
       before = el;
     }
     let m = b.querySelector(':scope > .nb-more');
@@ -373,7 +423,9 @@
         const g = U.ring(timed, now), dg = el.querySelector('.dg');
         el.style.setProperty('--nb-left', still ? '1' : String(g.left));
         if (dg && dg.textContent !== String(g.secs)) dg.textContent = String(g.secs);
-        if (!g.secs && !g.paused) gone = true;
+        // a hold at 0 stays until the store says how it went (its read comes OUTCOME_MS on): only an
+        // undo's time running out takes its pill away here
+        if (!g.secs && !g.paused && timed.kind !== 'hold') gone = true;
       } else if (p && p.until && p.until <= Date.now() && p.kind !== 'fail' && !el.matches(':hover')) gone = true;
       else if (r && !p && !U.counting(r, now)) gone = true;
     }
@@ -387,6 +439,47 @@
     return { id, record: r && U.counting(r, S.now()) ? r : (p && p.record) || r || null, pill: p || null };
   };
 
+  // tryAgain is a failure's Try again (CONTRACT 7), never ending in silence: the pill stays, its button
+  // at work, while the request is out; refused again, it says why this time, with Try again; done, it
+  // goes and a passing word says so (the site's done words, else "Done"). A stored failure is tried
+  // again through the store, which keeps or drops its record; one not stored yet sends its request.
+  async function tryAgain(p) {
+    p.busy = true;
+    p.watch = false; // this tab pressed it: its end is said here, whoever marks the record seen
+    draw();
+    let ok = false, record = null, why = '';
+    if (p.record && p.record.can && p.record.can.retry) {
+      const r = (await store().retry(p.record.id)) || {};
+      ok = r.status >= 200 && r.status < 300;
+      record = r.record || null;
+      why = r.error || (r.status ? '' : NO_ANSWER);
+    } else if (p.retry) {
+      const r = await send(p.retry.method || 'POST', p.retry.url, p.retry.body).catch(() => ({ ok: false, status: 0, json: null }));
+      ok = r.ok;
+      why = (r.json && r.json.error) || (r.status ? `HTTP ${r.status}` : NO_ANSWER);
+    }
+    p.busy = false;
+    if (ok) {
+      unpill(p.id);
+      const it = pill({ kind: 'said', mark: 'done', key: p.key, text: p.done || 'Done' });
+      setTimeout(() => unpill(it.id), U.LIFE.said);
+      return;
+    }
+    if (record) Object.assign(p, { record, text: record.text || p.text, also: record.also || why || p.also });
+    else if (why) p.also = why;
+    if (!pills.includes(p)) pills.push(p);
+    announce(p);
+    draw();
+  }
+
+  // again is Send again on a hold that failed, or Retry on a job: the store holds it or runs it anew,
+  // which its bar or its line shows; refused, a failure says why
+  async function again(p) {
+    const r = (await store().retry(p.record.id)) || {};
+    if (r.status >= 200 && r.status < 300) return;
+    fail({ key: p.key, text: p.text, also: r.error || (r.status ? `HTTP ${r.status}` : NO_ANSWER) });
+  }
+
   function onClick(e) {
     const t = e.target.closest('[data-nb]');
     if (!t) return;
@@ -396,23 +489,31 @@
     const act = t.dataset.nb, S = store();
     if (act === 'undo') takeBack(x.pill && x.pill.kind === 'undo' ? { pill: x.pill } : { record: x.record });
     else if (act === 'x') { unpill(x.id); if (x.pill && x.pill.went) x.pill.went('dismiss'); }
-    else if (act === 'ta') { const p = x.pill, a = p.actions[+t.dataset.i]; unpill(x.id); p.went('action'); if (a && a.run) a.run(); }
-    else if (act === 'copy') { const p = x.pill; navigator.clipboard && navigator.clipboard.writeText([(p.key ? p.key + ': ' : '') + p.text, p.also || p.title].filter(Boolean).join('\n')).catch(() => {}); t.textContent = 'Copied'; }
+    else if (act === 'copy') { const p = x.pill; navigator.clipboard && navigator.clipboard.writeText([(U.keyLead(p.key, p.text) ? p.key + ': ' : '') + p.text, p.also].filter(Boolean).join('\n')).catch(() => {}); t.textContent = 'Copied'; }
     else if (act === 'retry') {
       const p = x.pill;
-      unpill(x.id);
+      if (!p || p.busy) return;
       if (p.went) p.went('retry');
       if (p.record) S.seen([p.record.id]);
-      if (typeof p.retry === 'function') p.retry();
-      else if (p.record && (p.record.kind === 'hold' || !p.retry)) S.retry(p.record.id);
-      else if (p.retry) send(p.retry.method || 'POST', p.retry.url, p.retry.body).then(r => { if (!r.ok) fail({ key: p.key, text: p.text, also: p.also, retry: p.retry }); });
+      if (typeof p.retry === 'function') { unpill(x.id); p.retry(); }
+      else if (kindRetries(p.record)) { unpill(x.id); CB.jobs.retry(p.record.id); }
+      else if (p.record && p.record.kind !== 'fail') { unpill(x.id); again(p); }
+      else tryAgain(p);
     } else if (act === 'go') {
       const p = x.pill || {}, m = x.record && mine.get(x.record.id), go = p.go || (m && m.go) || (x.record && x.record.go) || (p.record && p.record.go);
+      const rec = p.record || (x.pill ? null : x.record), id = rec && rec.id;
       if (x.pill) unpill(x.id);
       if (p.went) p.went('go');
-      if (p.record || (x.record && !x.pill)) S.seen([(p.record || x.record).id]);
-      if (go && typeof go.run === 'function') go.run();
-      else if (go && go.view && window.CB && CB.views && CB.views.show) CB.views.show(go.view, go.args);
+      // a go of this tab's own runs here; a stored record opens through the store (CB.activity.open:
+      // a job's dialog back, else its go), which marks it seen
+      // a done job's Open goes where it went, as its dialog's Open would (CB.jobs.land), not its
+      // dialog back with a second Open in it
+      if (go && typeof go.run === 'function') { if (id) S.seen([id]); go.run(); }
+      else if (id && rec.kind === 'job' && rec.state === 'done' && window.CB && CB.jobs && CB.jobs.land && CB.jobs.land(id)) { /* landed */ }
+      else if (!(id && window.CB && CB.activity && typeof CB.activity.open === 'function' && CB.activity.open(id))) {
+        if (id) S.seen([id]);
+        goTo(go);
+      }
     }
   }
 
@@ -451,41 +552,12 @@
     draw();
   }
 
-  // ---- the old primitives, until each call site says what it means with a kind (notify-core part 2):
-  // CB.toast(msg, {tone, ms, title, tag, actions, ownKeys}) answers {el, closed, close()}, closed
-  // resolving how it went ('action', 'timeout', 'dismiss' or 'replaced'); toastAction(msg, label, run,
-  // ms) is one with an action. Each is a pill: a failure (tone error, or failure words with no action)
-  // has the red mark and Copy and stays until dismissed; the same tag (its words by default) renews it;
-  // the pointer resting on one keeps it
-  function toastPill(msg, o = {}) {
-    const text = String(msg == null ? '' : msg), actions = (o.actions || []).filter(a => a && a.label);
-    const tone = o.tone === 'error' || (!actions.length && U.failed(text)) ? 'error' : o.tone === 'success' ? 'success' : '';
-    const tag = o.tag || text;
-    for (const was of pills.filter(x => x.kind === 'toast' && x.tag === tag)) { unpill(was.id); was.went('replaced'); }
-    let settle, over = false;
-    const closed = new Promise(r => { settle = r; });
-    const went = how => { if (!over) { over = true; settle(how); } };
-    const it = pill({ kind: 'toast', tone, tag, text, title: o.title || '', actions, ownKeys: !!o.ownKeys, went });
-    const el = host && host.querySelector(`:scope > .nb[data-id="${CSS.escape(it.id)}"]`);
-    const ms = o.ms == null ? (actions.length ? 6000 : 2600) : o.ms;
-    const expire = () => {
-      if (!pills.includes(it)) return;
-      const now = host && host.querySelector(`:scope > .nb[data-id="${CSS.escape(it.id)}"]`);
-      if (now && now.matches(':hover')) { setTimeout(expire, 250); return; }
-      unpill(it.id);
-      went('timeout');
-    };
-    if (tone !== 'error') setTimeout(expire, ms);
-    return { el, closed, close: () => { if (pills.includes(it)) unpill(it.id); went('dismiss'); } };
-  }
-  window.toastAction = (msg, label, run, ms = 6000) => toastPill(msg, { actions: [{ label, run }], ms });
-
   const api = { hold, undo, result, fail, say, _store: store };
-  const install = () => { if (window.CB) { window.CB.notify = api; window.CB.toast = toastPill; } };
+  const install = () => { if (window.CB) window.CB.notify = api; };
   install();
   document.addEventListener('DOMContentLoaded', () => { install(); boot(); });
   if (document.readyState !== 'loading') boot();
-  // toast() is the old name of say; a failure (failure words, or tone error) is a fail, as it was a
-  // failure toast before
-  window.toast = (text, ms, opts) => (U.failed(text) || (opts && opts.tone === 'error') ? fail({ text: String(text), also: (opts && opts.title) || '' }) : say(text));
+  // toast() is the old name of say; words that say something did not work are a fail, as they
+  // were a failure toast before
+  window.toast = text => (U.failed(text) ? fail({ text: String(text) }) : say(text));
 })();

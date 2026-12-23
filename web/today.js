@@ -16,11 +16,8 @@
   const INBOX_BUSY = 6000;              // … of the PR inbox while GitHub is being read for it
   const INBOX_HIDDEN_EVERY = 5 * 60000; // … of the PR inbox while the card does not show, as often as the server reads GitHub (inboxTTL)
   const ROLLOVER_PAD = 2000;            // ms after the next day starts that the card reads it
-  const UNDO_FOR = 8000;                // ms an Undo toast shows
   const SHOW = 6;                       // the open tasks the card lists; "+N more" counts the rest
   const KEEP = { dayStart: 'today.dayStart' };
-  const MAC = /Mac|iPhone|iPad/.test(navigator.platform || navigator.userAgent || '');
-  const UNDO_KEY = MAC ? '⌘Z' : 'Ctrl+Z';
   const u = todayutil;
   const P = wbprofile;
 
@@ -29,7 +26,6 @@
   const obj = v => (v && typeof v === 'object' && !Array.isArray(v) ? v : {});
   const clip = (s, n) => (s.length > n ? s.slice(0, n - 1) + '…' : s);
   const oneLine = s => String(s ?? '').split(/\s+/).filter(Boolean).join(' ');
-  const typing = el => !!el && (/^(INPUT|TEXTAREA|SELECT)$/.test(el.tagName) || el.isContentEditable);
   const svg = (body, size = 14) => `<svg viewBox="0 0 16 16" width="${size}" height="${size}" fill="none" stroke="currentColor" stroke-width="1.3" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">${body}</svg>`;
   const ICON = {
     play: svg('<path d="M5 3.3v9.4l7.3-4.7z"/>', 12),
@@ -190,7 +186,7 @@
     if (st.host === host && shown()) return;
     st.host = host;
     st.lastHTML = '';
-    if (!host) { st.card = null; for (const name of Object.keys(st.timers)) clearTimeout(st.timers[name]); closeUndo(); return; }
+    if (!host) { st.card = null; for (const name of Object.keys(st.timers)) clearTimeout(st.timers[name]); return; }
     host.innerHTML = '<div class="hm-head"><h2>Today\'s list</h2><b class="hm-n tk-n"></b><span class="hm-dim hm-headsub tk-sub"></span></div>'
       + '<div class="tk-add"><input class="tk-add-in" type="text" spellcheck="false" autocomplete="off" maxlength="' + (u.TEXT_MAX * 2) + '" aria-label="Add a task"'
       + ' placeholder="Add a task… a key or PR links it, “by Friday” sets a deadline"></div><ul class="tk-rows" aria-label="Today\'s open tasks"></ul><div class="tk-more"></div>';
@@ -205,6 +201,25 @@
     loadToday().then(() => loadTasks());
   }
 
+  // A task's start as a job (taskjob.go, the kind task.start): the latest about a task of the list,
+  // by the place its start names.
+  const TASK_JOB = 'task.start';
+  const taskJobs = () => (CB.activity ? CB.activity.of({ kind: 'job', name: TASK_JOB }) : []);
+  const taskJobOf = id => taskJobs().filter(r => r.place && r.place.ref === `task:${taskDay() || ''} ${id}`).sort((a, b) => (b.at || 0) - (a.at || 0))[0] || null;
+  const jobRuns = r => !!r && typeof jobsutil !== 'undefined' && jobsutil.runs(r);
+
+  // jobLine is a task's start on its row (bg-work 3.4): while it runs, the spinner and its step; once
+  // it failed, "Not started" and Retry, until it is retried or cleared. A click on it brings its dialog
+  // back as it stands.
+  function jobLine(t) {
+    const r = taskJobOf(t.id);
+    if (!r || (!jobRuns(r) && r.state !== 'failed')) return '';
+    const runs = jobRuns(r), words = runs ? (r.job && r.job.step ? 'Starting · ' + r.job.step : 'Starting its work…') : 'Not started';
+    return `<span class="tk-jobrow"><button type="button" class="tk-job${runs ? '' : ' bad'}" data-tk="job" data-job="${h(r.id)}" title="${h(r.text + ': show it')}">` +
+      `${runs ? '<span class="ld-spin" aria-hidden="true"></span>' : ''}<span class="tk-job-t">${h(words)}</span></button>` +
+      (runs ? '' : `<button type="button" class="tbtn" data-tk="job-retry" data-job="${h(r.id)}" title="Start it again, as it was asked">Retry</button>`) + '</span>';
+  }
+
   // row is an open task: its box, its words, its deadline (orange only when due today or overdue: a
   // task on your list is yours) and, on hover or focus, Work on this and Delete.
   function rowHTML(t) {
@@ -212,7 +227,7 @@
     const due = d ? `<span class="tk-due"${d.tier < 2 ? ' data-you' : ''} title="${h(d.tip)}">${h(d.text)}</span>` : '';
     const workTip = t.work ? 'Open its work' : 'Work on this: a session or a task space';
     return `<li class="tk-row" data-id="${h(t.id)}" tabindex="-1"><label class="tk-tick"><input type="checkbox" class="tk-check" aria-label="${h('Done: ' + t.text)}"${canEdit() ? '' : ' disabled'}></label>`
-      + `<span class="tk-text" title="${h(t.text)}">${h(t.text)}</span>${due}`
+      + `<span class="tk-text" title="${h(t.text)}">${h(t.text)}</span>${jobLine(t)}${due}`
       + `<span class="tk-acts"><button class="tk-ico" data-tk="work" title="${workTip}" aria-label="${h(workTip + ': ' + t.text)}">${ICON.play}</button>`
       + `<button class="tk-ico" data-tk="delete" title="Delete (Del)" aria-label="${h('Delete: ' + t.text)}"${canEdit() ? '' : ' disabled'}>${ICON.trash}</button></span></li>`;
   }
@@ -244,6 +259,8 @@
     const b = e.target.closest('[data-tk]');
     if (!b) return;
     const id = b.closest('.tk-row').dataset.id;
+    if (b.dataset.tk === 'job') { if (CB.jobs) CB.jobs.open(b.dataset.job); return; }
+    if (b.dataset.tk === 'job-retry') { if (CB.activity) CB.activity.retry(b.dataset.job); return; }
     if (b.dataset.tk === 'work') work(id);
     else if (b.dataset.tk === 'delete') remove(id);
   }
@@ -286,7 +303,7 @@
     const pre = u.parseTaskText(typed, { day: taskDay(), prs: knownPRs(), projects: u.projectsOf(dashData()) });
     inp.value = '';
     const r = await op({ op: 'add', text: pre.text, ref: pre.ref || { ticket: '', pr: '' }, source: 'typed', ...(pre.due ? { due: pre.due } : {}) });
-    if (!r.ok) { if (!inp.value) inp.value = typed; toast(`Cannot add “${clip(pre.text, 60)}”: ${r.text}`, 6000); }
+    if (!r.ok) { if (!inp.value) inp.value = typed; CB.notify.fail({ text: `Cannot add “${clip(pre.text, 60)}”: ${r.text}` }); }
     else if (r.json.duplicate) toast('Already on today\'s list');
     render();
   }
@@ -296,25 +313,23 @@
     const before = st.tasks, at = new Date().toISOString();
     if (before) { st.tasks = { ...before, items: list(before.items).map(i => (i.id === id ? { ...i, done, doneAt: done ? at : '' } : i)) }; render(); }
     const r = await op({ op: 'update', id, done });
-    if (!r.ok) { st.tasks = before; toast(`Cannot ${done ? 'check' : 'uncheck'} it: ${r.text}`, 6000); loadTasks(); }
+    if (!r.ok) { st.tasks = before; CB.notify.fail({ text: `Cannot ${done ? 'check' : 'uncheck'} it: ${r.text}` }); loadTasks(); }
     render();
   }
 
-  // remove deletes a task at once, with an Undo toast that puts it back where it was (the restore op).
+  // remove deletes a task at once, with an Undo (CB.notify.undo) that puts it back where it was.
   async function remove(id) {
     const before = st.tasks, items = list(before && before.items), at = items.findIndex(i => i.id === id), t = items[at];
     if (!t || !canEdit()) return;
     st.tasks = { ...before, items: items.filter(i => i.id !== id) };
     render();
     const r = await op({ op: 'delete', id });
-    if (!r.ok) { st.tasks = before; toast(`Cannot delete “${clip(oneLine(t.text), 60)}”: ${r.text}`, 6000); loadTasks(); render(); return; }
+    if (!r.ok) { st.tasks = before; CB.notify.fail({ text: `Cannot delete “${clip(oneLine(t.text), 60)}”: ${r.text}` }); loadTasks(); render(); return; }
     render();
     const item = r.json.deleted || t;
-    undoToast(`Deleted “${clip(oneLine(t.text), 60)}”`, async () => {
-      const back = await op({ op: 'restore', item, index: at });
-      if (!back.ok) toast(`Cannot bring it back: ${back.text}`, 6000);
-      render();
-    });
+    // Undo (and ⌘Z, CB.notify's) puts it back where it was: the restore op
+    CB.notify.undo({ text: `Deleted “${clip(oneLine(t.text), 60)}”`, undone: 'The task is back', undo: { method: 'POST', url: '/api/today/tasks', body: { day: taskDay(), op: 'restore', item, index: at } } })
+      .then(o => { if (o.state === 'undone') { loadTasks(); render(); } });
   }
 
   // work opens a task's work: its ticket's session, its task space, or a new one (CB.taskWork).
@@ -332,28 +347,6 @@
     CB.taskWork.open(t, taskDay());
   }
 
-  function undoToast(text, onUndo) {
-    closeUndo();
-    const t = CB.toast(text, { ms: UNDO_FOR, ownKeys: true, actions: [{ label: `Undo (${UNDO_KEY})`, keys: MAC ? 'Meta+Z' : 'Control+Z', run: () => { st.undo = null; onUndo(); } }] });
-    st.undo = { el: t.el, undo: () => { closeUndo(); onUndo(); }, toast: t };
-    t.closed.then(() => { if (st.undo && st.undo.toast === t) st.undo = null; });
-  }
-
-  // undoKey takes UNDO_KEY while an Undo toast shows, but never in a box typed into, where it undoes
-  // the typing.
-  function undoKey(e) {
-    if (!st.undo || e.altKey || e.shiftKey || !(MAC ? e.metaKey && !e.ctrlKey : e.ctrlKey && !e.metaKey) || e.key.toLowerCase() !== 'z') return;
-    if (typing(e.target)) return;
-    e.preventDefault();
-    e.stopPropagation();
-    st.undo.undo();
-  }
-  function closeUndo() {
-    if (!st.undo) return;
-    const t = st.undo.toast;
-    st.undo = null;
-    t.close();
-  }
 
   // ---- the standup
 
@@ -381,7 +374,7 @@
   // why when the day cannot be read.
   async function copy(detailed = false) {
     if (!st.today) await loadToday();
-    if (!st.today) { toast(`Cannot read yesterday: ${st.todayErr || 'the day digest is not available here'}`, 6000); return false; }
+    if (!st.today) { CB.notify.fail({ text: `Cannot read yesterday: ${st.todayErr || 'the day digest is not available here'}` }); return false; }
     if (!st.tasks) await loadTasks();
     await loadPast();
     const yday = u.yesterdayView({ today: st.today, inbox: st.inbox, data: dashData(), tasks: st.tasks, pastTasks: pastLists() });
@@ -412,13 +405,19 @@
   const bootInbox = () => { if (!st.inboxAt) loadInbox(); };
   if (CB.boot && CB.boot.done) bootInbox(); else CB.on('booted', bootInbox);
   CB.on('today-changed', () => { if (shown()) loadTasks(); });
+  // a change to a task's job, its removal (Clear in the list) too, draws the rows again
+  let taskJobIds = new Set();
+  document.addEventListener('cb:activity', e => {
+    const ids = list(e.detail && e.detail.changed), was = taskJobIds;
+    taskJobIds = new Set(taskJobs().map(r => r.id));
+    if (ids.some(id => was.has(id) || taskJobIds.has(id))) render();
+  });
   // The Agent tab or the PRs tab's Ready for review changed a pull request, or may have where Ready for
   // review got no answer, and the server reads GitHub for the inbox again
   CB.on('github-changed', () => { if (shown()) loadInbox(); });
   addEventListener('focus', refresh);
   document.addEventListener('visibilitychange', refresh);
-  document.addEventListener('keydown', undoKey);
-  CB.help.push(['Space / Del / ↑↓', "On a task of Home's Today's list: check / delete / move"], [UNDO_KEY, 'Undo the task just deleted, while its toast shows']);
+  CB.help.push(['Space / Del / ↑↓', "On a task of Home's Today's list: check / delete / move"]);
 
   window.CB.today = {
     // inboxKnown reports whether the PR inbox answered once, or is off (no GitHub)

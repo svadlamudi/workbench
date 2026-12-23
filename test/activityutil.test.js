@@ -187,6 +187,57 @@ test('client: a hold just made shows at once, and its clock is the server\'s', a
   assert.strictEqual(a.c.polling(), true);
 });
 
+test('client: an answer held up on its way does not set the clock back; a minute on, the newest answers alone count', async () => {
+  const w = world();
+  const a = w.tab('a', { leader: true });
+  a.c.refresh();
+  await settle();
+  assert.strictEqual(a.c.now(), 5000);
+  // a 201 stamped at the server's 5000 that reached this tab 600 ms on (a loaded event loop)
+  await w.advance(600);
+  a.c.put(rec('h1', 'held', { kind: 'hold', at: 2, hold: { keep: true } }), 5000);
+  assert.strictEqual(a.c.now(), 5600);
+  await w.advance(u.CLOCK_MS);
+  a.c.put(rec('h2', 'held', { kind: 'hold', at: 3, hold: { keep: true } }), 64000);
+  assert.strictEqual(a.c.now(), 64000);
+});
+
+// A start route's 202 can be put after the list already read the job's end (a run that fails at
+// once, a tab slow to put it): the older copy must not stand in for the end, which a 304 would then
+// never bring back (bg-work round 8, found by the reword sweep).
+test('client: put keeps the newer of a record, so a start answered after its end was read keeps the end', async () => {
+  const w = world();
+  const a = w.tab('a', { leader: true });
+  const started = rec('j1', 'running', { kind: 'job', at: 2, changed: 10 });
+  w.change([rec('j1', 'failed', { kind: 'job', at: 2, changed: 20, ended: 20 })]);
+  a.c.refresh();
+  await settle();
+  a.c.put(started);
+  await settle();
+  assert.deepStrictEqual(a.c.all().map(r => [r.id, r.state]), [['j1', 'failed']]);
+  a.c.put(rec('j1', 'running', { kind: 'job', at: 2, changed: 30 }));
+  assert.deepStrictEqual(a.c.all().map(r => [r.id, r.state]), [['j1', 'running']], 'a newer copy still goes in at once');
+
+  // the clock is in ms: an end in its start's ms is still the newer
+  const b = w.tab('b');
+  w.change([rec('j2', 'failed', { kind: 'job', at: 3, changed: 40, ended: 40 })]);
+  b.c.refresh();
+  await settle();
+  b.c.put(rec('j2', 'running', { kind: 'job', at: 3, changed: 40 }));
+  assert.deepStrictEqual(b.c.all().map(r => [r.id, r.state]), [['j2', 'failed']]);
+
+  // a Retry in its end's ms: the copy kept out, the list read at once has it running (fable-loading)
+  const c = w.tab('c');
+  w.change([rec('j3', 'failed', { kind: 'job', at: 4, changed: 50, ended: 50 })]);
+  c.c.refresh();
+  await settle();
+  w.change([rec('j3', 'running', { kind: 'job', at: 4, changed: 50 })]);
+  const readsWere = w.reads('c');
+  c.c.put(rec('j3', 'running', { kind: 'job', at: 4, changed: 50 }));
+  await settle();
+  assert.deepStrictEqual([w.reads('c') - readsWere, c.c.all().map(r => [r.id, r.state])], [1, [['j3', 'running']]], 'a put kept out reads the list');
+});
+
 test('client: a reload reads the list and says nothing has ended; a restart\'s new list is read whole', async () => {
   const w = world();
   w.change([rec('old', 'done'), rec('f', 'failed', { kind: 'fail' })]);

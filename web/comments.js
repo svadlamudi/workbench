@@ -30,8 +30,9 @@
   host.setAttribute('role', 'region');
   host.setAttribute('aria-label', 'Comments');
   let selected = '', openId = '', replying = '', shownHTML = '';
-  // ghKept holds a GitHub reply's words from its send until it went, for the box drawn again meanwhile
-  const ghKept = new Map();
+  // unsent holds the words typed in a reply box until they went: the box closed (Esc, another row, a
+  // tab) or drawn again keeps them for its next opening (Z6-07), a GitHub reply's while it is held
+  const unsent = new Map();
   const tabs = new Map(), foldsSeen = new Map(); // workspace → the tab picked; workspace + tab → {fold id: open}
   const escHtml = s => String(s == null ? '' : s).replace(/[&<>"']/g, c => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' }[c]));
 
@@ -58,7 +59,13 @@
   }
   const sources = new Map(); // workspace → the filter picked: all, ours or github
   const sourceOf = path => sources.get(path) || 'all';
-  const modelOf = (path, st) => U.tabsModel(st, { reviewer: reviewerAt(path), github: ghOf(path), source: sourceOf(path) });
+  // cancelling holds the queued rounds whose Cancel round is held ('<workspace>#r<n>'): off the list meanwhile
+  const cancelling = new Set();
+  const modelOf = (path, st) => {
+    const m = U.tabsModel(st, { reviewer: reviewerAt(path), github: ghOf(path), source: sourceOf(path) });
+    if (cancelling.size && m.folds.open) m.folds.open = m.folds.open.filter(f => !cancelling.has(`${path}#${f.id}`));
+    return m;
+  };
   const find = id => commentsOf(ws()).find(c => c.id === id) || ghOf(ws()).find(c => c.id === id) || null;
   const plural = (n, w) => `${n} ${w}${n === 1 ? '' : 's'}`;
   const list = v => (Array.isArray(v) ? v : []);
@@ -143,11 +150,16 @@
     if (c.gh) return ghDetailHTML(c, life);
     const r = c.resolution || {}, code = codeOf(c), draft = life.tab === 'drafts';
     const out = r.did ? `<div class="cm-out" data-st="${life.st}">${P.avatar('bot')}${wordsHTML(r.did)}</div>` : '';
+    // a reply drafted to it shows under its thread, till it goes with the next round; a reply in
+    // Drafts says what it answers (Z6-06)
+    const all = commentsOf(ws()), parent = draft ? U.replyOf(c, all) : null;
+    const replies = draft ? '' : U.repliesOf(c, all).map(x => `<div class="cm-out cm-rep" data-id="${escHtml(x.id)}">${P.avatar('')}${wordsHTML(x.body)}<span class="pa-q">${escHtml(reviewer ? 'draft · publishes with your next review' : 'draft · goes with the next round')}</span></div>`).join('');
+    const answers = parent ? `<div class="cm-out cm-re">${P.ic('comment', 12)}<span class="pa-q">${escHtml(`In reply to: ${P.leadLine(parent.body).text}`)}</span></div>` : '';
     const proof = list(r.evidence).map(x => `<div class="cm-evd">${P.ic('file', 12)}<span>${escHtml(x)}</span></div>`).join('') + (r.verified ? `<div class="cm-evd">${P.ic('check', 12)}<span>checked by the agent</span></div>` : '');
     const box = life.tab !== 'drafts' && (life.st === 'you' || replying === c.id) ? P.replyBox({ placeholder: life.st === 'skip' ? 'Ask again…' : 'Reply…', editing: replying === c.id }) : '';
     const acts = U.rowActs(c, life).map(a => P.btn(a.label, { key: a.key, quiet: a.quiet, data: { cm: a.id } })).join('')
       + (draft && !c.kind ? P.btn('Ask the agent', { quiet: true, data: { cm: 'ask' }, tip: 'Puts this comment in the Agent pane\'s composer as a question; nothing sends until you do' }) : '');
-    const rest = `${draft ? metaHTML(c, reviewer) : ''}${out}${proof}${box}${acts ? `<div class="tp-btns">${acts}</div>` : ''}`;
+    const rest = `${draft ? metaHTML(c, reviewer) : ''}${answers}${out}${proof}${replies}${box}${acts ? `<div class="tp-btns">${acts}</div>` : ''}`;
     return shape === 'compact' ? rest : `${P.codeLine(lineOf(c), code.trim())}${wordsHTML(c.body)}${rest}`;
   }
 
@@ -237,8 +249,9 @@
   }
   function rowHTML(c, m, common = '', { short = false, key = '' } = {}) {
     const life = m.life(c), draft = life.tab === 'drafts', on = c.id === openId, word = life.word || (draft && U.editedByYou(c) ? 'edited' : draft && !U.included(c) ? 'left out' : '');
-    const lead = P.leadLine(c.body), place = short ? U.shortPlace(c, { key }) : U.placeOf(c);
-    return P.commentRow({ id: c.id, st: life.st, place, shared: placeShared.get(place) || 0, text: lead.text, tag: lead.tag, who: U.whoOf(c), word: word === common ? '' : word,
+    const lead = P.leadLine(c.body), place = short ? U.shortPlace(c, { key }) : U.placeOf(c), parent = draft ? U.replyOf(c, commentsOf(ws())) : null;
+    return P.commentRow({ id: c.id, st: life.st, place, shared: placeShared.get(place) || 0, text: parent ? `Reply: ${lead.text}` : lead.text,
+      tip: parent ? `In reply to: ${P.leadLine(parent.body).text}` : '', tag: lead.tag, who: U.whoOf(c), word: word === common ? '' : word,
       tone: life.tone, open: on, detail: on ? detailHTML(c, life, m.reviewer, shapeOf(c)) : '', out: draft && !U.included(c), data: on ? { shape: shapeOf(c) } : {} }) + moveHTML(c);
   }
 
@@ -474,7 +487,7 @@
       if (sel) sel.classList.add('sel');
       const field = host.querySelector('[data-pa="reply-field"]');
       if (field && key && key[2] != null) field.value = key[2];
-      else if (field && ghKept.has(replying)) field.value = ghKept.get(replying);
+      else if (field && unsent.has(replying)) field.value = unsent.get(replying);
       if (field) field.focus({ preventScroll: true });
       else if (had) {
         // gone (a round sent leaves the Drafts tab): the picked tab, never the bare list (walkthrough #6)
@@ -539,8 +552,8 @@
   // toggle is a row's click and Enter: it opens the row in place, and on the open row closes it.
   // Where the editor can draw a code comment it goes there (the comment flashes in the diff) and the
   // row stays compact; a maximized pane stays as it is and the row opens full. A comment on a
-  // document or a capture only opens in place: the click never takes the pane away (r21); its place,
-  // "On <doc>" and O go there (goTo).
+  // document also opens its passage in an editor tab, as O does (Z6-05); one on a capture only opens
+  // in place: the click never takes the pane away (r21); its place, "On <doc>" and O go there (goTo).
   function toggle(id) {
     const opening = openId !== id, c = find(id);
     openId = opening ? id : '';
@@ -550,6 +563,10 @@
     if (there && !c.kind && !c.gh && editorRoom()) inline.add(id); else if (c) inline.delete(id);
     render();
     focusRow(id);
+    // a comment on the plan or a QA report also goes where O goes, its passage in an editor tab, as
+    // one on code shows in the editor (Z6-05); Comments stays, its row open. A capture's, or any
+    // while maximized, would take the pane: its row only opens (r21), its place and O go.
+    if (there && c.kind === 'doc') goTo(id);
     if (there && !c.kind && !c.gh) seeInline(id);
   }
   // show is a code comment's way to its diff (a document's or a capture's is goTo)
@@ -650,18 +667,16 @@
   async function toggleOut(id) {
     const c = find(id);
     if (!c) return;
-    try { await CB.reviews.update(ws(), id, { out: U.included(c) }); } catch (err) { toast(`Cannot change the draft: ${err.message || err}`, 5000); }
+    try { await CB.reviews.update(ws(), id, { out: U.included(c) }); } catch (err) { CB.notify.fail({ text: `Cannot change the draft: ${err.message || err}` }); }
   }
 
-  const change = (id, patch, what) => CB.reviews.update(ws(), id, patch).catch(err => toast(`Cannot ${what}: ${err.message || err}`, 5000));
+  const change = (id, patch, what) => CB.reviews.update(ws(), id, patch).catch(err => CB.notify.fail({ text: `Cannot ${what}: ${err.message || err}` }));
 
-  // discard deletes a draft with no question asked: the toast's Undo writes it again where it was.
+  // discard deletes a draft with no question asked, its Undo (CB.notify) writing it again where it was
+  // (CB.reviews.discard, the editor card's and the QA viewer's Discard too).
   async function discard(id) {
-    const c = find(id), path = ws();
-    if (!c) return;
-    try { await CB.reviews.remove(path, id); } catch (err) { toast(`Cannot discard the draft: ${err.message || err}`, 5000); return; }
-    const undo = () => CB.reviews.add(path, U.draftFields(c)).catch(err => toast(`Cannot put the draft back: ${err.message || err}`, 5000));
-    if (typeof toastAction === 'function') toastAction('Draft discarded', 'Undo', undo, 8000); else toast('Draft discarded', 4000);
+    const c = find(id);
+    if (c) await CB.reviews.discard(ws(), c);
   }
 
   // reply adds words to a comment sent: a new draft at the same place, which goes with the next
@@ -669,7 +684,8 @@
   async function sendReply(id, text) {
     const c = find(id), body = String(text || '').trim(), path = ws();
     if (!c || !body) return;
-    try { await CB.reviews.add(path, U.draftFields(c, body)); } catch (err) { toast(`Cannot add the reply: ${err.message || err}`, 5000); return; }
+    try { await CB.reviews.add(path, U.replyFields(c, body)); } catch (err) { CB.notify.fail({ text: `Cannot add the reply: ${err.message || err}` }); return; }
+    unsent.delete(id);
     replying = '';
     shownHTML = '';
     render();
@@ -710,10 +726,10 @@
   async function ghReply(c, text) {
     const body = String(text || '').trim();
     if (!body) return;
-    ghKept.set(c.id, String(text));
+    unsent.set(c.id, String(text));
     const o = await CB.prFeedback.write(ws(), c.gh.id, prsutil.THREAD_REPLY, body);
     if (!o || !o.ok) return;
-    ghKept.delete(c.id);
+    unsent.delete(c.id);
     if (replying === c.id) { replying = ''; shownHTML = ''; render(); focusRow(c.id); }
   }
 
@@ -749,9 +765,21 @@
     return res.ok;
   }
 
+  // cancelRound cancels a queued round (POST /api/reviews/rounds/cancel), a hold (CB.notify) with no
+  // question: its line leaves the list at once and comes back on Undo or a refusal; its comments are
+  // resolved and do not go to the agent, and can be reopened.
   async function cancelRound(round) {
-    if (!await CB.confirm({ title: `Cancel round ${round}?`, text: 'Its comments are resolved and do not go to the agent; you can reopen them.', ok: 'Cancel round', danger: true, icon: 'rounds' })) return;
-    if (await roundCall('rounds/cancel', round)) toast(`Round ${round} cancelled`, 4000);
+    const path = ws(), id = `${path}#r${round}`;
+    if (cancelling.has(id)) return;
+    cancelling.add(id);
+    shownHTML = '';
+    render();
+    const o = await CB.notify.hold({ key: (stateOf(path) || {}).key || '', text: `Cancelling round ${round}`, failed: 'Not cancelled', done: `Cancelled round ${round}`, also: 'its comments are resolved; you can reopen them', undone: `round ${round} stays queued`,
+      commit: { method: 'POST', url: '/api/reviews/rounds/cancel', body: { workspace: path, round } } });
+    if (o.state === 'done') await load(path).catch(() => {});
+    cancelling.delete(id);
+    shownHTML = '';
+    render();
   }
 
   async function outdatedAct(a, id, line) {
@@ -813,6 +841,11 @@
     tab: dir => { const m = modelNow(); return !!m && setTab(P.tabStep(m.tabs.map(t => t.id), tabOf(ws(), m), dir)); },
   });
 
+  host.addEventListener('input', e => {
+    const id = e.target.matches('[data-pa="reply-field"]') && (e.target.closest('.pa-row') || {}).dataset?.id;
+    if (id) { if (e.target.value.trim()) unsent.set(id, e.target.value); else unsent.delete(id); }
+  });
+
   // The pane's own keys act on the row picked: E, R, X, Space, O, M and ⌫ (commentsutil.keyAct).
   // ⌘↵ in the reply box adds the reply; Enter alone is a new line.
   host.addEventListener('keydown', e => {
@@ -858,7 +891,7 @@
     const path = ws();
     if (!path || typeof showMenu !== 'function') return false;
     const n = U.counts(commentsOf(path)), reviewer = reviewerAt(path), item = (label, action, title) => ({ html: `<span class="mcheck"></span><span>${escHtml(label)}</span>`, title, action });
-    showMenu(at, [item('Refresh', () => load(path).catch(err => toast(`Cannot read the comments: ${err.message || err}`, 5000)), 'Read the comments again'),
+    showMenu(at, [item('Refresh', () => load(path).catch(err => CB.notify.fail({ text: `Cannot read the comments: ${err.message || err}` })), 'Read the comments again'),
       ...(reviewer || !n.total ? [] : [item(R.roundOpener(R.nextRound(stateOf(path)).n, goingIn(path).all), () => CB.changes.submitDialog(path), `The round's verdict, scope (${plural(repoCount() || 1, 'repo')} and kinds) and summary, before it goes`)]),
       ...(n.in ? [item('Copy drafts as text', copyForChat, 'Copies the drafts going, one line each')] : []), 'sep', ...layout]);
     return true;

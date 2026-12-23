@@ -539,6 +539,10 @@ func (o *TicketTool) roundStops(p *ledgerpkg.ClaudeProc) bool {
 	return ti != nil && ti.PendingAgents+ti.PendingWorkflows+ti.PendingTeammates > 0
 }
 
+// NotRegistered ends the detail of a conflict whose claude has started but not registered yet: the
+// review records it on the round it holds back, so Send now waits for it (Z7-09).
+const NotRegistered = " has not registered yet"
+
 // Promptable says whether the live claude p of a pane of the terminals takes a prompt typed now, or
 // why not (conflict): it has not registered yet, waits for an answer, or works. The pane's screen is
 // read afresh first: keys typed into a permission prompt, a question or a dialog it shows would
@@ -550,7 +554,7 @@ func (o *TicketTool) roundStops(p *ledgerpkg.ClaudeProc) bool {
 func (o *TicketTool) Promptable(p *ledgerpkg.ClaudeProc, pane *board.TmuxPane, pass Pass) (working bool, conflict *SubmitConflict) {
 	busyOK := pass == PassBusy
 	if p == nil {
-		return false, &SubmitConflict{Reason: "busy", Detail: "claude in " + pane.Session + " has not registered yet", Name: pane.Session}
+		return false, &SubmitConflict{Reason: "busy", Detail: "claude in " + pane.Session + NotRegistered, Name: pane.Session}
 	}
 	screens, now := terminal.ScreensOf(o.S), o.Now()
 	shown := screens.Read(pane, now, terminal.ScreenReader{Capture: o.Term.Tmux.CapturePane})
@@ -828,7 +832,7 @@ const SubmitStarted = "started" // a new conversation started on the prompt
 const SubmitTyped = "typed" // typed into its idle claude
 
 // TicketsBySrv holds each server's ticket routes, which its dashboard reports on.
-var TicketsBySrv sync.Map // *server -> *TicketOps
+var TicketsBySrv serverpkg.PerServer // *server -> *TicketOps
 
 // NewTicketTool is the ticket tool of server s: its CLI and the terminals where a ticket's sessions run.
 func NewTicketTool(s *serverpkg.Server) *TicketTool {

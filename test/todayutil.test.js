@@ -913,6 +913,7 @@ test('a PR\'s reasons in words and as chips', () => {
   assert.strictEqual(u.reasonText(inbox().mine[1]), 'ready to merge');
   assert.strictEqual(u.reasonText(inbox().replied[0]), 'dave answered 2 of your threads');
   assert.strictEqual(u.reasonText({ reasons: [{ code: 'requested', via: 'team' }, { code: 're-requested' }, { code: 'draft' }] }), 'requested from your team · re-requested · draft');
+  assert.deepStrictEqual(u.reasonChips({ reasons: [{ code: 'checks-running' }] }), [{ code: 'checks-running', text: 'checks still running', tone: '' }], 'approved with CI running waits on its checks, not a review');
   assert.strictEqual(u.reasonText({ reasons: [{ code: 'waiting-review', who: ['a<b>'] }] }), 'waiting on ab', 'logins keep their characters only');
 });
 

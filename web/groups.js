@@ -34,6 +34,8 @@
     set(k, v) { try { if (v == null) localStorage.removeItem('cb.' + k); else localStorage.setItem('cb.' + k, JSON.stringify(v)); } catch { /* private mode or full */ } },
   };
   const notify = (msg, ms) => (typeof toast === 'function' ? toast(msg, ms) : console.warn(msg));
+  // failed says something did not work: a CB.notify.fail, which stays until acted on (id keeps one)
+  const failed = (msg, o = {}) => (window.CB && CB.notify && CB.notify.fail ? CB.notify.fail({ text: msg, ...o }) : console.warn(msg));
   const appState = () => (typeof S !== 'undefined' && S) || null;
   const call = (fn, ...args) => { try { return fn(...args); } catch (err) { console.error(err); return undefined; } };
   const reviewReady = () => !!(CB.review && typeof CB.review.mount === 'function');
@@ -1105,9 +1107,10 @@
   }
 
   // closeTabs closes tabs of a group (keys: paths for file tabs, or opts.kind 'review' for review
-  // tabs of those paths). Closing the last tab of a file with unsaved edits asks first
-  // (CB.files.confirmClose); Cancel closes nothing. A group left without tabs goes, unless it is the
-  // last one. Resolves to whether the tabs closed.
+  // tabs of those paths). Closing the last tab of a file with unsaved edits asks nothing: its edits
+  // are kept as its draft first (CB.files.confirmClose), and an Undo opens those tabs again, the
+  // edits still unsaved; a draft that cannot be kept closes nothing, a failure saying why. A group
+  // left without tabs goes, unless it is the last one. Resolves to whether the tabs closed.
   async function closeTabs(groupId, keys, opts = {}) {
     const g = groupId == null ? activeGroup() : P.groups.get(groupId);
     if (!g) return false;
@@ -1115,16 +1118,18 @@
     let tabs = g.tabs.filter(t => want.has(t.key));
     if (!tabs.length) return true;
     const refocus = opts.focus != null ? !!opts.focus : g.el.contains(document.activeElement);
+    let dirty = [];
     if (opts.confirm !== false) {
       const leaving = new Set(tabs);
       const last = [...new Set(tabs.map(t => t.path))].filter(p => !allTabs().some(x => !leaving.has(x) && x.path === p));
-      const dirty = last.filter(p => { const f = CB.files.peek(p); return f && f.dirty(); });
+      dirty = last.filter(p => { const f = CB.files.peek(p); return f && f.dirty(); });
       if (dirty.length && !(await CB.files.confirmClose(dirty))) return false;
       if (P.groups.get(g.id) !== g) return false;
       tabs = g.tabs.filter(t => want.has(t.key)); // the strip may have changed while the dialog was up
       if (!tabs.length) return true;
     }
     for (const t of tabs) remember(g, t);
+    const kept = closed.slice(-tabs.length).filter(c => dirty.includes(c.path));
     const next = gu.nextActive(g.tabs.map(t => t.key), tabs.map(t => t.key), g.active && g.active.key);
     const hiding = tabs.includes(g.active);
     for (const t of tabs) removeTab(g, t);
@@ -1138,7 +1143,23 @@
     renderTabs(g);
     emitActive();
     schedulePersist();
+    if (kept.length) keptUndo(kept);
     return true;
+  }
+
+  // keptUndo offers, for 5 s, to open again the tabs of files closed with their unsaved edits kept as
+  // drafts (closeTabs): where each was, its edits still unsaved, as the models stayed.
+  function keptUndo(kept) {
+    const names = [...new Set(kept.map(c => fileName(c.path)))], one = names.length === 1;
+    CB.notify.undo({ text: `Closed ${one ? names[0] : names.length + ' files'}: ${one ? 'its' : 'their'} unsaved changes are kept as ${one ? 'a draft' : 'drafts'}`,
+      undone: `${one ? names[0] + ' is' : 'They are'} open again, unsaved`,
+      undo: () => {
+        for (const c of kept) { const i = closed.lastIndexOf(c); if (i >= 0) closed.splice(i, 1); }
+        return Promise.all(kept.map(c => {
+          const g = P.groups.get(c.group) || activeGroup(), pos = c.view ? { view: c.view } : c.caret ? { line: c.caret[0], col: c.caret[1], center: true } : {};
+          return open(c.path, { kind: c.kind, group: g.id, focus: c === kept[kept.length - 1], ...pos }).catch(() => null);
+        }));
+      } });
   }
 
   function closeActive() {
@@ -1431,7 +1452,7 @@
       const b = e.target.closest('button[data-a]');
       if (!b || P.pid !== pid || P.notice !== el) return;
       if (b.dataset.a === 'open') openDrafts(pid, left).catch(err => notify(err.message));
-      else discardDrafts(pid, left).catch(err => notify(`Cannot discard the unsaved changes: ${err.message}`, 6000));
+      else discardDrafts(pid, left, el).catch(err => failed(`Cannot discard the unsaved changes: ${err.message}`));
     });
     setNotice(el);
   }
@@ -1450,18 +1471,18 @@
   }
 
   // discardDrafts deletes the drafts offered, but those of files opened since: their models hold the
-  // edits now, and the page answers for their drafts.
-  async function discardDrafts(pid, left) {
-    left = left.filter(d => !CB.files.peek(d.path));
-    if (!left.length) { setNotice(null); return; }
-    const what = left.length === 1 ? fileName(left[0].path) : `${left.length} files`;
-    if (!(await CB.confirm({ title: `Discard the unsaved changes of ${what}?`, text: 'They cannot be brought back.', ok: 'Discard changes', danger: true, icon: 'diff' }))) return;
-    if (P.pid !== pid) return;
+  // edits now, and the page answers for their drafts. They cannot be brought back, so it is a hold
+  // (CB.notify), asking nothing: the notice (el) goes at once and comes back on Undo or a failure,
+  // the drafts deleted only once the hold ends.
+  async function discardDrafts(pid, left, el) {
     left = left.filter(d => !CB.files.peek(d.path));
     setNotice(null);
     if (!left.length) return;
-    await CB.files.discardDrafts(pid, left.map(d => d.path));
-    notify(`Discarded the unsaved changes of ${what}`);
+    const what = left.length === 1 ? fileName(left[0].path) : `${left.length} files`, paths = left.map(d => d.path);
+    const o = await CB.notify.hold({ text: `Discarding the unsaved changes of ${what}`, failed: 'Not discarded', done: `Discarded the unsaved changes of ${what}`, also: 'They cannot be brought back.',
+      undone: 'They stay, to open or discard', commit: CB.files.draftsRequest(pid, paths) });
+    if (o.state === 'done') { await CB.files.draftsGone(pid, paths); return; }
+    if (P.pid === pid && !P.notice && el && left.some(d => !CB.files.peek(d.path))) setNotice(el);
   }
 
   // ---------------------------------------------------------------- events

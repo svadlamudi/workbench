@@ -92,13 +92,28 @@ const notifyLocal = (() => {
     emit([id]);
   }
   function seen(ids) { for (const id of [].concat(ids || [])) { const r = find(id); if (r) r.seen = true; } }
+  // forget drops ended records (a held one stays, as the server's does)
+  function forget(ids) {
+    const gone = [];
+    for (const id of [].concat(ids || [])) { const r = find(id), i = records.indexOf(r); if (r && r.state !== 'held' && i >= 0) { records.splice(i, 1); gone.push(id); } }
+    if (gone.length) emit(gone);
+  }
+  // retry answers as the store's route does: a hold held again {status: 200, record}; a failure's
+  // way to try again done {status: 200, record: null}, the failure gone, or refused {status: 502,
+  // record, error}, the failure kept, seen, its also saying why this time
   async function retry(id) {
     const r = find(id), k = r && kept.get(id);
-    if (!r) return;
-    if (r.kind === 'hold' && r.state === 'failed' && k) return make('holds', { key: r.key, place: r.place, text: k.done ? r.text.replace(/^Not sent: .*/, k.done) : r.text, done: k.done, go: r.go, commit: k.commit });
-    if (k && k.retry) { const res = await notifySend(k.retry.method || 'POST', k.retry.url, k.retry.body).catch(() => ({ ok: false })); if (res.ok) { r.can = {}; r.seen = true; emit([id]); } }
+    if (!r) return { status: 404, error: 'no such record' };
+    if (r.kind === 'hold' && r.state === 'failed' && k) return { status: 200, record: await make('holds', { key: r.key, place: r.place, text: k.done ? r.text.replace(/^Not sent: .*/, k.done) : r.text, done: k.done, go: r.go, commit: k.commit }) };
+    if (!(k && k.retry)) return { status: 409, error: 'it offers no Try again' };
+    const res = await notifySend(k.retry.method || 'POST', k.retry.url, k.retry.body).catch(err => ({ ok: false, status: 0, json: { error: String(err && err.message || err) } }));
+    if (res.ok) { records.splice(records.indexOf(r), 1); kept.delete(id); emit([id]); return { status: 200, record: null }; }
+    const why = (res.json && res.json.error) || (res.status ? `HTTP ${res.status}` : "Workbench didn't answer");
+    Object.assign(r, { also: why, seen: true });
+    emit([id]);
+    return { status: 502, record: r, error: why };
   }
-  return { local: true, all: () => records.slice().reverse(), now, make, takeBack, pause, seen, retry };
+  return { local: true, all: () => records.slice().reverse(), now, make, takeBack, pause, seen, retry, forget };
 })();
 
 if (typeof window !== 'undefined') window.notifyLocal = notifyLocal;

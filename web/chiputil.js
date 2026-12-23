@@ -53,9 +53,11 @@ const chiputil = (() => {
   const baseName = p => str(p).split('/').filter(Boolean).slice(-2).join('/');
   const plain = text => str(text).replace(/^(You|Agent|Waiting|Stopped|Blocked):\s*/i, '').replace(/^Waiting on\s+/i, '');
 
+  // ASK_NOUN is the chip's word for an ask of a kind; a kind not listed takes its step's word (a PR
+  // that can merge: Decide). A merge run that stopped asks as blocked, its title "Merge stopped: …"
   const ASK_NOUN = {
     question: 'Question', poll: 'Question', turn: 'Your turn', waiting: 'Your turn', comment: 'PR comment', 'round-error': 'Round stuck',
-    signin: 'Sign-in needed', devenv: 'Dev env', 'devenv-turn': 'Dev env is yours', blocked: 'Blocked', inbox: 'PR update', merge: 'Merge stopped',
+    signin: 'Sign-in needed', devenv: 'Dev env', 'devenv-turn': 'Dev env is yours', blocked: 'Blocked', inbox: 'PR update',
     'review-request': 'Review requested', cleanup: 'Clean up',
   };
 

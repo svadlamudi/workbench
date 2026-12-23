@@ -13,6 +13,7 @@ import (
 	"testing"
 	"time"
 
+	"github.com/svadlamudi/workbench/internal/activity"
 	"github.com/svadlamudi/workbench/internal/jira"
 	"github.com/svadlamudi/workbench/internal/keys"
 	"github.com/svadlamudi/workbench/internal/ledger"
@@ -344,13 +345,16 @@ func TestCreateWorkspace(t *testing.T) {
 	jira.JiraOpsOf(m.Srv).Todo = &jira.JiraTodo{OK: true, Issues: []jira.TodoIssue{{Key: "NEW-5", Summary: "Export flakes"}}}
 	jira.JiraOpsOf(m.Srv).Mu.Unlock()
 	api := filepath.Join(m.clones, "api")
+	jobs := m.jobs(t)
+	var last activity.Record
 	create := func(body map[string]any) (int, workspaceCreated) {
 		t.Helper()
 		rec := testkit.Call(t, m.Mux, "POST", "/api/sessions/workspace", body)
-		if rec.Code != http.StatusOK {
+		if rec.Code != http.StatusAccepted {
 			return rec.Code, workspaceCreated{}
 		}
-		return rec.Code, testkit.Decode[workspaceCreated](t, rec)
+		last = jobs.wait(t, testkit.Decode[startAnswer](t, rec).Job.ID)
+		return http.StatusOK, createdOf(t, last)
 	}
 	commands := func(res workspaceCreated) []string {
 		var out []string
@@ -377,6 +381,10 @@ func TestCreateWorkspace(t *testing.T) {
 	if *res.Moved != (moveResult{Name: "api-1", Mode: moveTyped, Workspace: space, Command: "/cd " + space}) {
 		t.Errorf("moved %+v", res.Moved)
 	}
+	if last.State != activity.StateDone || last.Text != "Made NEW-5's workspace: 2 worktrees" || last.Also != "Moved the conversation into it" || last.Key != "NEW-5" ||
+		last.Go == nil || string(last.Go.Args) != `{"path":"`+space+`","terminal":"api-1"}` {
+		t.Errorf("its record: %+v %+v", last, last.Go)
+	}
 	if got := waitLine(t, typed); got != "/cd "+space+"\n" {
 		t.Errorf("claude got %q", got)
 	}
@@ -400,6 +408,9 @@ func TestCreateWorkspace(t *testing.T) {
 	if brief := testkit.ReadString(t, filepath.Join(m.Srv.Cfg.DocsDir, key+"-brief.md")); !strings.HasPrefix(brief, "# Tidy the export copy\n\nKey: "+key+" (no Jira ticket)") {
 		t.Errorf("brief %q", brief)
 	}
+	if last.Key != key || last.Text != "Made "+key+"'s workspace: 1 worktree" || last.Also != "Not moved: it runs outside Workbench's terminals, so run /cd "+filepath.Join(m.Spaces, key)+" in it yourself" {
+		t.Errorf("a new item's record: %q %q %q", last.Key, last.Text, last.Also)
+	}
 
 	// A ticket on the board keeps its entry; its conversation, never written, cannot move.
 	const unwritten = "5ab0b1d0-0000-4000-8000-0000000000ff"
@@ -415,6 +426,9 @@ func TestCreateWorkspace(t *testing.T) {
 	code, res = create(map[string]any{"id": unwritten, "ticket": "NEW-6", "title": "fail-start please", "repos": []string{"web"}})
 	if code != http.StatusOK || res.OK || !strings.Contains(res.Error, "cannot start NEW-6") || !slices.Equal(commands(res), []string{"ticket start NEW-6 --title 'fail-start please'"}) {
 		t.Errorf("start fails: %d %+v", code, res)
+	}
+	if last.State != activity.StateFailed || !strings.HasPrefix(last.Text, "Not made: ") || !strings.Contains(last.Text, "cannot start NEW-6") || !last.Can.Retry || last.Go != nil {
+		t.Errorf("a failure's record: %s %q retry %v", last.State, last.Text, last.Can.Retry)
 	}
 	testkit.WriteFile(t, filepath.Join(m.Tickets, ".space-fails"), "")
 	code, res = create(map[string]any{"id": unwritten, "ticket": "DEMO-7", "repos": []string{"web"}})

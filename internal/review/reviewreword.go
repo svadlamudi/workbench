@@ -36,7 +36,8 @@ import (
 // whole answer, a fence around all of it and a preamble before it dropped (rewordAnswer). An unknown
 // comment answers 404, one sent, resolved or outdated 409 (only a draft is reworded), a failure of
 // Claude's or no comment in its answer 502 with its words, and more than rewordMaxRunning at once 429.
-// A call's cost counts in the spend as a tidied task's does.
+// A call's cost counts in the spend as a tidied task's does. With job set it runs as a job
+// (rewordjob.go).
 
 const (
 	rewordMaxInstruction = 1 << 10
@@ -95,6 +96,10 @@ func (rv *Reviews) handleReword(w http.ResponseWriter, r *http.Request) {
 	a := agentrun.AgentHostOf(rv.S)
 	if a == nil {
 		httpx.HTTPErr(w, http.StatusServiceUnavailable, errors.New("the agent routes are off: no Claude to reword with"))
+		return
+	}
+	if req.Job && rv.jobs != nil {
+		rv.startRewordJob(w, ws, c, instruction, req.Label, req.Base)
 		return
 	}
 	if !rv.startReword() {

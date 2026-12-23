@@ -175,9 +175,36 @@
     check('Esc cancels', await asked, false);
   }
 
+  // polish1 M1: the question's own backdrop fades in under it over --motion-fast and goes as a copy
+  // fading where it was, as a dialog's scrim does (modal.js); under reduced motion it comes and goes at once
+  async function eases() {
+    const runs = el => (el ? el.getAnimations().map(a => Math.round(a.effect.getTiming().duration)) : null);
+    const copies = () => [...document.querySelectorAll('.cf-back.mo-copy')];
+    try {
+      CB.motion.reduced(false);
+      const fast = CB.motion.speed('fast');
+      let asked = CB.confirm({ title: 'Reopen this comment?', ok: 'Reopen' });
+      const inBack = runs($('.cf-back')), inDialog = runs(dialog());
+      key('Escape');
+      await asked;
+      const copy = copies()[0], outBack = runs(copy);
+      check('polish1 M1: the backdrop fades in with the dialog, over --motion-fast', [inBack.length > 0 && inBack.every(d => d === fast), inDialog.length > 0], [true, true]);
+      check('polish1 M1: …and goes as a copy fading over --motion-fast, the live backdrop gone at once',
+        [!!copy, outBack && outBack.length > 0 && outBack.every(d => d === fast), document.querySelectorAll('.cf-back:not(.mo-copy)').length, copy && copy.inert], [true, true, 0, true]);
+      for (const a of document.getAnimations()) a.finish();
+      await until(() => !copies().length, 2000, 'the copy goes once its fade ends');
+      CB.motion.reduced(true);
+      asked = CB.confirm({ title: 'Reopen this comment?', ok: 'Reopen' });
+      const still = runs($('.cf-back'));
+      key('Escape');
+      await asked;
+      check('polish1 M1: under reduced motion the backdrop comes and goes at once', [still, copies().length], [[], 0]);
+    } finally { CB.motion.reduced(null); }
+  }
+
   const write = () => { document.getElementById('out').textContent = JSON.stringify({ ...OUT, passed: `${OUT.cases.filter(x => x.ok).length} of ${OUT.cases.length}` }, null, 1); };
   try {
-    for (const phase of [shows, answers, stacked, queue, system]) {
+    for (const phase of [shows, answers, stacked, queue, system, eases]) {
       OUT.phase = phase.name;
       await phase();
       write();

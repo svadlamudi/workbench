@@ -26,7 +26,15 @@
       comment('o2', 12, { body: 'Name this better.' }),
     ],
   };
+  // DRAFTS are the editor's drafts the server keeps (editor.js): one of a file no tab shows, left from
+  // last time, which the editor layout's restore offers to open or discard
+  window.SAVES = [];
+  window.B3FILES = FILES;
+  window.DRAFTS = [{ path: SPACE + '/api/notes.md', base: 'b1', client: 'other', updated: iso(now - 600e3), size: 12, live: false }];
   const ROUTES = {
+    'GET /api/drafts': () => DRAFTS,
+    'PUT /api/drafts': () => ({}),
+    'DELETE /api/drafts': q => { const gone = q.getAll('path'); window.DRAFTS = DRAFTS.filter(d => !gone.includes(d.path)); return {}; },
     'GET /api/changes': () => ({ base: 'origin/main', deleted: [], files: [
       { path: SPACE + '/api/long.go', rel: 'api/long.go', status: 'A', repo: 'api', changes: [{ kind: 'add', start: 0, end: 119, id: 'long' }] },
       { path: SPACE + '/api/store.go', rel: 'api/store.go', status: 'M', repo: 'api', changes: [{ kind: 'mod', start: 0, end: 0, id: 'store', old: ['// old'], oldStart: 0 }] },
@@ -38,6 +46,13 @@
       if (BINARY[rel]) return { path: q.get('path'), binary: true, content: `Binary file (${BINARY[rel]} bytes)`, size: BINARY[rel], mtime: iso(now) };
       return content === undefined ? [404, { error: 'no such file' }] : { path: q.get('path'), content, writable: true, size: content.length, mtime: iso(now) };
     },
+    // a save writes FILES, as the file on disk (SAVES keeping each path saved)
+    'PUT /api/file': (q, body) => {
+      const rel = q.get('path').slice(SPACE.length + 1);
+      FILES[rel] = String(body);
+      SAVES.push(rel);
+      return { hash: 'h' + SAVES.length, stamp: 's' + SAVES.length, mtime: iso(Date.now()), size: FILES[rel].length };
+    },
     'GET /api/file/base': q => {
       const rel = q.get('path').slice(SPACE.length + 1), isNew = rel === 'api/long.go', content = isNew ? '' : FILES[rel].replace('// line 1\n', '// old\n');
       return { path: q.get('path'), rel, repo: 'api', exists: !isNew, content, commit: 'b'.repeat(40), short: 'b'.repeat(8), label: 'origin/main', size: content.length };
@@ -48,7 +63,7 @@
     const u = new URL(String(url), 'http://workbench.test'), key = String(opts.method || 'GET').toUpperCase() + ' ' + u.pathname, route = ROUTES[key];
     if (!route) return inner(url, opts);
     CALLS.push(key + u.search);
-    const r = route(u.searchParams);
+    const r = route(u.searchParams, opts.body);
     return Array.isArray(r) && typeof r[0] === 'number' ? answer(r[1], r[0]) : answer(r);
   };
 })();

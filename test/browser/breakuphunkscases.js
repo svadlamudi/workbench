@@ -288,6 +288,9 @@
 
       // Create sends each file whole under files and each file in part under hunks, by id
       q('.ok').click();
+      // Create is a job the dialog shows to its end (bg-work round 2); Done closes it
+      await until(() => dlg() && dlg().dataset.state === 'done');
+      q('.row-btns [data-act="done"]').click();
       await until(() => !dlg());
       const sent = posts().filter(c => !c[1].dry).at(-1)[1];
       check('Create sends the files whole and the changes by id', sent, { ws: STACK.SPACE, mode: 'separate', pieces: [
@@ -388,6 +391,9 @@
       check('moved back, the block is change 1 again, the file whole', [buckets()[1], buckets()[2], parts(0)],
         [['0', ['api/cache.go', '#1', 'api/cache_test.go']], ['1', ['api/store.go', 'web/ui.js', 'web/old.js']], [['1', 'package api', 'lines 1–40 · can be cut', '+40 −0']]]);
       q('.ok').click();
+      // Create is a job the dialog shows to its end (bg-work round 2); Done closes it
+      await until(() => dlg() && dlg().dataset.state === 'done');
+      q('.row-btns [data-act="done"]').click();
       await until(() => !dlg());
       check('Create names no part', posts().filter(c => !c[1].dry).at(-1)[1], { ws: STACK.SPACE, mode: 'stacked', pieces: [
         { title: 'Add the token cache', files: ['api/cache.go', 'api/cache_test.go'] }, { title: 'Store', files: ['api/store.go', 'web/ui.js', 'web/old.js'] }] });

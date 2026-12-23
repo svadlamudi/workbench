@@ -193,7 +193,7 @@ body { font-size: var(--ui-size); }
 .dc-plus.sel { border-color: var(--sel-ring); background: var(--sel-ring); color: var(--g-11); }
 .rb-opt:focus-visible, .rb-link:focus-visible, .rb-row-fold:focus-visible { outline-color: var(--focus-ring); }
 input:is([type="checkbox"], [type="radio"], [type="range"]):not(.cu-force input) { accent-color: var(--sel-ring) !important; }
-.sb-right > :not(.hidden):not(:empty) + :not(.hidden):not(:empty) { border-left-color: var(--g-3a); }
+.sb-right > :not(.hidden, .sb-drop, :empty) ~ :not(.hidden, .sb-drop, :empty) { border-left-color: var(--g-3a); }
 #app.dash-on :is(#sbPos, #sbEol, #sbEnc, #sbIndent) { display: none; }
 
 /* FE03: the left slot has one head row, the view's own (Project's, Changes', Find's): its ⤢ and –
@@ -216,6 +216,8 @@ input:is([type="checkbox"], [type="radio"], [type="range"]):not(.cu-force input)
 .tab-back svg.ic { transform: rotate(180deg); flex: none; }
 .tab-back > span { min-width: 0; overflow: hidden; text-overflow: ellipsis; }
 #wshead .tab-back { margin-left: 0; }
+#wshead .tab-back.wh-back-short { padding: 0 6px; }
+#wshead .tab-back.wh-back-short > span { display: none; }
 
 /* The left slot's head shares its row with the view's own: Changes folds Refresh / Expand All /
    Collapse All into its ⋮ menu, then drops the All | Uncommitted switch, before they could meet the

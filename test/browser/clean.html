@@ -143,6 +143,8 @@ window.fetch = async (url, opts = {}) => {
     if (line.ok && !body.dryRun) { line.killed = w.sessions; delete WSCLEAN[body.path]; }
     return json(line);
   }
+  // Assign to me: SBX-99 is Grace Example's in Jira until taken over (reassign)
+  if (path === 'jira/assign') return body.reassign || body.key !== 'SBX-99' ? json({ assigned: true, key: body.key }) : json({ error: 'assigned to someone else', assignee: 'Grace Example' }, 409);
   if (path === 'tickets/status') {
     const how = MOVES[body.key] || 'ok', step = (exitCode, output, statuses) => ({ cmd: `twg jira workitem get ${body.key} --fields status -o json`, exitCode, output, statuses });
     if (how === 'refused' && !body.leaveJira) {
@@ -157,6 +159,7 @@ window.fetch = async (url, opts = {}) => {
   return json({});
 };
 </script>
+<script src="notifystub.js"></script>
 <!-- The profile the util scripts read (web/profile.js): the example's, as GET /api/profile answers it -->
 <script src="../../web/profile.js"></script>
 <script>

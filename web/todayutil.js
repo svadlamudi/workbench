@@ -1054,6 +1054,7 @@ const todayutil = (() => {
       case 'stale-approval': return { code: x.code, text: `approval on an older commit${by}`, tone: 'warn' };
       case 'ready-to-merge': return { code: x.code, text: 'ready to merge', tone: 'ok' };
       case 'waiting-review': return { code: x.code, text: who.length ? `waiting on ${who.join(', ')}` : 'waiting for a review', tone: '' };
+      case 'checks-running': return { code: x.code, text: 'checks still running', tone: '' };
       case 'draft': return { code: x.code, text: 'draft', tone: 'draft' };
       case 'requested': return { code: x.code, text: x.via === 'team' ? 'requested from your team' : x.via === 'codeowner' ? 'requested as code owner' : 'review requested', tone: 'info' };
       case 're-requested': return { code: x.code, text: 're-requested', tone: 'warn' };

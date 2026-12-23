@@ -19,6 +19,7 @@ import (
 	"strings"
 	"time"
 
+	"github.com/svadlamudi/workbench/internal/activity"
 	"github.com/svadlamudi/workbench/internal/askspace"
 	"github.com/svadlamudi/workbench/internal/board"
 	"github.com/svadlamudi/workbench/internal/fsx"
@@ -388,10 +389,21 @@ type workspaceInput struct {
 }
 
 // readWorkspaceInput reads and checks Create Workspace's JSON body.
-func readWorkspaceInput(r *http.Request) (workspaceInput, error) {
+func readWorkspaceInput(r *http.Request) (workspaceInput, []byte, error) {
 	if mt, _, _ := mime.ParseMediaType(r.Header.Get("Content-Type")); mt != "application/json" {
-		return workspaceInput{}, errors.New("send {id, ticket, title, repos, base} as JSON")
+		return workspaceInput{}, nil, errors.New("send {id, ticket, title, repos, base} as JSON")
 	}
+	data, err := io.ReadAll(io.LimitReader(r.Body, maxFormBody))
+	if err != nil {
+		return workspaceInput{}, nil, fmt.Errorf("bad JSON body: %w", err)
+	}
+	in, err := parseWorkspaceInput(data)
+	return in, data, err
+}
+
+// parseWorkspaceInput is Create Workspace's request from its JSON body: the request's, or the one a
+// Retry runs again.
+func parseWorkspaceInput(data []byte) (workspaceInput, error) {
 	var body struct {
 		ID     string   `json:"id"`
 		Ticket string   `json:"ticket"`
@@ -401,7 +413,7 @@ func readWorkspaceInput(r *http.Request) (workspaceInput, error) {
 		Cols   int      `json:"cols"`
 		Rows   int      `json:"rows"`
 	}
-	if err := json.NewDecoder(io.LimitReader(r.Body, maxFormBody)).Decode(&body); err != nil {
+	if err := json.Unmarshal(data, &body); err != nil {
 		return workspaceInput{}, fmt.Errorf("bad JSON body: %w", err)
 	}
 	in := workspaceInput{id: body.ID, base: strings.TrimSpace(body.Base), cols: terminal.DefaultCols, rows: terminal.DefaultRows}
@@ -448,68 +460,78 @@ func readWorkspaceInput(r *http.Request) (workspaceInput, error) {
 	return in, nil
 }
 
-// workspaceCreated is what POST /api/sessions/workspace did: the CLI steps, in order, stopping at
-// the first that failed, then the move.
+// workspaceCreated is what Create Workspace did, its job's result: the CLI steps, in order, stopping
+// at the first that failed or at Stop, then the move.
 type workspaceCreated struct {
 	OK        bool             `json:"ok"` // the ticket and its workspace are there
 	Key       string           `json:"key,omitempty"`
 	Workspace string           `json:"workspace,omitempty"`
+	Repos     int              `json:"repos,omitempty"` // the worktrees it was made with
 	Steps     []writes.CLIStep `json:"steps"`
 	Error     string           `json:"error,omitempty"`    // why it stopped
+	Stopped   bool             `json:"stopped,omitempty"`  // Stop was pressed before a step it had left
 	Moved     *moveResult      `json:"moved,omitempty"`    // the conversation moved into the workspace
 	Conflict  *moveConflict    `json:"conflict,omitempty"` // why it did not
 }
 
 // handleCreateWorkspace is POST /api/sessions/workspace {id, ticket? | title, repos, base?, cols?,
-// rows?}: the conversation gets a ticket and its workspace, and moves into it. It answers {ok, key,
-// workspace, steps, error?, moved?, conflict?}: ok once the workspace is there, whether or not the
-// conversation could move.
+// rows?}: the conversation gets a ticket and its workspace, and moves into it, as a job
+// (createjob.go). It answers 202 {job} at once, or {job, joined} with the one making a workspace for
+// the conversation already; 409 {error} when another job holds the ticket.
 func (o *TicketOps) handleCreateWorkspace(w http.ResponseWriter, r *http.Request) {
-	in, err := readWorkspaceInput(r)
+	in, body, err := readWorkspaceInput(r)
 	if err != nil {
 		httpx.HTTPErr(w, http.StatusBadRequest, err)
 		return
 	}
-	if o.SrcDir == "" {
-		httpx.HTTPErr(w, http.StatusBadRequest, askspace.ErrNoClones)
+	if err := o.createReady(in); err != nil {
+		httpx.HTTPErr(w, http.StatusBadRequest, err)
 		return
-	}
-	for _, repo := range in.repos {
-		if !tickettool.IsMainCheckout(filepath.Join(o.SrcDir, repo)) {
-			httpx.HTTPErr(w, http.StatusBadRequest, fmt.Errorf("%s is not a clone in %s", repo, o.Tilde(o.SrcDir)))
-			return
-		}
 	}
 	if err := o.Term.Ready(); err != nil {
 		httpx.HTTPErr(w, http.StatusServiceUnavailable, err)
 		return
 	}
-	if !o.WaitCLI(w, r) {
-		return
+	rec, joined, err := o.startCreate(in, body)
+	var refused *activity.Refused
+	switch {
+	case errors.As(err, &refused):
+		httpx.HTTPErr(w, http.StatusConflict, err)
+	case err != nil:
+		httpx.HTTPErr(w, http.StatusServiceUnavailable, err)
+	case joined:
+		httpx.WriteJSON(w, map[string]any{"job": rec, "joined": true})
+	default:
+		httpx.WriteJSONAs(w, http.StatusAccepted, map[string]any{"job": rec})
 	}
-	ctx := context.WithoutCancel(r.Context()) // a client that leaves does not stop a creation halfway
-	res := o.createWorkspace(ctx, in)
-	o.UnlockCLI()
-	if res.OK {
-		moved, conflict, err := o.moveFor(ctx, in.id, res.Key, res.Workspace, in.cols, in.rows)
-		switch {
-		case err != nil:
-			res.Conflict = &moveConflict{Reason: "error", Detail: err.Error(), Command: moved.Command}
-		case conflict != nil:
-			res.Conflict = conflict
-		default:
-			res.Moved = &moved
+}
+
+// createReady checks what Create Workspace needs before it starts: the clones, each repo one of them.
+func (o *TicketOps) createReady(in workspaceInput) error {
+	if o.SrcDir == "" {
+		return askspace.ErrNoClones
+	}
+	for _, repo := range in.repos {
+		if !tickettool.IsMainCheckout(filepath.Join(o.SrcDir, repo)) {
+			return fmt.Errorf("%s is not a clone in %s", repo, o.Tilde(o.SrcDir))
 		}
 	}
-	httpx.WriteJSON(w, res)
+	return nil
 }
 
 // createWorkspace gives a conversation its ticket and the ticket's workspace through the ticket CLI,
-// stopping at the first step that fails. The caller holds the CLI lock.
-func (o *TicketOps) createWorkspace(ctx context.Context, in workspaceInput) workspaceCreated {
+// stopping at the first step that fails, or before the next once ctx ends (Stop): a step is never
+// cut halfway. say hears each step as it begins, and named a new item's key once it is chosen,
+// before its first step. The caller holds the CLI lock.
+func (o *TicketOps) createWorkspace(ctx context.Context, in workspaceInput, say func(step string), named func(key string)) workspaceCreated {
 	res := workspaceCreated{Steps: []writes.CLIStep{}}
 	run := func(args ...string) bool {
-		st := o.RunCLI(ctx, args...)
+		if ctx.Err() != nil {
+			res.Stopped = true
+			return false
+		}
+		say(createStep(args))
+		st := o.RunCLI(context.WithoutCancel(ctx), args...)
 		res.Steps = append(res.Steps, st)
 		if !st.OK() {
 			res.Error = review.CLIFailure(st)
@@ -517,7 +539,7 @@ func (o *TicketOps) createWorkspace(ctx context.Context, in workspaceInput) work
 		return st.OK()
 	}
 	if in.ticket == "" {
-		key, ok := o.newItem(ctx, in.title, run, &res)
+		key, ok := o.newItem(ctx, in.title, run, &res, named)
 		if !ok {
 			return res
 		}
@@ -554,14 +576,14 @@ func (o *TicketOps) createWorkspace(ctx context.Context, in workspaceInput) work
 		res.Error = fmt.Sprintf("ticket space %s ran, but %s is not a directory", res.Key, o.Tilde(res.Workspace))
 		return res
 	}
-	res.OK = true
+	res.OK, res.Repos = true, len(in.repos)
 	return res
 }
 
 // newItem makes a no-ticket item for Create Workspace as POST /api/sessions/local makes one: its key,
 // its brief in docs_dir, where it outlives the space `ticket space` makes next (local.go), never
 // written over another, and its ledger entry. The caller holds the CLI lock.
-func (o *TicketOps) newItem(ctx context.Context, title string, run func(args ...string) bool, res *workspaceCreated) (string, bool) {
+func (o *TicketOps) newItem(ctx context.Context, title string, run func(args ...string) bool, res *workspaceCreated, named func(key string)) (string, bool) {
 	dir, err := briefFolder(o.S.Cfg)
 	if err != nil {
 		res.Error = err.Error()
@@ -572,6 +594,7 @@ func (o *TicketOps) newItem(ctx context.Context, title string, run func(args ...
 		res.Error = err.Error()
 		return "", false
 	}
+	named(key)
 	brief := filepath.Join(dir, spaces.BriefName(key))
 	if err := fsx.WriteNewFile(brief, []byte(briefMarkdown(key, localInput{title: title}))); err != nil {
 		res.Error = err.Error()

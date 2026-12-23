@@ -112,7 +112,7 @@
       check('the status bar shows on Home with ? last and nothing for crumbs', [seen($1('#statusbar')), right[right.length - 1].id, $1('#sbCrumbs').textContent, seen($1('#sbCrumbs'))], [true, 'sbHelp', '', false]);
       check('on Home the bar keeps only ⌘K and Help (and the connection while it is down); Remote is the workspace\'s (W59-5)',
         right.map(e => e.id).filter(id => id !== 'sbConn'), ['sbSearch', 'sbHelp']);
-      const hidden = ['sbCrumbs', 'sbPos', 'sbEol', 'sbEnc', 'sbIndent', 'sbState', 'sbIndex', 'sbGopls', 'sbLink', 'sbGit', 'sbRemote'];
+      const hidden = ['sbCrumbs', 'sbPos', 'sbEol', 'sbEnc', 'sbIndent', 'sbState', 'sbGopls', 'sbLink', 'sbGit', 'sbRemote'];
       const displayed = () => hidden.filter(id => $1('#' + id) && getComputedStyle($1('#' + id)).display !== 'none');
       check('Remote, when on, waits for a workspace: Home has no room for it (W59-5)', displayed(), []);
       $1('#sbRemote').classList.add('hidden');
@@ -128,9 +128,9 @@
       check('a mouse on Home reaches its tabs, the rail\'s search and gear, and the status bar\'s ⌘K hint before ?',
         [hit('#homeTabs [data-tab="board"]'), hit('#wsnav .rail [data-rail="search"]'), hit('#wsnav .rail-foot [data-rail="settings"]'), hit('#sbSearch'), right[right.length - 2].id, $1('#sbSearch').textContent], [true, true, true, true, 'sbSearch', '⌘K']);
       const railOrder = [...$1('#wsnav .rail').children].map(c => c.dataset.rail || c.className.split(' ')[0]);
-      check('the rail leads with the anvil (Home, the neutral logo), the search under it, then the + tile (r16) over the first workspace; its foot holds the gear and the fold',
-        [railOrder.slice(0, 5), seen($1('#wsnav .rail-home .anvil-mark')), getComputedStyle($1('#wsnav .rail-home .anvil-mark')).backgroundColor === colourOf('var(--logo-bg)'), [...$1('#wsnav .rail-foot').children].map(b => b.dataset.rail)],
-        [['home', 'search', 'new', 'rail-div', 'rail-scroll'], true, true, ['settings', 'unfold']]);
+      check('the rail leads with the anvil (Home, the neutral logo), the search under it, then the + tile (r16) over the first workspace; its foot holds the bell, the gear and the fold',
+        [railOrder.slice(0, 5), seen($1('#wsnav .rail-home .anvil-mark')), getComputedStyle($1('#wsnav .rail-home .anvil-mark')).backgroundColor === colourOf('var(--logo-bg)'), [...$1('#wsnav .rail-foot').children].map(b => b.dataset.rail || (b.matches('[data-bell]') ? 'bell' : ''))],
+        [['home', 'search', 'new', 'rail-div', 'rail-scroll'], true, true, ['bell', 'settings', 'unfold']]);
 
       // ---- the workspace bar on every view (D1 revised)
       const homeEntry = () => $1('#wsnav .rail-home');
@@ -289,7 +289,7 @@
       }
       const corner = [...document.querySelectorAll('button')].filter(b => { const r = b.getBoundingClientRect(); const bar = box('#statusbar').t; return r.width && r.height && b.offsetParent !== null && r.left < 80 && r.bottom > bar - 80 && r.top < bar && /^panel-/.test((b.querySelector('[data-ic]') || { dataset: {} }).dataset.ic || ''); });
       check('no fold toggles on the strips: the rail\'s fold is the one panel-shaped icon in the bottom-left corner above the bar (G-42)', [$$('.vstrip .vs-fold').length, ['lsFold', 'rsFold', 'bsFold'].filter(id => document.getElementById(id)), corner.map(b => b.className.split(' ')[0])], [0, [], ['rail-unfold']]);
-      check('in a workspace the bar has its crumbs and the index cell again', [$1('#statusbar').classList.contains('sb-cover'), seen($1('#sbCrumbs')), $1('#sbIndex').textContent, seen($1('#sbIndex'))], [false, true, '1,204 files indexed', true]);
+      check('in a workspace the bar has its crumbs again, and no index count (the bar holds facts about the file and trouble)', [$1('#statusbar').classList.contains('sb-cover'), seen($1('#sbCrumbs')), $1('#sbIndex'), /files indexed/.test($1('#statusbar').textContent)], [false, true, null, false]);
       {
         // r20fable-4: short of room the crumbs' names give way, never the file icon or the › between them
         const crumbs = $1('#sbCrumbs'), was = crumbs.innerHTML, maxWas = crumbs.style.maxWidth;
@@ -653,6 +653,30 @@
         }
         if (wsWas) { await CB.ws.open(wsWas); } else if (tabWas) CB.shell.tabs.show(tabWas);
         await sleep(50);
+      }
+      // Remote Control's Restart ends the sessions running through it: a hold, asking nothing, that
+      // goes out only once it ends, its Undo sending nothing
+      {
+        window.REMOTE = { enabled: true, running: true, session: 'remote', sessions: 2, url: '' };
+        const restarts = () => CALLS.filter(c => c === 'POST /api/remote-control/restart').length;
+        const restartOf = async () => {
+          $1('#sbRemote').click();
+          await until(() => [...document.querySelectorAll('.cb-menu [role="menuitem"]')].some(m => m.textContent.trim() === 'Restart'), 3000);
+          [...document.querySelectorAll('.cb-menu [role="menuitem"]')].find(m => m.textContent.trim() === 'Restart').click();
+          await until(() => FAKE.records.some(r => r.kind === 'hold' && r.state === 'held' && r.text === 'Restarting Remote Control'), 3000);
+          return FAKE.records.find(r => r.kind === 'hold' && r.state === 'held' && r.text === 'Restarting Remote Control');
+        };
+        const first = await restartOf();
+        check('Restart Remote Control is a hold saying the sessions it ends, with no question and nothing sent yet',
+          [first.also, !!document.querySelector('.cf-dialog'), restarts()], ['It ends the 2 sessions running through it, here and on claude.ai/code.', false, 0]);
+        await CB.activity.undo(first.id);
+        await sleep(50);
+        check('its Undo restarts nothing', restarts(), 0);
+        const second = await restartOf();
+        await FAKE.goOutNow(second.id);
+        await until(() => restarts() === 1, 3000);
+        check('once the hold ends, it restarts Remote Control', restarts(), 1);
+        window.REMOTE = null;
       }
       check('no errors on the page', ERRORS, []);
     } catch (err) {

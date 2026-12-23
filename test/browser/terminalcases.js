@@ -1,11 +1,11 @@
 'use strict';
-// terminalcases.js: the browser tests of the Terminal tab's Close dialog, run in terminal.html
-// (run.mjs). A tab's × asks whether to end the session too (an idle shell's ends it at once), which it does as the dialog opens, a
-// destructive action: Close in the danger style and the keyboard on Cancel, as every question before
-// one starts, a shell's and a claude session's alike; unchecked, Close Tab Only is its primary action,
-// and checked again Close is the danger style's again; Esc closes it, nothing ended; Close ends the
-// session (DELETE /api/sessions) and Close Tab Only closes its tab alone. It writes {cases: [{label,
-// ok, got, want}], error} into #out.
+// terminalcases.js: the browser tests of the Terminal tab's closing and ending, run in terminal.html
+// (run.mjs). A tab's ×, middle-click and menu End end its session with no question (CONTRACT section
+// 9): an exited pane at once, anything else as a hold, an idle shell too ("Ending sh", what stops,
+// Undo keeping it running, "Not ended" on a failure, one request, POST /api/sessions/end), its tab gone
+// at once and back as it was on Undo or a failure; the tab menu's Close tab only closes the tab alone, the
+// session left running in the + menu's Reopen list. It writes {cases: [{label, ok, got, want}], error}
+// into #out.
 (async () => {
   const OUT = { cases: [] };
   const sleep = ms => new Promise(r => setTimeout(r, ms));
@@ -14,18 +14,16 @@
   const waitFor = until;
   const check = (label, got, want) => OUT.cases.push({ label, ok: JSON.stringify(got) === JSON.stringify(want), got, want });
 
-  const dialog = () => $('.modal.term-close');
   const tabs = () => [...document.querySelectorAll('#bTermTabs .term-tab:not(.opening)')].map(t => t.dataset.name); // the sessions' tabs, not one on its way (Z7-16)
-  // ask clicks the × of a session's tab, which opens the Close dialog
-  async function ask(name) {
-    $(`#bTermTabs .term-tab[data-name="${name}"] .term-tab-x`).click();
-    await waitFor(() => dialog());
-    return dialog();
-  }
-  // looks is the dialog's action as it shows, its style, and the button the keyboard is on
-  const looks = m => {
-    const ok = $('.ok', m), a = document.activeElement;
-    return { ok: ok.textContent, style: ['danger', 'primary'].filter(c => ok.classList.contains(c)), keyboard: a && a.matches('.modal.term-close button') ? a.textContent : a && a.tagName };
+  const x = name => $(`#bTermTabs .term-tab[data-name="${name}"] .term-tab-x`).click();
+  const holds = () => NOTES.filter(n => n.kind === 'hold');
+  const words = o => o && { text: o.text, also: o.also, undone: o.undone, failed: o.failed, commit: o.commit };
+  const undoOf = text => TOAST_ACTS.filter(a => a.text === text && a.label === 'Undo').at(-1);
+  // menu opens a tab's menu and answers its rows, and the item of a row by its words
+  const menu = name => {
+    $(`#bTermTabs .term-tab[data-name="${name}"]`).dispatchEvent(new MouseEvent('contextmenu', { bubbles: true, cancelable: true }));
+    const items = MENU_ITEMS.at(-1) || [];
+    return { rows: MENUS.at(-1) || [], item: w => items.find(i => String(i.html || '').replace(/<[^>]+>/g, '') === w) };
   };
   const key = k => (document.activeElement || document.body).dispatchEvent(new KeyboardEvent('keydown', { key: k, bubbles: true, cancelable: true }));
 
@@ -50,27 +48,41 @@
       [['none', 'rgba(0, 0, 0, 0)'], true, true, true, true, ['Terminals']]);
   }
 
-  // ---- the dialog as it opens, its checkbox, Esc
+  // ---- a running session's × is a hold, no question: its tab goes at once, back on Undo or a failure
   async function opens() {
-    const m = await ask('api-sh'), end = $('.end', m);
-    check('a tab\'s × asks while something may run, End what runs in it checked: End in the danger style, the keyboard on Cancel', [end.checked, looks(m)],
-      [true, { ok: 'End', style: ['danger'], keyboard: 'Cancel' }]);
-    check('the dialog names the terminal by what it is, not by its id', $('h2', m).textContent, 'End sh?');
-    end.click();
-    check('unchecked, Close tab only is its primary action', [end.checked, looks(m).ok, looks(m).style], [false, 'Close tab only', ['primary']]);
-    end.click();
-    check('checked again, End in the danger style', [end.checked, looks(m).ok, looks(m).style], [true, 'End', ['danger']]);
-    $('.cancel', m).focus();
-    key('Escape');
-    check('Esc closes it, nothing ended', [!!dialog(), ENDED, tabs()], [false, [], ['PROJ-5-1', 'api-sh']]);
-    const c = await ask('PROJ-5-1');
-    check('a claude session\'s too, its conversation to resume later', [$('.tc-note', c).textContent, looks(c)],
-      ['Its conversation can be resumed later.', { ok: 'End', style: ['danger'], keyboard: 'Cancel' }]);
-    $('.cancel', c).click();
-    check('Cancel closes it, nothing ended', [!!dialog(), ENDED], [false, []]);
+    window.HOLD_MS = 60000;
+    let had = holds().length;
+    x('api-sh');
+    check('a running session\'s × asks nothing: its tab goes at once, nothing ended yet, one hold of one request',
+      [!!$('.modal'), tabs(), [...ENDED], holds().length - had, words(holds().at(-1))],
+      [false, ['PROJ-5-1'], [], 1, { text: 'Ending sh', also: 'its programs stop', undone: 'sh keeps running', failed: 'Not ended', commit: { method: 'POST', url: '/api/sessions/end', body: { names: ['api-sh'] } } }]);
+    check('its hold is about the workspace: its terminals', holds().at(-1).place, { view: 'terminal', ref: WS });
+    undoOf('Ending sh').run();
+    await waitFor(() => tabs().includes('api-sh'), 3000);
+    check('Undo: the tab is back where it was, nothing ended', [tabs(), [...ENDED]], [['PROJ-5-1', 'api-sh'], []]);
+
+    had = holds().length;
+    $('#bTermTabs .term-tab[data-name="PROJ-5-1"]').dispatchEvent(new MouseEvent('mousedown', { button: 1, bubbles: true, cancelable: true }));
+    const agent = holds().at(-1);
+    check('a middle-click is the same hold, the agent by its tab\'s name', [holds().length - had, agent.text, agent.undone, tabs()], [1, 'Ending Agent', 'Agent keeps running', ['api-sh']]);
+    undoOf('Ending Agent').run();
+    await waitFor(() => tabs().includes('PROJ-5-1'), 3000);
+
+    window.HOLD_MS = 0;
+    REFUSE_END.add('api-sh');
+    x('api-sh');
+    await waitFor(() => tabs().includes('api-sh') && holds().at(-1).text === 'Ending sh', 3000, 'the tab back after the refusal');
+    REFUSE_END.delete('api-sh');
+    check('a refused end: the hold fails ("Not ended", its pill says why) and the tab comes back', [tabs(), [...ENDED]], [['PROJ-5-1', 'api-sh'], []]);
+
+    const m = menu('api-sh');
+    check('the tab\'s menu: Close tab only beside End, no End… and no dialog', [m.rows.filter(r => /^(Close tab only|End|End…)$/.test(r)), !!$('.modal')], [['Close tab only', 'End'], false]);
+    MENUS.length = 0; // the menus shown from here on, for the + case
+    MENU_ITEMS.length = 0;
   }
 
-  // ---- the + makes a shell at once; the other kinds are under its arrow; an idle shell ends with no question
+  // ---- the + makes a shell at once; the other kinds are under its arrow; an idle shell's × is a hold
+  // too (it may have background jobs; idle is the last poll's word), an exited pane's closes at once
   async function plus() {
     const labels = () => [...document.querySelectorAll('#bTermTabs .term-tab .term-tab-label')].map(l => l.textContent);
     check('the tabs read what each is, never a session id', labels(), ['Agent', 'sh']);
@@ -81,11 +93,33 @@
     const rows = MENUS.at(-1) || [];
     check('its arrow holds the other kinds, and nothing that ends a terminal', [rows.some(r => /New Claude/i.test(r)), rows.some(r => /Kill|End/.test(r))], [true, false]);
     const xTip = n => $(`#bTermTabs .term-tab[data-name="${n}"] .term-tab-x`).title;
-    check('each tab\'s × says what it does: an idle shell ends at once, an agent asks first (Z7-15)',
-      [xTip('api-sh-4'), xTip('PROJ-5-1')], ['End the shell and close the tab (nothing runs in it)', 'Close the tab (asks whether to end what runs in it)']);
-    $('#bTermTabs .term-tab[data-name="api-sh-4"] .term-tab-x').click();
+    check('each tab\'s × says what it does: an idle shell and an agent end with 5 s to undo (Z7-15)',
+      [xTip('api-sh-4'), xTip('PROJ-5-1')], ['End the shell and close the tab, with 5 s to undo', 'End it and close the tab, with 5 s to undo (the tab\'s menu has Close tab only, to keep it running)']);
+    window.HOLD_MS = 60000;
+    ENDED.length = 0;
+    const had = holds().length;
+    x('api-sh-4');
     await waitFor(() => tabs().length === 2);
-    check('an idle shell ends at once and says so: no question', [tabs(), ENDED, !!dialog(), TOASTS.slice(-1)], [['PROJ-5-1', 'api-sh'], ['api-sh-4'], false, ['Ended sh 4']]);
+    check('an idle shell\'s × is a hold, its words short: the tab gone at once, nothing sent while it holds',
+      [tabs(), [...ENDED], !!$('.modal'), holds().length - had, words(holds().at(-1))],
+      [['PROJ-5-1', 'api-sh'], [], false, 1, { text: 'Ending sh 4', also: '', undone: 'sh 4 keeps running', failed: 'Not ended', commit: { method: 'POST', url: '/api/sessions/end', body: { names: ['api-sh-4'] } } }]);
+    const back = undoOf('Ending sh 4');
+    if (back) back.run();
+    await waitFor(() => tabs().includes('api-sh-4'), 3000, 'the idle shell\'s tab back on Undo');
+    check('Undo keeps the idle shell: its tab back, nothing ended', [tabs(), [...ENDED]], [['PROJ-5-1', 'api-sh', 'api-sh-4'], []]);
+    window.HOLD_MS = 0;
+    x('api-sh-4');
+    await waitFor(() => ENDED.includes('api-sh-4'), 3000, 'the idle shell ended once its hold went out');
+    check('once its hold goes out the idle shell is ended, its tab gone', [tabs(), [...ENDED]], [['PROJ-5-1', 'api-sh'], ['api-sh-4']]);
+    ENDED.length = 0;
+    SESSIONS.push({ name: 'api-sh-9', kind: 'shell', workspace: WS, created: 1761000300, title: '', dead: true });
+    await CB.term.show('api-sh-9');
+    await waitFor(() => tabs().includes('api-sh-9'), 3000, 'the exited pane\'s tab');
+    const held = holds().length;
+    check('an exited pane\'s × says it closes the tab', xTip('api-sh-9'), 'Close the tab');
+    x('api-sh-9');
+    await waitFor(() => !tabs().includes('api-sh-9'), 3000, 'the exited pane\'s tab gone');
+    check('an exited pane closes at once: no hold, ended and said', [holds().length - held, [...ENDED], TOASTS.slice(-1)], [0, ['api-sh-9'], ['Ended sh 9']]);
     ENDED.length = 0;
     const tab = $('#bTermTabs .term-tab[data-name="api-sh"]');
     tab.dispatchEvent(new MouseEvent('dblclick', { bubbles: true }));
@@ -137,7 +171,7 @@
       check('MO-flows-3: the terminal surface is never animated', surface().length, 0);
       check('MO-flows-3: the tab that was renamed twice is still that one button', before === t, true);
       endAll();
-      await waitFor(() => !tab(name));
+      await waitFor(() => !tab(name) && ENDED.includes(name), 8000, 'the ghost gone and its hold gone out');
     } finally { CB.motion.reduced(null); }
     ENDED.length = 0;
     TOASTS.length = 0;
@@ -198,23 +232,22 @@
       [!!tab, tab && tab.querySelector('.cb-dot').dataset.state, document.querySelectorAll('#bTermTabs .term-tab.opening').length], [true, 'starting', 0]);
   }
 
-  // ---- End ends the session; Close tab only closes the tab alone
+  // ---- the menu's End ends the session once its hold goes out; Close tab only closes the tab alone
   async function closes() {
-    let m = await ask('PROJ-5-1');
-    const asked = $('h2', m).textContent, toasts = TOASTS.length;
-    $('.ok', m).click();
-    await waitFor(() => !dialog());
-    check('Close ends the session and its tab goes', [ENDED, tabs()], [['PROJ-5-1'], ['api-sh']]);
-    check('Z7-15: an End the dialog asked for says so as an idle shell\'s does: Ended and the name it asked about', [asked, TOASTS.slice(toasts)], ['End Agent?', ['Ended Agent']]);
-    m = await ask('api-sh');
-    $('.end', m).click();
-    $('.ok', m).click();
-    await waitFor(() => !dialog());
-    check('Close Tab Only closes the tab, the session left running, and says nothing ended', [ENDED, tabs(), TOASTS.slice(toasts + 1)], [['PROJ-5-1'], [], []]);
+    window.HOLD_MS = 0;
+    menu('PROJ-5-1').item('End').action();
+    await waitFor(() => ENDED.includes('PROJ-5-1'), 3000);
+    check('the menu\'s End is the same hold: gone out, the session ended and its tab gone', [holds().at(-1).text, [...ENDED], tabs()], ['Ending Agent', ['PROJ-5-1'], ['api-sh']]);
+    const had = holds().length;
+    menu('api-sh').item('Close tab only').action();
+    $('#bTermTabs .term-add[data-menu]').click();
+    check('Close tab only closes the tab, the session left running in the + menu\'s Reopen list, no hold',
+      [[...ENDED], tabs(), (MENUS.at(-1) || []).includes('Reopen sh'), holds().length - had], [['PROJ-5-1'], [], true, 0]);
   }
 
-  // ---- End several… says what it ended, as an idle shell's End does (Z7-15): the one by its name, more by
-  // their number; nothing when it ended nothing
+  // ---- End several… is one hold of one request, POST /api/sessions/end (CONTRACT section 9): the picker
+  // closes at the click, the hold says what ends by its label or how many, and once it is done each
+  // session the answer ended is gone from the tabs, one refused kept; Undo ends nothing, Cancel says nothing
   async function endsSeveral() {
     const several = async () => {
       const t = $('#bTermTabs .term-tab:not(.opening)');
@@ -224,33 +257,120 @@
       await waitFor(() => $('.modal.term-end'), 3000);
       return $('.modal.term-end');
     };
-    for (let n = tabs().length; n < 3; n++) { const had = tabs().length; $('#bTermTabs .term-add[data-new]').click(); await waitFor(() => tabs().length > had); }
+    const more = async n => { for (let k = tabs().length; k < n; k++) { const had = tabs().length; $('#bTermTabs .term-add[data-new]').click(); await waitFor(() => tabs().length > had); } };
+    const holds = () => NOTES.filter(x => x.kind === 'hold');
+    const last = () => holds().at(-1) || {}; // the latest hold, {} for none
+    await more(3);
     let m = await several();
     const picked = [...m.querySelectorAll('input[data-name]')].filter(b => b.checked).map(b => b.dataset.name);
     ENDED.length = 0;
-    TOASTS.length = 0;
+    let had = holds().length;
+    const toasts = TOASTS.length;
+    window.AFTER_END = async () => { window.dispatchEvent(new Event('focus')); await sleep(100); };
     $('.ok', m).click();
-    await waitFor(() => !$('.modal.term-end'), 3000);
-    check('Z7-15: End several… ends those checked and says how many', [picked.length > 1, [...ENDED], [...TOASTS]], [true, picked, [`Ended ${picked.length} terminals`]]);
-    for (let n = tabs().length; n < 2; n++) { const had = tabs().length; $('#bTermTabs .term-add[data-new]').click(); await waitFor(() => tabs().length > had); }
+    check('End several… closes its picker at the click and holds one request for all it picked, about the workspace', [!!$('.modal.term-end'), picked.length > 1, holds().length - had, last().text, last().failed, last().commit, last().place],
+      [false, true, 1, `Ending ${picked.length} terminals`, 'Not all ended', { method: 'POST', url: '/api/sessions/end', body: { names: picked } }, { view: 'terminal', ref: WS }]);
+    await waitFor(() => picked.every(n => !tabs().includes(n)), 3000);
+    window.AFTER_END = null;
+    check('gone out, it ended each, one request, and their tabs are gone', [[...ENDED], picked.filter(n => tabs().includes(n))], [picked, []]);
+    check('a refresh while its answer comes back says nothing ended by itself: the hold says it', TOASTS.slice(toasts).filter(t => / ended$/.test(t)), []);
+
+    await more(2);
     m = await several();
     $('.none', m).click();
     const one = [...m.querySelectorAll('input[data-name]')].find(b => /^api-sh-\d+$/.test(b.dataset.name));
     one.click();
     ENDED.length = 0;
-    TOASTS.length = 0;
     $('.ok', m).click();
-    await waitFor(() => !$('.modal.term-end'), 3000);
-    check('Z7-15: End several… with one checked says its name, as its tab reads', [[...ENDED], [...TOASTS]], [[one.dataset.name], [`Ended sh ${one.dataset.name.split('-').pop()}`]]);
-    for (let n = tabs().length; n < 2; n++) { const had = tabs().length; $('#bTermTabs .term-add[data-new]').click(); await waitFor(() => tabs().length > had); }
+    check('End several… with one checked names it, as its tab reads', [last().text, last().done, last().failed], [`Ending sh ${one.dataset.name.split('-').pop()}`, `Ended sh ${one.dataset.name.split('-').pop()}`, 'Not ended']);
+    await waitFor(() => !tabs().includes(one.dataset.name), 3000);
+    check('one checked, it ended that one only', [...ENDED], [one.dataset.name]);
+
+    await more(3);
     m = await several();
+    $('.all', m).click();
+    const all = [...m.querySelectorAll('input[data-name]')].map(b => b.dataset.name), kept = all.find(n => /^api-sh-\d+$/.test(n));
+    REFUSE_END.add(kept);
+    ENDED.length = 0;
+    $('.ok', m).click();
+    await waitFor(() => all.filter(n => n !== kept).every(n => !tabs().includes(n)), 3000);
+    check('one refused: the others ended and their tabs gone, the refused one\'s tab kept', [[...ENDED], tabs().includes(kept)], [all.filter(n => n !== kept), true]);
+    REFUSE_END.clear();
+
+    await more(2);
+    window.HOLD_MS = 60000;
+    m = await several();
+    const before = tabs();
+    ENDED.length = 0;
+    $('.ok', m).click();
+    TOAST_ACTS.filter(a => a.label === 'Undo').at(-1).run();
+    await new Promise(r => setTimeout(r, 50));
+    window.HOLD_MS = 0;
+    check('Undo on its hold ends nothing and keeps every tab', [[...ENDED], tabs()], [[], before]);
+
+    m = await several();
+    had = holds().length;
     $('.cancel', m).click();
-    check('Z7-15: Cancel ends nothing and says nothing', [!!$('.modal.term-end'), TOASTS.length], [false, 1]);
+    check('Cancel ends nothing and holds nothing', [!!$('.modal.term-end'), holds().length - had], [false, 0]);
+  }
+
+  // ---- Kill (the palette's, a Board card's End session): a hold, its tab gone at once, the session
+  // ended only once the hold ends; Undo brings the tab back with nothing ended
+  async function kills() {
+    for (let n = tabs().length; n < 2; n++) { const had = tabs().length; $('#bTermTabs .term-add[data-new]').click(); await waitFor(() => tabs().length > had); }
+    const name = tabs()[tabs().length - 1];
+    ENDED.length = 0;
+    window.HOLD_MS = 60000;
+    const ending = CB.term.kill(name);
+    const hold = NOTES[NOTES.length - 1];
+    check('Kill asks nothing: a hold, saying what stops, its tab gone at once, nothing ended yet',
+      [hold.kind, hold.text.startsWith('Ending '), hold.also, hold.failed, !!$('.cf-dialog'), tabs().includes(name), ENDED], ['hold', true, 'The programs running in it stop.', 'Not ended', false, false, []]);
+    check('a second Kill meanwhile does nothing', [await CB.term.kill(name), NOTES.filter(n => n.kind === 'hold').length], [false, NOTES.filter(n => n.kind === 'hold').length]);
+    TOAST_ACTS.filter(a => a.label === 'Undo').pop().run();
+    check('Undo ends nothing and brings its tab back', [await ending, ENDED, tabs().includes(name)], [false, [], true]);
+    window.HOLD_MS = 0;
+    const toasts = TOASTS.length;
+    window.AFTER_END = async () => { window.dispatchEvent(new Event('focus')); await sleep(100); };
+    check('once the hold ends, the session is ended and its tab stays gone', [await CB.term.kill(name), ENDED, tabs().includes(name), NOTES.at(-1).place], [true, [name], false, { view: 'terminal', ref: WS }]);
+    window.AFTER_END = null;
+    check('a refresh while its answer comes back says nothing ended by itself: the hold says it', TOASTS.slice(toasts).filter(t => / ended$/.test(t)), []);
+  }
+
+  // ---- Resume of a claude that exited before a conversation began: nothing to lose, so it restarts in
+  // a new conversation at once, asking nothing, and says so
+  async function resumesNone() {
+    const was = tabs().slice();
+    ENDED.length = 0;
+    const name = 'old-claude';
+    SESSIONS.push({ name, kind: 'claude', workspace: WS, created: 1761000200, title: '', dead: true });
+    await CB.term.show(name);
+    await waitFor(() => tabs().includes(name));
+    const notes = NOTES.length;
+    // a question would leave it waiting on an answer: the check reads what it did within 3 s
+    await Promise.race([CB.term.resume(name), sleep(3000)]);
+    const said = NOTES.slice(notes).find(n => n.kind === 'result');
+    check('Resume with no conversation restarts claude in a new one at once, asking nothing, and says so',
+      [!!$('.cf-dialog'), ENDED, tabs().includes(name), tabs().length, said && said.text.startsWith('Restarted claude in '), said && said.also],
+      [false, [name], false, was.length + 1, true, 'It exited before a conversation began, so there was nothing to resume.']);
+  }
+
+  // ---- a start that fails, its caller told why (claude.js's start and send) rather than a failure
+  // of its own; with no caller to tell, a failure says it
+  async function startFails() {
+    const notes = NOTES.length, was = tabs().slice();
+    window.START_FAILS = 'the server is down';
+    let why = null;
+    const name = await CB.term.newSession('claude', { failed: w => { why = w; } });
+    const told = NOTES.slice(notes).map(n => [n.kind, n.text]);
+    const alone = await CB.term.newSession('claude');
+    delete window.START_FAILS;
+    check('a start that fails tells its caller why and says nothing itself; with no caller, a failure says it',
+      [name, why, told, alone, NOTES.slice(notes).map(n => [n.kind, n.text]), tabs()], [null, 'the server is down', [], null, [['fail', 'Cannot start claude: the server is down']], was]);
   }
 
   const write = () => { document.getElementById('out').textContent = JSON.stringify({ ...OUT, passed: `${OUT.cases.filter(c => c.ok).length} of ${OUT.cases.length}` }, null, 1); };
   try {
-    for (const phase of [start, opens, plus, moves, closes, stopped, newClaude, endsSeveral]) {
+    for (const phase of [start, opens, plus, moves, closes, stopped, newClaude, endsSeveral, kills, resumesNone, startFails]) {
       OUT.phase = phase.name;
       await phase();
       write();

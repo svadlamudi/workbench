@@ -180,7 +180,7 @@
       const to = wsswitchutil.afterClose(CB.ws.recentAll(), CB.inventory.all(), it.path, DASH_ID);
       if (to === DASH_ID) CB.ws.showHome(); else CB.ws.open(to);
     }
-    if (!it.hidden && typeof toastAction === 'function') toastAction(`Closed ${it.key || it.name || String(it.path).split('/').pop()}`, 'Undo', () => { CB.inventory.hide(it.path, false); if (here) CB.ws.open(it.path); }, 8000);
+    if (!it.hidden) CB.notify.undo({ key: it.key || '', text: `Closed ${it.key || it.name || String(it.path).split('/').pop()}`, undo: () => { CB.inventory.hide(it.path, false); if (here) CB.ws.open(it.path); } });
   }
 
   CB.shell.closeInRail = closeInRail;
@@ -224,10 +224,13 @@
   const primaries = new Map();
   // runAsked runs a primary, first asking its spec's confirm (item => a CB.confirm question, or null to
   // ask nothing) with the keyboard on Cancel: the primaries the owner's modal rule covers (merge,
-  // approve, push on GitHub) carry one (primaryguard.test.js). Unanswerable, it runs nothing.
+  // approve, push on GitHub) carry one (primaryguard.test.js). Unanswerable, it runs nothing. A spec
+  // with asks 'dialog' asks it in a dialog of its own, run(item, q): its button is the action, and the
+  // same dialog then shows the work (design/bg-work/SPEC.md 3.1, a confirm first).
   function runAsked(spec, item) {
     const q = spec.confirm ? safe(() => spec.confirm(item), null) : null;
     if (!q) return spec.run(item);
+    if (spec.asks === 'dialog') return spec.run(item, q);
     if (!CB.confirm) return false;
     return CB.confirm({ ...q, start: 'cancel' }).then(yes => (yes ? spec.run(item) : false));
   }

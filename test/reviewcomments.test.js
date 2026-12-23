@@ -169,12 +169,12 @@ test('puts a comment the server answered into the state, and takes a deleted one
 test('starts the Submit Review… dialog with changes requested while comments are open', () => {
   const { kinds, ...plan } = r.submitPlan({ key: 'PROJ-1003', round: 2, comments: COMMENTS, edited: ['x.go'] });
   assert.deepStrictEqual(plan, {
-    verdict: 'changes', open: 4, drafts: 3, outdated: 1, edited: ['x.go'], round: 2, pending: null, queued: [], key: 'PROJ-1003',
+    verdict: 'changes', open: 4, drafts: 3, outdated: 1, left: 0, edited: ['x.go'], round: 2, pending: null, queued: [], key: 'PROJ-1003',
     files: [{ file: 'x.go', open: 3, drafts: 2 }, { file: 'y.go', open: 1, drafts: 1 }], media: [], docs: [],
   });
   assert.deepStrictEqual(kinds.code, { open: 4, drafts: 3, outdated: 1, fresh: 0 }, 'all of them on code');
   const { kinds: none, ...quiet } = r.submitPlan({ comments: [COMMENTS[5]] });
-  assert.deepStrictEqual(quiet, { verdict: 'approve', open: 0, drafts: 0, outdated: 0, files: [], media: [], docs: [], edited: [], round: 1, pending: null, queued: [], key: '' });
+  assert.deepStrictEqual(quiet, { verdict: 'approve', open: 0, drafts: 0, outdated: 0, left: 0, files: [], media: [], docs: [], edited: [], round: 1, pending: null, queued: [], key: '' });
   assert.deepStrictEqual(none.plan, { open: 0, drafts: 0, outdated: 0, fresh: 0 });
   const outdatedOnly = r.submitPlan({ round: 3, comments: [COMMENTS[3], COMMENTS[5]] });
   assert.deepStrictEqual([outdatedOnly.verdict, outdatedOnly.open, outdatedOnly.outdated], ['approve', 0, 1], 'an outdated comment alone asks for nothing, as the server has it');

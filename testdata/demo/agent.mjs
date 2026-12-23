@@ -1,6 +1,6 @@
 // agent.mjs stands in for claude and codex in a demo world: every command of the config that would
-// start an agent (ticket_command, terminal_claude_cmd, agent_cmd, walkthrough_cmd, codex_cmd) runs it,
-// so the demo never starts one. It writes what it was asked, its arguments and then each line typed
+// start an agent (ticket_command, terminal_claude_cmd, agent_cmd, codex_cmd) runs it, so the demo
+// never starts one; a walkthrough's claude is walk.mjs. It writes what it was asked, its arguments and then each line typed
 // into its terminal, to the world's logs/agent.log, says so, and waits for more until its input ends.
 import { appendFileSync } from 'node:fs';
 import { createInterface } from 'node:readline';

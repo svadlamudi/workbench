@@ -164,7 +164,7 @@ test('the commands: an id of their own beside the built-in ones, a title, an eff
     assert.ok([undefined, 'read', 'dialog', 'write'].includes(c.effect), id);
     assert.ok(typeof c.run === 'function' || typeof c.choices === 'function', id);
   }
-  assert.deepStrictEqual(ids.filter(id => cmd(id).effect === 'write').sort(), ['review.sendNow', 'term.clear']);
+  assert.deepStrictEqual(ids.filter(id => cmd(id).effect === 'write').sort(), ['review.sendNow', 'term.clear', 'term.kill']);
 });
 
 test('the editor and file commands apply beside a workspace with a file in front, and call what their keys call', () => {
@@ -258,7 +258,7 @@ test('Clean up this ticket… is a dialog in a ticket\'s own workspace alone, op
   ui.dash = false;
 });
 
-test('the terminals\' commands: new ones in the workspace, Clear History a write and Kill… a dialog on the one shown', () => {
+test('the terminals\' commands: new ones in the workspace, Clear History and Kill writes on the one shown, Kill held 5 s', () => {
   const TERM = ctx('terminal', { terminal: 'api-sh' }), BOARD = ctx('board');
   assert.ok(applies('term.new.shell', BOARD), 'a new terminal beside the Board too');
   ui.active = null;
@@ -267,7 +267,7 @@ test('the terminals\' commands: new ones in the workspace, Clear History a write
   assert.ok(!applies('term.clear', ctx('workspace')) && applies('term.clear', TERM));
   const clear = pal.row('term.clear', TERM);
   assert.deepStrictEqual([clear.effect, clear.writes, clear.recent, clear.keys], ['write', ['terminal'], null, 'Ctrl+L'], 'Ctrl+L in the terminal, on the Mac too');
-  assert.strictEqual(pal.row('term.kill', TERM).title, 'Kill api-sh…');
+  assert.strictEqual(pal.row('term.kill', TERM).title, 'Kill api-sh');
   cmd('term.new.claude').run(TERM);
   cmd('term.clear').run(TERM);
   cmd('term.kill').run(TERM);
@@ -669,7 +669,7 @@ test('the terminals: read as the palette opens, the workspace\'s lifted, their t
   assert.ok(by('api-sh').here, 'the terminal the palette opened from is here');
   assert.strictEqual(by('PROJ-123-1').subtitle, 'Ticket session · exited · ~/code/spaces/PROJ-123');
   const acts = by('PROJ-123-1').actions();
-  assert.deepStrictEqual(acts.map(a => [a.title, a.effect || 'read']), [['Show', 'read'], ['Clear history', 'write'], ['Resume Claude', 'write'], ['Restart Claude', 'write'], ['Kill session…', 'dialog'], ['Copy name', 'read']]);
+  assert.deepStrictEqual(acts.map(a => [a.title, a.effect || 'read']), [['Show', 'read'], ['Clear history', 'write'], ['Resume Claude', 'write'], ['Restart Claude', 'write'], ['Kill session', 'write'], ['Copy name', 'read']]);
   assert.strictEqual(acts[1].keys, 'Ctrl+L');
   assert.ok(acts.filter(a => a.effect === 'write').every(a => a.writes.includes('terminal') && a.subtitle));
   calls.length = 0;

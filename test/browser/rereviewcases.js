@@ -19,8 +19,8 @@
   // foot is the ask for a re-check shown: the newest review's, in the list or, pushed over it, its detail
   const foot = () => qa('.pa.rd [data-rd="recheck"]').find(b => b.offsetParent !== null) || null;
   const live = () => q('.pa.rd .rd-live[role="status"]');
-  // toasts are the toasts shown, newest first, each [words, a failure]
-  const toasts = () => qa('#toast > .nb:not(.mo-ghost)').map(t => [words(t.querySelector('.nb-t')), !!t.querySelector('.mk.fail')]).reverse();
+  // toasts are the pills shown (CB.notify), newest first, each [words, a failure]
+  const toasts = () => qa('#toast > .nb:not(.mo-ghost)').map(t => [words(t.querySelector('.nb-t')), t.dataset.kind === 'fail']).reverse();
   const posts = path => POSTS.filter(x => x[0] === path).length;
   const step = () => { const it = CB.inventory.get(SPACE); return it && it.step ? [it.step.word, it.step.actor, it.step.tone] : null; };
   const chip = () => (q('#wsheadLine1 .sc') || {}).dataset || {};
@@ -76,11 +76,11 @@
       RUN.held.shift()();
       RUN.held = null;
       await until(() => !!live());
-      check('then a toast says it started, with Watch; no failure said', [toasts(), qa('#toast [data-nb="ta"]').map(words)], [[['Re-check started', false]], ['Watch']]);
+      check('then a toast says it started, with Watch; no failure said', [toasts(), qa('#toast [data-nb="go"]').map(words)], [[['Re-check started', false]], ['Watch']]);
       check('and the review reads busy until the run ends: the agent re-checks 9 answers, with Watch; the button off',
         [words(live().children[1]), live().getAttribute('role'), words(live().querySelector('[data-rd="watch"]')), q('.rd-rb').dataset.st, words(foot()), foot().disabled],
         ['The agent is re-checking 9 answers…', 'status', 'Watch', 'run', 'Re-checking…', true]);
-      q('#toast [data-nb="ta"]').click();
+      q('#toast [data-nb="go"]').click();
       await until(() => shown.length === 1);
       check('Watch in the toast shows the re-check\'s terminal in its space', shown, [['review-proj-12-2', SPACE]]);
       live().querySelector('[data-rd="watch"]').click();

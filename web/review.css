@@ -184,6 +184,7 @@
 .cb-rw-failed .cb-rw-what { color: var(--fail); white-space: normal; overflow-wrap: anywhere; }
 .cb-rw-ok { color: var(--accent-text); font-weight: 600; }
 .cb-rw-note { margin: 0 0 4px; color: var(--warn); font-size: var(--fs-sm, 12px); }
+.cb-rw-failed .cb-rw-note { color: var(--text-dim); overflow-wrap: anywhere; }
 .cb-rw-orig { padding: 4px 8px; border-left: 3px solid var(--border-strong); background: var(--bg); color: var(--text-dim); font-size: var(--fs-md, 12.5px); }
 /* Reword Reviewer Drafts…: Submit Review…'s dialog, each draft's row saying how its rewording stands */
 .rv-reword .rw-list { max-height: 260px; }
@@ -295,7 +296,9 @@
 /* rows keep their content's height: a dialog taller than its room scrolls, where a row with a
    min-height of its own (the outcome's) would be squeezed and run under the buttons */
 .rv-submit .form { overflow: auto; grid-auto-rows: max-content; }
-:root .modal.wm.wm.rv-submit > .form > .row-btns.wm-ft.wm-ft { margin-top: auto; }
+/* the foot at the bottom, across the dialog: modal.css's align-self: start keeps a grid's foot its
+   rows' height, but in this flex column it is the width, which would shrink to the buttons */
+:root .modal.wm.wm.rv-submit > .form > .row-btns.wm-ft.wm-ft { margin-top: auto; align-self: stretch; }
 .rv-submit .form textarea { width: 100%; box-sizing: border-box; min-height: 70px; padding: 7px 9px; resize: vertical; background: var(--input-bg); color: var(--text); border: 1px solid var(--border-strong); border-radius: 4px; font: var(--fs-base, 13px)/1.45 var(--ui-font); outline: none; }
 .rv-submit .form textarea:focus { border-color: var(--focus); }
 .rs-verdicts { display: grid; gap: 6px; }

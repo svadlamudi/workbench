@@ -116,7 +116,6 @@
   const parking = new Map(); // session id → state: a session's mark on its way to the server, shown before it answers
   const flashes = new Map(); // card id → until
   const watch = { known: false, running: false, mine: false, posting: false, finished: '' }; // the refresh job
-  let cleaning = null;       // the Board's Clean up this page runs: {done, total} of its tickets, null while none runs
   let menu = null;           // {id, rect, first} of the card menu last opened
   const scrolls = { [TODAY]: null, [BOARD]: null, [QUEUE]: null }; // each view's scroll positions, kept while it is hidden
   let lanes = [];            // the lanes last drawn
@@ -131,10 +130,9 @@
   let jira = null;           // the search of Jira for a query no card matches: {q, busy, sent, issues, error, retry}
   let jiraTimer = 0, jiraSeq = 0;
   const assigning = new Set(); // the keys whose Assign to me is on its way
-  const takingOver = new Set(); // the keys whose Assign to me asks whether to take the issue over
+  const takingOver = new Set(); // the keys whose take-over is held (takeOver)
   const following = new Set(); // the keys whose Move Jira to the merged status is on its way
-  const archiving = new Set(); // the keys whose Archive is asked or on its way
-  const askingMove = new Map(); // key → {status, until}: a move Jira refused, asked whether to make anyway
+  const archiving = new Set(); // the keys whose Archive is held or on its way: their cards are off the board meanwhile
   let reviewN = 0, reviewTip = ''; // the Review mode's: the PRs asking your review, as reviewboard.js tells it
   let switching = false;     // a switch of views is drawing, and tells cb:dash-view itself
   let tabsEl, modeEl, searchEl, searchIn, liveEl, headEl, bannerEl, msgEl, secsEl, queueEl, rbEl; // headEl: the header's patched part, beside the tabs and the search box
@@ -194,9 +192,9 @@
   }
   const cwdOf = (s, t) => dashutil.sessionCwd(s, dirsFor(s, t || ticket(s.ticket)));
 
-  // onItsWay says why a ticket takes no other move while one of it waits for the server, or for the
-  // answer to whether to make it anyway (dashutil.moveOnItsWay), '' when it takes one.
-  const onItsWay = key => dashutil.moveOnItsWay(key, moves.get(key) || askingMove.get(key));
+  // onItsWay says why a ticket takes no other move while one of it waits for the server
+  // (dashutil.moveOnItsWay), '' when it takes one.
+  const onItsWay = key => dashutil.moveOnItsWay(key, moves.get(key));
 
   // settleMoves forgets the moves the ledger now agrees with, or that waited too long.
   function settleMoves() {
@@ -256,12 +254,39 @@
   // signature sums up what the board shows, so that a poll that changed none of it draws nothing anew:
   // the data less when it was built and when each waiter for the dev env's lock last polled, every 3 s,
   // of which a waiter going stale is what shows (its alive and pos).
+  // Create Workspace's jobs (createjob.go, the kind space.create): a session's latest one, by the
+  // place its start names; what of them the board draws, for the signature
+  const CREATE_JOB = 'space.create';
+  const createJobs = () => (window.CB && CB.activity ? CB.activity.of({ kind: 'job', name: CREATE_JOB }) : []);
+  const createOf = id => createJobs().filter(r => r.place && r.place.ref === 'session:' + id).sort((a, b) => (b.at || 0) - (a.at || 0))[0] || null;
+  const jobRuns = r => !!r && typeof jobsutil !== 'undefined' && jobsutil.runs(r);
+  const createResultOf = r => (r && r.job && r.job.result) || {};
+  // createItemOnly is the key a create put on the board before it failed or was stopped, its
+  // workspace not made: what Create workspace makes the workspace of rather than a new item
+  const createItemOnly = r => (r && (r.state === 'failed' || r.state === 'stopped') && createResultOf(r).key && !createResultOf(r).ok ? createResultOf(r).key : '');
+  const createSig = () => createJobs().map(r => [r.id, r.state, r.job && r.job.step, r.place && r.place.ref]);
+  // Clean up's jobs (cleanupjob.go, the kind cleanup): those running, the first started first (two
+  // over different tickets can run at once), and a ticket's part of the latest that names it
+  const CLEANUP_JOB = 'cleanup';
+  const cleanupJobs = () => (window.CB && CB.activity ? CB.activity.of({ kind: 'job', name: CLEANUP_JOB }) : []);
+  const cleanupRunning = () => cleanupJobs().filter(jobRuns).sort((a, b) => (a.at || 0) - (b.at || 0));
+  const partOf = (r, key) => list(r && r.job && r.job.parts).find(p => p && p.key === key) || null;
+  const cleanupOf = key => cleanupJobs().filter(r => partOf(r, key)).sort((a, b) => (b.at || 0) - (a.at || 0))[0] || null;
+  // cleanupLeft is the latest cleanup when it failed, Try again can run, and a ticket it left alone
+  // is still to clean up (one of cands): Clean up brings it back, as Create workspace brings a failed
+  // create back, rather than a new run over the same tickets
+  const cleanupLeft = cands => {
+    const r = cleanupJobs().sort((a, b) => (b.at || 0) - (a.at || 0))[0];
+    return r && r.state === 'failed' && r.can && r.can.retry && list(r.job && r.job.parts).some(p => p.state !== 'done' && cands.some(t => t.key === p.key)) ? r : null;
+  };
+  const cleanupSig = () => cleanupJobs().map(r => [r.id, r.state, r.job && r.job.n, r.job && r.job.of, list(r.job && r.job.parts).map(p => p.key + p.state)]);
+
   function signature() {
     const { generatedAt, ...rest } = data || {};
     if (rest.devEnv) rest.devEnv = { ...rest.devEnv, queue: list(rest.devEnv.queue).map(({ seen, ...w }) => w) };
-    const ui = [error, showOlder, showDismissed, dismissed, bannerOpen, watch.posting, cleaning, [...secFolds].sort(), [...secOpened].sort(), [...cellsOpen].sort(), colFolds, colWidths, dr && dr.key, [...moves].map(([k, m]) => k + '>' + m.status + (onItsWay(k) ? '…' : '')),
-      [...parking], [...flashes.keys()].sort(), [...starting.keys()].sort(), [...tracking].sort(), [...startTitles], view, [...filters].sort(), stage, query, jira,
-      [...assigning].sort(), [...following].sort(), mode(), asksSig()];
+    const ui = [error, showOlder, showDismissed, dismissed, bannerOpen, watch.posting, [...secFolds].sort(), [...secOpened].sort(), [...cellsOpen].sort(), colFolds, colWidths, dr && dr.key, [...moves].map(([k, m]) => k + '>' + m.status + (onItsWay(k) ? '…' : '')),
+      [...parking], [...archiving].sort(), [...flashes.keys()].sort(), [...starting.keys()].sort(), [...tracking].sort(), [...startTitles], view, [...filters].sort(), stage, query, jira,
+      [...assigning].sort(), [...following].sort(), mode(), asksSig(), createSig(), cleanupSig()];
     return dashutil.hash(JSON.stringify(ui) + JSON.stringify(rest));
   }
 
@@ -373,7 +398,8 @@
     const spot = focusSpot();
     skeleton();
     if (view === BOARD || !data) {
-      lanes = data ? dashutil.boardLanes(data, { showOlder, doneDays: DONE_DAYS, moves: movesNow() }) : [];
+      const shown = data && archiving.size ? { ...data, tickets: tickets().filter(t => !archiving.has(t.key)) } : data; // a held Archive's card is off the board
+      lanes = shown ? dashutil.boardLanes(shown, { showOlder, doneDays: DONE_DAYS, moves: movesNow() }) : [];
       sections = data ? sectionsOf(lanes) : [];
     }
     syncQueueBadge();
@@ -1147,7 +1173,7 @@
     const step = note || move ? null : dashutil.stepChip(lane, stageOfTicket(t), P.statusLabel(lane));
     const stepNote = step ? `<span class="bc-status bc-step" title="${h(step.tip)}">${h(step.word)}</span>` : '';
     return `<article class="${cls.join(' ')} dock" data-id="t:${h(t.key)}" tabindex="0" draggable="${t.status && t.status !== 'starting' && !onItsWay(t.key) ? 'true' : 'false'}">${moreButton('t:' + t.key)}` +
-      `<div class="bc-title" data-act="details" data-key="${h(t.key)}" title="${h(title)}">${h(title)}</div>${parentRow(t)}` +
+      `<div class="bc-title" data-act="details" data-key="${h(t.key)}" title="${h(title)}">${h(title)}</div>${parentRow(t)}${cleanupLine(t)}` +
       `<div class="bc-foot"><span class="bc-id">${kindIcon(t)}<span class="bc-key${dashutil.isNoTicket(t) ? ' bc-nt' : ''}" title="${h(keyTip(t))}">${h(t.key)}</span>${move ? '<span class="ld-spin"></span>' : ''}${note}${stepNote}` +
       `${time(t.lastActivity, 'rel', 'Last activity')}</span></div>${dockOf(t, prs, state)}</article>`;
   }
@@ -1365,11 +1391,13 @@
     const { items, more } = dashutil.sessionMenu(t, 4, { yours });
     const tip = [...items.map(i => `${i.name || sid(i.s).slice(0, 8)} · ${dashutil.stateLabel(i.state)}`), more && `+${more} more`, 'Click for each one\'s Attach, Resume and Details'].filter(Boolean).join('\n');
     const label = b.count === 1 ? `1 session: ${dashutil.stateLabel(b.state)}` : `${b.count} sessions, the first: ${dashutil.stateLabel(b.state)}`;
-    return `<button class="bf-sess" data-state="${h(b.state)}" data-act="sessions" data-id="t:${h(t.key)}" data-menu title="${h(tip)}" aria-label="${h(label)}"><span class="bf-disc">${b.count > 1 ? b.count : ICON_PROMPT}</span><span class="bf-w">${h(dashutil.sessionWord(b.state))}</span></button>`;
+    return `<button class="bf-sess" data-state="${h(b.state)}" data-act="sessions" data-id="t:${h(t.key)}" data-menu title="${h(tip)}" aria-label="${h(label)}"><span class="bf-disc">${b.count > 1 ? b.count : ICON_PROMPT}</span><span class="bf-w">${h(upFirst(dashutil.sessionWord(b.state)))}</span></button>`;
   }
 
   // detailOf says why a session is in its state, leaving out what its label already says: a claude
   // session's 'your turn', a shell's 'shell'.
+  // upFirst is a state word as a card's dock says it: Your turn, Asks you
+  const upFirst = w => w.charAt(0).toUpperCase() + w.slice(1);
   const detailOf = (s, st) => ((st === 'turn' && s.detail === 'your turn') || (s.agent === 'shell' && s.detail === 'shell') ? '' : s.detail || '');
 
   // agentOf names a session's program when it is no claude: the login shell's name for a shell, codex.
@@ -1383,7 +1411,7 @@
     const detail = [agentOf(s), detailOf(s, st)].filter(Boolean).join(' · ');
     return `<div class="bs-row" title="${h(sessionTip(s, t))}"><span class="cb-dot" data-state="${h(st)}"></span>` +
       (name ? `<span class="bs-name">${h(name)}</span><span class="bs-sep">·</span>` : '') +
-      `<span class="bs-state" data-state="${h(st)}">${h(dashutil.stateLabel(st))}</span><span class="bs-detail">${h(detail)}</span>` +
+      `<span class="bs-state" data-state="${h(st)}">${h(upFirst(dashutil.stateLabel(st)))}</span><span class="bs-detail">${h(detail)}</span>` +
       `${time(s.since || s.lastActive, 'rel', 'Since')}${rowActions(s, t)}</div>`;
   }
 
@@ -1457,10 +1485,46 @@
     return `<article class="${cls.join(' ')}" data-id="${h(id)}" tabindex="0" draggable="${boardOn() && !moving}" title="${h([sessionTip(s), placed].filter(Boolean).join('\n'))}">${moreButton(id)}` +
       `<div class="bc-title" title="${h(title)}">${h(title)}</div><div class="bc-meta">${h(meta)}</div>` +
       `<div class="bc-state"><span class="cb-dot" data-state="${h(st)}"></span>${name ? `<span class="bs-name">${h(name)}</span>` : ''}` +
-      `<span class="bs-state" data-state="${h(st)}">${h(dashutil.stateLabel(st))}</span><span class="bs-detail">${h(detailOf(s, st))}</span></div>` +
+      `<span class="bs-state" data-state="${h(st)}">${h(upFirst(dashutil.stateLabel(st)))}</span><span class="bs-detail">${h(detailOf(s, st))}</span></div>` +
+      createLine(s) +
       `<div class="bc-foot"><span class="bc-id"><span class="bc-type">${ICON_PROMPT}</span><span class="bc-key bc-none">No ticket</span>` +
       `${s.ticket ? `<span class="bc-status" title="Its ticket is not on the board">${h(s.ticket)}</span>` : ''}${gone}${moving ? '<span class="ld-spin"></span>' : ''}` +
       `${time(s.since || s.lastActive, 'rel', 'Since')}</span><span class="bc-marks">${prMark(mentionedPRs(s), id)}</span></div></article>`;
+  }
+
+  // createLine is a session's Create Workspace job on its card (bg-work 3.4): while it runs, the spinner
+  // and its step; once it failed, "Workspace not made" and Retry; stopped once its item was on the
+  // board, that it is and its workspace not made, and Retry; until it is retried or cleared. A click
+  // on it brings its dialog back as it stands.
+  function createLine(s) {
+    const r = createOf(sid(s));
+    if (!r) return '';
+    const open = (cls, inner) => `<button type="button" class="bc-job${cls}" data-act="job-open" data-job="${h(r.id)}" title="${h(r.text + ': show it')}">${inner}</button>`;
+    if (jobRuns(r)) {
+      const step = r.job && r.job.step;
+      return `<div class="bc-jobrow">${open('', `<span class="ld-spin" aria-hidden="true"></span><span class="bc-job-t">${h(step ? 'Making its workspace · ' + step : 'Making its workspace…')}</span>`)}</div>`;
+    }
+    const retry = r.can && r.can.retry ? `<button type="button" class="tbtn" data-act="job-retry" data-job="${h(r.id)}" title="Make it again, as it was asked">Retry</button>` : '';
+    if (r.state === 'failed') return `<div class="bc-jobrow">${open(' bad', '<span class="bc-job-t">Workspace not made</span>')}${retry}</div>`;
+    const key = createItemOnly(r);
+    return key ? `<div class="bc-jobrow">${open('', `<span class="bc-job-t">${h(key + ' is on the board, its workspace not made')}</span>`)}${retry}</div>` : '';
+  }
+
+  // cleanupLine is a ticket's part of a Clean up job on its card (bg-work 3.4): while the job runs,
+  // waiting or cleaning it up; once the job left it alone, "Not cleaned: why" and Retry, which cleans it
+  // up alone, while it is still to clean up. A click on it brings the job's dialog back as it stands.
+  function cleanupLine(t) {
+    const r = cleanupOf(t.key), p = partOf(r, t.key);
+    if (!p) return '';
+    const open = (cls, inner, tip) => `<button type="button" class="bc-job${cls}" data-act="job-open" data-job="${h(r.id)}" title="${h(tip)}">${inner}</button>`;
+    if (jobRuns(r) && (p.state === 'queued' || p.state === 'running')) {
+      const words = p.state === 'running' ? 'Cleaning up…' : 'Waiting to be cleaned up';
+      return `<div class="bc-jobrow">${open('', `<span class="ld-spin" aria-hidden="true"></span><span class="bc-job-t">${h(words)}</span>`, r.text + ': show it')}</div>`;
+    }
+    if (jobRuns(r) || p.state !== 'failed' || !list(t.flags).includes('cleanup')) return '';
+    const why = p.error || 'not cleaned up';
+    return `<div class="bc-jobrow">${open(' bad', `<span class="bc-job-t">${h('Not cleaned: ' + why)}</span>`, 'Not cleaned: ' + why)}` +
+      `<button type="button" class="tbtn" data-act="cleanup-retry" data-key="${h(t.key)}" title="Clean ${h(t.key)} up again">Retry</button></div>`;
   }
 
   // chip is a badge; tail is markup after its text (an age).
@@ -1556,7 +1620,7 @@
     if (toolOn) writes.push({ html: mi('', 'Clean up…'), title: 'Remove the workspace, worktrees and merged branches', action: () => { cleanDialog(key); } });
     const back = backRule(key);
     if (back) writes.push(backItem(key, back, `${dashutil.backLabel()}…`));
-    if (toolOn && finished) writes.push({ html: mi('', 'Archive…'), title: 'Move the ticket out of the board', action: () => { archive(key); } });
+    if (toolOn && finished) writes.push({ html: mi('', 'Archive'), title: 'Move the ticket out of the board (5 s to undo)', action: () => { archive(key); } });
     if (writes.length) items.push('sep', ...writes);
     const resumeCmd = ended ? dashutil.resumeLine(ended, cwdOf(ended, t)) : '';
     items.push('sep');
@@ -1566,20 +1630,20 @@
     return items;
   }
 
-  // queueItems are a ticket's items of the dev env's queue (the Queue view's Park and Resume…, CB.queue):
-  // Park in Queue for a waiter, Park in Queue… for the holder (it asks, as the lock goes to the next
-  // waiter), Resume in Queue… for one parked (it asks, as it rejoins the line at the back); none for a
+  // queueItems are a ticket's items of the dev env's queue (the Queue view's Park and Resume, CB.queue):
+  // Park in Queue for a waiter, and for the holder (a hold, as the lock goes to the next waiter),
+  // Resume in Queue for one parked (a hold, as it rejoins the line at the back); none for a
   // ticket of none of them, a holder whose session is gone, or without a dev env.
   function queueItems(t) {
     const name = envName(), q = CB.queue;
     if (!name || !q || typeof q.park !== 'function') return [];
     const v = dashutil.queueView(data), holds = v.holder && v.holder.key === t.key;
     if (t.devEnvParked) {
-      return [{ html: mi('', 'Resume in Queue…'), title: `Put ${t.key} back in the ${name} queue's line, at the back; its session is told (asks first)`, write: ['ledger'],
+      return [{ html: mi('', 'Resume in Queue'), title: `Put ${t.key} back in the ${name} queue's line, at the back; its session is told (5 s to undo)`, write: ['ledger'],
         action: () => { q.resume(t.key); } }];
     }
     if (holds && !(v.holder.session && v.holder.session.state === 'gone')) {
-      return [{ html: mi('', 'Park in Queue…'), title: `Take the ${name} lock from ${t.key} and park it: the lock goes to the next waiter, and ${t.key} waits apart from the line until you resume it (asks first)`,
+      return [{ html: mi('', 'Park in Queue'), title: `Take the ${name} lock from ${t.key} and park it: the lock goes to the next waiter, and ${t.key} waits apart from the line until you resume it (5 s to undo)`,
         write: ['ledger'], action: () => { q.park(t.key); } }];
     }
     if (t.devEnvQueue > 0) {
@@ -1747,11 +1811,11 @@
     if (s.attach) items.push({ html: mi('', 'Copy attach command'), title: s.attach, action: () => { copy(s.attach); } });
     const place = placeItems(s);
     if (place.length) items.push('sep', ...place);
-    if (tm.session) items.push('sep', { html: mi('', 'End session…', tm.session), title: END_TIP, action: () => { kill(tm.session); } });
+    if (tm.session) items.push('sep', { html: mi('', 'End session', tm.session), title: END_TIP, action: () => { kill(tm.session); } });
     return [details, ...(items.length && items[0] !== 'sep' ? ['sep'] : []), ...items];
   }
 
-  const END_TIP = 'End its tmux session: the programs running in it stop';
+  const END_TIP = 'End its tmux session: the programs running in it stop (5 s to undo)';
   // What a session card's menu calls its acts on its place (dashutil.placeActs), and what each does.
   const PLACE_ITEMS = {
     park: ['Park', 'Move it to Parked, out of Implementing: it comes back once it shows activity'],
@@ -1815,7 +1879,7 @@
     const can = acts.filter(a => a !== 'resume-new' || cwdOf(s, t)), age = dashutil.relTime(s.since || s.lastActive);
     const detail = [agentOf(s), detailOf(s, state)].filter(Boolean).join(' · ');
     const html = `<span class="mcheck"><span class="cb-dot" data-state="${h(state)}"></span></span><span class="sm-name">${h(name || sid(s).slice(0, 8))}</span>` +
-      `<span class="bs-state" data-state="${h(state)}">${h(dashutil.stateLabel(state))}</span>${detail ? `<span class="msub">${h(detail)}</span>` : ''}<span class="spacer"></span>` +
+      `<span class="bs-state" data-state="${h(state)}">${h(upFirst(dashutil.stateLabel(state)))}</span>${detail ? `<span class="msub">${h(detail)}</span>` : ''}<span class="spacer"></span>` +
       `${age ? `<span class="sm-age">${h(age)}</span>` : ''}${can.map(a => `<span class="sm-act" data-sact="${a}">${ACT_LABELS[a]}</span>`).join('')}`;
     const act = a => {
       const tm = s.tmux || {};
@@ -1890,9 +1954,8 @@
   // which resets the ticket: its dialog opens. Moved to the merged lane, a Jira ticket's issue goes to
   // the workflow's merged status in Jira first, and moved to the review lane to its review status
   // (wbprofile.jiraGoal), which takes a few twg calls, and the toast says what Jira did
-  // (dashutil.moveOutcome); when Jira cannot, the card goes back and the user is asked whether to move
-  // it anyway, leaving Jira as it is (dashutil.mergeAnyway, CB.confirm; no other move of it goes while
-  // that is asked), else it stays, to be dragged again.
+  // (dashutil.moveOutcome); when Jira cannot, the card goes back and the refusal is a failure whose
+  // Move anyway moves it all the same, leaving Jira as it is; else it stays, to be dragged again.
   // Moving it anyway sends leaveJira, and the refresh leaves the issue as it is too; with remember
   // false, as the Today overseer's move sends it, the next refresh takes a merged one's issue to
   // the merged status (dashutil.statusBody). One move of a ticket goes at a time: until the server
@@ -1925,19 +1988,18 @@
         toast(out.text, 6000);
         return { ok: false, text: out.text };
       }
-      const asked = { status, until: Infinity };
-      askingMove.set(key, asked);
-      const anyway = await CB.confirm({ ...dashutil.mergeAnyway(key, out.refused, status), ok: 'Move anyway' });
-      if (askingMove.get(key) === asked) askingMove.delete(key);
-      if (anyway) return moveTo(key, status, { leaveJira: true });
+      // Jira refused: the card stays in its lane, and the refusal is a failure whose Move anyway (a
+      // function of this tab, not a stored retry) moves it all the same, leaving Jira as it is
+      CB.notify.fail({ key, text: out.text, action: 'Move anyway', retry: () => moveTo(key, status, { leaveJira: true }), go: { label: 'Open', view: 'board' } });
       return { ok: false, text: out.text };
     }
     move.until = Date.now() + MOVE_WAIT;
     // Park is taken back from its toast: Undo moves the ticket to the lane it left (an agent Park
     // stopped stays stopped)
-    if (status === PARKED_STATUS && typeof toastAction === 'function') {
-      toastAction(dashutil.parkedText(key, t.status), 'Undo', () => { moveTo(key, t.status); }, 8000);
-    } else toast(out.text, r.json && r.json.jira ? 5000 : undefined);
+    if (status === PARKED_STATUS) {
+      CB.notify.undo({ key, text: dashutil.parkedText(key, t.status), undone: `${key} is back in ${P.statusLabel(t.status)}`, undo: { method: 'POST', url: '/api/tickets/status', body: dashutil.statusBody(key, t.status, {}) } })
+        .then(o => { if (o.state === 'undone') poll(); });
+    } else toast(out.text);
     poll();
     return { ok: true, text: out.text };
   }
@@ -1954,23 +2016,31 @@
     following.delete(key);
     const out = dashutil.jiraMergedOutcome(key, r);
     if (r.json && r.json.jira) forgetIssue(key);
-    toast(out.text, out.ok ? 5000 : 8000);
+    if (out.ok) toast(out.text); else CB.notify.fail({ text: out.text });
     poll();
   }
 
-  // archive archives a ticket (POST /api/tickets/archive) once confirmed.
+  // archive archives a ticket (POST /api/tickets/archive), a hold (CB.notify) with no question: its
+  // card leaves the board at once (paint leaves out what archiving holds) and comes back on Undo
+  // or a refusal; gone out, the board is read again without it. It answers {ok, text}: an Agent
+  // proposal card's Archive is this same hold (CB.dash.archive).
   async function archive(key) {
-    if (archiving.has(key)) return;
+    if (archiving.has(key)) return { ok: false, text: `${key} is being archived already` };
     archiving.add(key);
+    render(true);
     try {
-      if (!(await CB.confirm({ title: `Archive ${key}?`, text: `Its ledger entry moves to the archive and the card leaves the board. Clean up first: it needs the entry.`,
-        ok: 'Archive', danger: true }))) return;
-      const r = await post('tickets/archive', { key }).catch(failed);
-      if (!r.ok || (r.json && r.json.ok === false)) toast(`Cannot archive ${key}: ${said(r)}`, 6000);
-      else toast(said(r) || `${key} archived`);
-      poll();
+      const o = await CB.notify.hold({ key, text: 'Archiving', done: 'Archived', failed: 'Not archived', also: 'its ledger entry moves to the archive', undone: 'it stays on the board',
+        commit: { method: 'POST', url: '/api/tickets/archive', body: { key } } });
+      const body = (o.answer && o.answer.body) || {};
+      if (o.state === 'undone') return { ok: false, text: `Undone: ${key} stays on the board` };
+      const why = said({ json: body, text: '' });
+      if (o.state !== 'done') return { ok: false, text: why ? `Not archived: ${why}` : 'Not archived' };
+      if (body.ok === false) { CB.notify.fail({ key, text: `Cannot archive ${key}: ${why}` }); return { ok: false, text: `Cannot archive ${key}: ${why}` }; }
+      await poll();
+      return { ok: true, text: why || `Archived ${key}` };
     } finally {
       archiving.delete(key);
+      render(true);
     }
   }
 
@@ -2067,7 +2137,7 @@
   async function resume(name) {
     const r = await post('sessions/resume', { name }).catch(failed);
     if (r.status === 409 && r.json && r.json.error === 'no-conversation') { noConversation(name); return; }
-    if (!r.ok) { toast('Cannot resume: ' + resumeProblem(r), 6000); return; }
+    if (!r.ok) { CB.notify.fail({ text: 'Cannot resume: ' + resumeProblem(r) }); return; }
     poll();
     attach(name);
   }
@@ -2091,13 +2161,13 @@
   // it there as Attach does.
   async function resumeClaude(s, key) {
     const t = ticket(key || s.ticket), cwd = cwdOf(s, t);
-    if (!cwd) { toast('Cannot tell which directory this session ran in; copy its resume command instead', 6000); return; }
+    if (!cwd) { CB.notify.fail({ text: 'Cannot tell which directory this session ran in; copy its resume command instead' }); return; }
     const { cols, rows } = CB.term ? CB.term.size() : { cols: 120, rows: 32 };
     const body = { id: s.id, cwd, cols, rows };
     if (key || s.ticket) body.ticket = key || s.ticket;
     const r = await post('sessions/resume-claude', body).catch(failed);
     const j = r.json || {};
-    if (!j.name || !(r.ok || r.status === 409)) { toast('Cannot resume: ' + resumeProblem(r), 6000); return; }
+    if (!j.name || !(r.ok || r.status === 409)) { CB.notify.fail({ text: 'Cannot resume: ' + resumeProblem(r) }); return; }
     toast(r.ok ? `Resuming ${body.ticket || s.id.slice(0, 8)} in ${j.name}` : `${j.name} already continues this conversation; showing it`);
     poll();
     if (r.ok) showIn(j.name, j.workspace || workspaceOf(s, t), t);
@@ -2495,7 +2565,7 @@
   // rather than disabled, so that it keeps the keyboard through the redraws (assignToMe ignores its
   // clicks meanwhile).
   function assignButton(key, who) {
-    const busy = assigning.has(key);
+    const busy = assigning.has(key) || takingOver.has(key);
     return `<button class="tbtn" data-act="assign" data-key="${h(key)}" title="${h(assignTip(who))}"${busy ? ' aria-disabled="true"' : ''}>` +
       `${busy ? 'Assigning…' : h(dashutil.HIT_ACTS.assign)}</button>`;
   }
@@ -2521,27 +2591,37 @@
   }
 
   // assignToMe assigns an issue to you in Jira (POST /api/jira/assign), its buttons off while that
-  // runs, and toasts how it went (dashutil.assignOutcome): an issue someone else has asks first
-  // (dashutil.takeOver), and taking it over sends reassign. The issue then shows as yours where the
+  // runs, and toasts how it went (dashutil.assignOutcome). An issue someone else has is a failure
+  // saying whose it is, asking nothing: its Take over (a function of this tab, so the list offers
+  // Open, never a stored retry) takes it over (takeOver). The issue then shows as yours where the
   // board showed whose it is (markAssigned), and the to-do lane lists it once Jira was read again.
-  async function assignToMe(key, reassign = false) {
+  async function assignToMe(key) {
     if (!key || assigning.has(key) || takingOver.has(key)) return;
     assigning.add(key);
     assignChanged(key);
-    const r = await post('jira/assign', reassign ? { key, reassign: true } : { key }).catch(failed);
+    const r = await post('jira/assign', { key }).catch(failed);
     assigning.delete(key);
     const out = dashutil.assignOutcome(key, r);
     if (out.ok) markAssigned(key);
     assignChanged(key);
-    if (out.theirs && !reassign) {
-      takingOver.add(key);
-      const yes = await CB.confirm({ ...dashutil.takeOver(out.theirs), ok: 'Take over' });
-      takingOver.delete(key);
-      if (yes) assignToMe(key, true);
+    if (out.theirs) {
+      CB.notify.fail({ key, text: out.text, action: 'Take over', retry: () => takeOver(key, out.theirs), go: { label: 'Open', view: 'board' } });
       return;
     }
-    toast(out.text, out.ok ? 4000 : 8000);
+    if (out.ok) toast(out.text); else CB.notify.fail({ text: out.text });
     if (out.ok) poll();
+  }
+
+  // takeOver assigns an issue someone else has to you (POST /api/jira/assign with reassign), held 5 s
+  // with words naming whose it was (dashutil.takeOverWords); no other assign of it goes meanwhile.
+  async function takeOver(key, theirs) {
+    if (assigning.has(key) || takingOver.has(key)) return;
+    takingOver.add(key);
+    assignChanged(key);
+    const o = await CB.notify.hold({ key, ...dashutil.takeOverWords(key, theirs), commit: { method: 'POST', url: '/api/jira/assign', body: { key, reassign: true } } });
+    takingOver.delete(key);
+    if (o.state === 'done') { markAssigned(key); poll(); }
+    assignChanged(key);
   }
 
   // assignChanged redraws what shows an issue's Assign to me: the board, and the details views
@@ -2884,7 +2964,7 @@
   // still in the dialog, and a dialog closed otherwise gives the keyboard back to what opened it. With
   // markDone (a drop on Done) it is Mark Done & Clean Up, which marks a merged ticket done too. With
   // merge (a move to the merged lane from the Board, moveClean) it is the move there & Clean Up: Move &
-  // Clean Up moves the ticket first as moveTo does, Jira and its confirm included, as the tool's clean
+  // Clean Up moves the ticket first as moveTo does, Jira and its refusal included, as the tool's clean
   // cleans only merged tickets, and cleans it once it moved (dashutil.cleanRun), a move that does not
   // happen, or one the dialog is closed during, cleaning nothing; Just Move, which works while the dry
   // run runs, moves it alone. Neither moves a ticket back that went on to the merged lane
@@ -3098,7 +3178,7 @@
         endsBox.classList.add('hidden');
       }
       poll();
-      if (closed) { toast(good ? `${key} cleaned up` : `Cleaning up ${key} failed: ${said(res)}`, 6000); return; }
+      if (closed) { if (good) CB.notify.result({ key, text: `${key} cleaned up` }); else CB.notify.fail({ key, text: `Cleaning up ${key} failed: ${said(res)}` }); return; }
       out.innerHTML = (move ? `<div class="dc-step"><div class="dc-cmd"><span>${h(move.text)}</span></div></div>` : '') + stepsHTML(j, res, key);
       out.scrollTop = out.scrollHeight;
       if (good) {
@@ -3150,9 +3230,6 @@
     }).join('');
   }
 
-  // giveBack gives the keyboard back to what had it as a dialog opened (opener) while that is still a
-  // control shown, as the workspace's top bar button; else the board takes it while it shows
-  // (keepFocus).
   // redrawn is the element that took opener's place when a redraw replaced it (a rail or header
   // button drawn again while a dialog was open): the one with its id, else its tag and data attributes.
   function redrawn(opener) {
@@ -3160,12 +3237,6 @@
     if (opener.id) return document.getElementById(opener.id);
     const data = [...opener.attributes].filter(x => x.name.startsWith('data-') && x.name !== 'data-tip').map(x => `[${x.name}="${CSS.escape(x.value)}"]`).join('');
     return data ? document.querySelector(opener.tagName.toLowerCase() + data) : null;
-  }
-
-  function giveBack(opener) {
-    opener = redrawn(opener);
-    if (opener && opener !== document.body && opener.isConnected && opener.getClientRects().length && !document.querySelector('.modal')) opener.focus({ preventScroll: true });
-    if (document.activeElement !== opener) keepFocus(opener);
   }
 
   // showBoard shows the Board, as a clean from a ticket's workspace ends there.
@@ -3313,16 +3384,24 @@
 
   // cleanupButton is Clean up in the Board's header, while the ticket tool is on, which the cleanup
   // routes need: it counts the finished tickets that keep a workspace (dashutil.cleanupCandidates), off
-  // at none, and spins while a cleanup runs: the one this page started, the dialog closed or not, or
-  // one the board says has tickets yet to finish (cleaningUp), another page's or one whose answer broke
-  // off.
+  // at none, and spins while cleanups run: the jobs running, counted together and opening the first
+  // started, the dialog closed or not, or tickets the board says a cleanup has yet to finish
+  // (cleaningUp), another page's or one whose answer broke off.
   function cleanupButton() {
     if (!tool()) return '';
+    const runs = cleanupRunning(), job = runs[0];
+    if (job) {
+      let n = 0, of = 0;
+      for (const r of runs) { n += (r.job && r.job.n) || 0; of += (r.job && r.job.of) || list(r.job && r.job.parts).length; }
+      const words = of ? `Cleaning up ${Math.min(n + 1, of)} of ${of}` : 'Cleaning up';
+      return `<button class="tbtn bd-cleanup" data-act="job-open" data-job="${h(job.id)}" title="${h(words + ': show it')}" aria-label="${h(words)}">` +
+        `<span class="ld-spin"></span><span class="bd-label">Cleaning up</span><span class="bd-n">${of ? `${n}/${of}` : ''}</span></button>`;
+    }
     const away = list(data && data.cleaningUp);
-    if (cleaning || away.length) {
-      const tip = cleaning ? `Cleaning up ${cleaning.done} of ${cleaning.total}…` : `Cleaning up ${away.join(', ')}…`;
+    if (away.length) {
+      const tip = `Cleaning up ${away.join(', ')}…`;
       return `<button class="tbtn bd-cleanup" disabled title="${h(tip)}" aria-label="Cleaning up">` +
-        `<span class="ld-spin"></span><span class="bd-label">Cleaning up</span><span class="bd-n">${cleaning ? `${cleaning.done}/${cleaning.total}` : away.length}</span></button>`;
+        `<span class="ld-spin"></span><span class="bd-label">Cleaning up</span><span class="bd-n">${away.length}</span></button>`;
     }
     const n = dashutil.cleanupCandidates(data, movesNow()).length, l = dashutil.cleanupLabel(n);
     return `<button class="tbtn bd-cleanup" data-act="cleanup"${n ? '' : ' disabled'} title="${h(l.tip)}" aria-label="${h(l.text)}">` +
@@ -3357,16 +3436,20 @@
   // Board's order, each checked at first and previewed at once by a dry run of POST
   // /api/tickets/cleanup, which says what goes (the ticket tool's dry run of its clean and the terminals
   // killed) and whether it is marked done, or why it cannot be cleaned up now: such a row is unchecked
-  // and off, with its reason. Clean up N, on once every row is known, cleans up the checked ones, one at
-  // a time on the server, each row showing its outcome as it lands, then toasts what it did and reads
-  // the board again. Cancel before it starts changes nothing; closing the dialog while it runs stops
-  // nothing, and the header's button spins until the run ends. An answer that breaks off leaves the
-  // server running (it goes on when its client leaves): the rows it gave no answer for say so, and the
-  // header's button spins while the board says the run has tickets yet to finish.
+  // and off, with its reason. Clean up N, on once every row is known, is the confirm: the checked ones
+  // are cleaned up by a job (cleanupjob.go), one at a time on the server, and the dialog becomes its view
+  // (watchCleanup): the line, with Stop, and a row per ticket, each showing its outcome as it lands.
+  // Cancel before it starts changes nothing; leaving the dialog while it runs stops nothing: the Board's
+  // button counts the run in every tab, and brings the dialog back, as the list and the cards do. A
+  // running cleanup's dialog comes back in place of a new one, as does one that failed while a ticket
+  // it left alone is still to clean up.
   async function cleanupDialog() {
     const cands = dashutil.cleanupCandidates(data, movesNow());
+    const runs = cleanupRunning()[0] || cleanupLeft(cands);
+    if (runs && CB.jobs) { CB.jobs.open(runs.id); return; }
     if (!cands.length) { toast('No finished ticket has a workspace left'); return; }
-    if (cleaning || list(data && data.cleaningUp).length) { toast('A cleanup is running already'); return; }
+    if (list(data && data.cleaningUp).length) { toast('A cleanup is running already'); return; }
+    for (const t of cands) cleanupSeen.set(t.key, t);
     closeHelp();
     document.querySelector('.modal.dash-clean')?.remove();
     const back = $('#modalBack'), opener = document.activeElement;
@@ -3395,15 +3478,15 @@
       ok.disabled = running || !checked || !n;
       ok.textContent = `Clean up ${n}`;
     };
-    // holdFocus keeps the keyboard in the dialog while it is open: closing a cleaned-up ticket's
     // workspace tab hands it to the board behind (workspaces.js)
-    const holdFocus = () => { if (!closed && !m.contains(document.activeElement)) cancel.focus({ preventScroll: true }); };
     // paint shows a row's state (checking, ready, blocked, running, cleaned, failed, or unknown when the
     // run's answer broke off before it) and its text: what goes, then on a line of its own what follows,
     // or why not
-    const paint = (r, state, text, then = '') => {
+    // or why not; the first tool lines of what goes are the ticket tool's own, set as code, the rest words
+    const paint = (r, state, text, then = '', tool = 0) => {
       r.el.dataset.state = state;
-      $('.cu-plan', r.el).innerHTML = (state === 'checking' || state === 'running' ? '<span class="ld-spin"></span>' : '') + h(text) +
+      const said = String(text).split('\n').map((l, i) => (i < tool ? `<span class="cu-tool">${h(l)}</span>` : h(l))).join('\n');
+      $('.cu-plan', r.el).innerHTML = (state === 'checking' || state === 'running' ? '<span class="ld-spin"></span>' : '') + said +
         (then ? ` <span class="cu-then">${h(then)}</span>` : '');
     };
     back.onclick = close;
@@ -3420,7 +3503,7 @@
       r.line = line;
       const p = dashutil.cleanupPlan(r.t, line);
       if (!p.ok) { box(r).checked = false; box(r).disabled = true; }
-      paint(r, p.ok ? 'ready' : 'blocked', p.goes, p.then);
+      paint(r, p.ok ? 'ready' : 'blocked', p.goes, p.then, p.tool);
       ready();
     }).catch(failed);
     if (closed) return;
@@ -3434,57 +3517,108 @@
     checked = true;
     ready();
 
+    // run is the confirm: the cleanup runs as a job, the dialog its view (watchCleanup); a refusal
+    // stays in the dialog
     async function run() {
       const go = picked();
-      if (!go.length) return;
+      if (!go.length || running) return;
       running = true;
-      cleaning = { done: 0, total: go.length };
-      $('.cu-rows', m).dataset.wmFit = 'order'; // its rows are the run's progress now: one column, read in order
-      for (const r of rows.values()) box(r).disabled = true;
-      ok.classList.add('hidden');
-      cancel.textContent = 'Close';
-      cancel.classList.add('primary');
-      cancel.focus();
+      ready();
       err.textContent = '';
+      let r;
+      try { r = await post('tickets/cleanup', { keys: go.map(x => x.t.key), job: true }); } catch (e) { r = failed(e); }
+      const job = r.ok && r.json && r.json.job;
+      if (!job || !CB.jobs) { running = false; ready(); if (!closed) err.textContent = 'Clean up failed: ' + said(r); return; }
+      CB.jobs.started(job);
+      if (closed) return;
+      watchCleanup(m, job, close);
       render();
-      // the run's own line: the spinner, which one of how many, the meter (load.js job)
-      const jobEl = $('.cu-job', m);
-      jobEl.classList.remove('hidden');
-      const job = CB.load.job(jobEl, { of: go.length });
-      const turn = () => {
-        const next = go.find(r => !r.done), done = go.length - go.filter(r => !r.done).length;
-        job.set({ what: `Cleaning up ${Math.min(done + 1, go.length)} of ${go.length}`, step: next ? next.t.key : '', n: done });
-        if (next && !closed) paint(next, 'running', 'Cleaning up…');
-      };
-      turn();
-      const got = [];
-      const res = await postLines('tickets/cleanup', { keys: go.map(r => r.t.key) }, line => {
-        const r = rows.get(line && line.key);
-        if (!r) return;
-        got.push(line);
-        r.done = true;
-        cleaning = { ...cleaning, done: cleaning.done + 1 };
-        const out = dashutil.cleanupOutcome(r.t, line);
-        if (out.ok) { closeWorkspaceTab((r.t.space && r.t.space.path) || ''); holdFocus(); }
-        if (!closed) paint(r, out.ok ? 'cleaned' : 'failed', out.text);
-        turn();
-        render();
-      }).catch(failed);
-      running = false;
-      cleaning = null;
-      job.end();
-      jobEl.classList.add('hidden');
-      // no status: the answer broke off, or never came, and the server may go on; else it refused the
-      // whole request, or answered every ticket it ran
-      const lost = !res.ok && !res.status, left = go.filter(r => !r.done);
-      for (const r of left) {
-        if (!closed) paint(r, lost ? 'unknown' : 'failed', lost ? dashutil.CLEANUP_LOST : 'Not cleaned up: ' + (res.ok ? 'the cleanup gave no answer for it' : said(res)));
-      }
-      toast(res.ok || lost ? dashutil.cleanupSummary(got, lost ? left.length : 0) : 'Clean up failed: ' + said(res), 6000);
-      if (!res.ok && !lost && !closed) err.textContent = 'Clean up failed: ' + said(res);
-      holdFocus();
-      poll();
     }
+  }
+
+  // cleanupSeen keeps the tickets a Clean up dialog of this tab listed, for the run's rows once the
+  // board no longer lists them.
+  const cleanupSeen = new Map();
+  const cleanupTicketOf = key => list(data && data.tickets).find(t => t && t.key === key) || cleanupSeen.get(key) || { key };
+  const CLEANUP_ROW_STATE = { queued: 'ready', running: 'running', done: 'cleaned', failed: 'failed', skipped: 'blocked' };
+
+  // cleanupRowsHTML is a cleanup job's rows: a ticket each, how it stands, the run's own words for it
+  // once the run ended (dashutil.cleanupOutcome of its line), else its part's.
+  function cleanupRowsHTML(r) {
+    const lines = new Map(list(r && r.job && r.job.result).map(l => [l && l.key, l]));
+    return '<div class="cu-rows" data-wm-fit="order">' + list(r && r.job && r.job.parts).map(p => {
+      const t = cleanupTicketOf(p.key), line = lines.get(p.key), state = CLEANUP_ROW_STATE[p.state] || 'ready';
+      const text = line ? dashutil.cleanupOutcome(t, line).text : p.text || (p.state === 'queued' ? 'Waiting' : '');
+      return `<div class="cu-row" data-key="${h(p.key)}" data-state="${h(state)}"><span class="cu-main"><span class="cu-head"><span class="cu-key">${h(p.key)}</span>` +
+        `<span class="cu-title" title="${h(t.title || '')}">${h(t.title || '')}</span>${t.status ? `<span class="cu-lane">${h(dashutil.cleanupLane(t))}</span>` : ''}</span>` +
+        `<span class="cu-plan">${state === 'running' ? '<span class="ld-spin"></span>' : ''}${h(text)}</span></span></div>`;
+    }).join('') + '</div>';
+  }
+
+  // watchCleanup makes the Clean up dialog m its job's view (CB.jobs.watch, bg-work 3.1): the line, with
+  // Stop, "Cleaning up 3 of 7" and the ticket it is at, a row per ticket, Run in background focused;
+  // ended, how, with Done, or Close and Try again (the tickets left alone, again).
+  function watchCleanup(m, record, close) {
+    for (const x of m.querySelectorAll('.form > :not(h2):not(.wm-hd):not(.row-btns)')) x.remove();
+    CB.jobs.watch(m, record, { close, base: 'Clean up finished tickets', parts: r => cleanupRowsHTML(r), offers: () => false }); // its Open is the Board it is on
+    const b = m.querySelector('.row-btns .btn.ok');
+    if (b) b.focus({ preventScroll: true });
+  }
+
+  // showCleanup brings a Clean up job's dialog back as it stands: from the bell, the Board's button or
+  // a card's line.
+  function showCleanup(record) {
+    closeHelp();
+    document.querySelector('.modal.dash-clean')?.remove();
+    const back = $('#modalBack'), opener = document.activeElement;
+    const m = document.createElement('div');
+    m.className = 'modal dash-clean dash-cleanup';
+    m.setAttribute('data-own-keys', '');
+    m.innerHTML = '<div class="form"><h2>Clean up finished tickets</h2><div class="row-btns"></div></div>';
+    document.body.appendChild(m);
+    back.classList.remove('hidden');
+    const close = () => {
+      m.remove();
+      if (!document.querySelector('.modal')) back.classList.add('hidden');
+      back.onclick = null;
+      keepFocus(opener);
+    };
+    back.onclick = close;
+    m.addEventListener('keydown', e => { if (e.key === 'Escape') { e.stopPropagation(); close(); } });
+    watchCleanup(m, record, close);
+  }
+
+  // cleanupRetry cleans a ticket a cleanup left alone up again, on its own, in the background: its
+  // card shows it run.
+  async function cleanupRetry(key) {
+    let r;
+    try { r = await post('tickets/cleanup', { keys: [key], job: true }); } catch (e) { r = failed(e); }
+    const job = r.ok && r.json && r.json.job;
+    if (!job) { CB.notify.fail({ key, text: `Cannot clean ${key} up: ${said(r)}` }); return; }
+    if (CB.jobs) CB.jobs.started(job);
+    render();
+  }
+
+  // cleanupClosed closes, in every tab, the workspace tab of each ticket a cleanup job cleaned up while
+  // the tab watched: those it had cleaned up before this tab saw it are not looked at again.
+  const cleanupHandled = new Set();
+  function cleanupClosed() {
+    let any = false;
+    for (const r of cleanupJobs()) {
+      const first = !cleanupHandled.has(r.id);
+      cleanupHandled.add(r.id);
+      for (const p of list(r.job && r.job.parts)) {
+        const id = r.id + ' ' + p.key;
+        if (p.state !== 'done' || cleanupHandled.has(id)) continue;
+        cleanupHandled.add(id);
+        const t = cleanupTicketOf(p.key);
+        if (!first || jobRuns(r)) { closeWorkspaceTab((t.space && t.space.path) || ''); any = true; }
+      }
+    }
+    // closing a workspace's tab hands the keyboard to the board behind (workspaces.js): an open Clean
+    // up dialog keeps it
+    const m = any && document.querySelector('.modal.dash-cleanup'), b = m && m.querySelector('.row-btns .btn.ok');
+    if (b && !m.contains(document.activeElement)) b.focus({ preventScroll: true });
   }
 
   // ---- back to the to-do lane
@@ -3647,7 +3781,7 @@
         if (nt) { flashes.set('t:' + key, Date.now() + FLASH); setTimeout(render, FLASH + 50); }
       }
       poll();
-      if (closed) { toast(good ? (nt || P.feature('jira') ? `${key} is back in ${todo}` : `${key} is archived, off the board`) : `${key} did not go back to ${todo}: ${refusal ? dashutil.todoProblem(key, refusal) : said(res)}`, 6000); return; }
+      if (closed) { if (good) CB.notify.result({ key, text: nt || P.feature('jira') ? `${key} is back in ${todo}` : `${key} is archived, off the board` }); else CB.notify.fail({ key, text: `${key} did not go back to ${todo}: ${refusal ? dashutil.todoProblem(key, refusal) : said(res)}` }); return; }
       if (good) {
         out.innerHTML = stepsHTML(k, res, key);
         out.scrollTop = out.scrollHeight;
@@ -3942,9 +4076,9 @@
   // planPicked reports whether plan options other than the defaults are picked.
   const planPicked = o => o.plan !== 'auto' || o.planner !== 'session';
 
-  // DISCARD_SESSION is what New Ticket Session and Start Ticket Session ask before a click beside them,
-  // or Esc in New Ticket Session, drops what was typed (CB.confirm).
-  const DISCARD_SESSION = { title: 'Discard this ticket session?', text: 'What you typed is lost.', ok: 'Discard', danger: true };
+  // DISCARDED_SESSION is what New Ticket Session and Start Ticket Session say as a click beside them,
+  // or Esc in New Ticket Session, takes them away with what was typed, their Undo bringing it back.
+  const DISCARDED_SESSION = 'Closed the ticket session: what you typed is dropped';
 
   // newTicketSession asks for a ticket (its key or Jira link) and, optionally, the model, the effort and
   // extra instructions for the prompt; it then starts claude on the ticket operation for the key in a
@@ -4042,17 +4176,11 @@
       Object.entries(options()).some(([k, v]) => JSON.stringify(v) !== JSON.stringify(preset[k])) || !!extra.value.trim() || (!item && (!!ntTitle.value.trim() || !!ntAcs.value.trim() || !!ntGuide.value.trim()));
     const close = () => { m.remove(); if (!document.querySelector('.modal')) back.classList.add('hidden'); back.onclick = null; giveBack(opener); };
     const cancel = () => { close(); keepFocus(opener); };
-    // dismiss is a click outside or Esc, which could be a slip: it asks before dropping what was typed.
-    let asking = false;
-    const dismiss = async () => {
-      if (asking) return;
-      if (dirty()) {
-        asking = true;
-        const yes = await CB.confirm(DISCARD_SESSION);
-        asking = false;
-        if (!yes || !m.isConnected) return;
-      }
-      cancel();
+    // dismiss is a click outside or Esc, which could be a slip: with something typed the dialog goes at
+    // once, its Undo bringing it back as it was (CB.modal.aside).
+    const dismiss = () => {
+      if (!dirty()) { cancel(); return; }
+      CB.modal.aside(m, { text: DISCARDED_SESSION, close: cancel, open: () => { back.classList.remove('hidden'); back.onclick = dismiss; } });
     };
     // startKey is the ticket Start starts: the item on its No ticket side, else the key typed.
     const startKey = () => (item && mode === 'local' ? item : dashutil.parseTicketKey(tk.value));
@@ -4989,11 +5117,13 @@
   el.addEventListener('dragend', endDrag);
 
   // giveBack returns the keyboard to what had it before a dialog, or to the card that replaced it
-  // in a redraw, else to the board while it shows.
+  // in a redraw, else to the board while it shows: also when what had it can no longer take it, as
+  // the workspace's Clean up… button once a clean showed the Board over it (cover).
   function giveBack(opener) {
     if (document.querySelector('.modal')) return;
     opener = redrawn(opener);
-    if (opener && opener.isConnected) { opener.focus({ preventScroll: true }); return; }
+    if (opener && opener !== document.body && opener.isConnected) opener.focus({ preventScroll: true });
+    if (opener && opener !== document.body && document.activeElement === opener) return;
     const id = opener && opener.dataset && opener.dataset.id;
     const card = id && secsEl && secsEl.querySelector(`.bcard[data-id="${CSS.escape(id)}"]`);
     if (!el.classList.contains('hidden')) (card || el).focus({ preventScroll: true });
@@ -5073,17 +5203,13 @@
       ok.textContent = dead ? 'Replace session' : 'Start session';
       syncJira();
     };
-    let asking = false;
-    back.onclick = async () => {
-      if (asking) return;
-      if (extra.value.trim() || review.value() !== 'auto' || planPicked(plan.value())) {
-        asking = true;
-        const yes = await CB.confirm(DISCARD_SESSION);
-        asking = false;
-        if (!yes || !m.isConnected) return;
-      }
-      close();
+    // a click beside it with something typed takes it away at once, its Undo bringing it back as it
+    // was (CB.modal.aside)
+    const beside = () => {
+      if (!(extra.value.trim() || review.value() !== 'auto' || planPicked(plan.value()))) { close(); return; }
+      CB.modal.aside(m, { text: DISCARDED_SESSION, close, open: () => { back.classList.remove('hidden'); back.onclick = beside; } });
     };
+    back.onclick = beside;
     tk.addEventListener('input', update);
     extra.addEventListener('input', update);
     jira.addEventListener('change', () => { touched = true; });
@@ -5150,7 +5276,7 @@
         if (m.isConnected) close();
         started(k, res, { open: true });
       } catch (e) {
-        if (!m.isConnected) { toast(`Cannot start ${k}: ${e.message}`, 8000); return; } // closed while Jira was being updated
+        if (!m.isConnected) { CB.notify.fail({ text: `Cannot start ${k}: ${e.message}` }); return; } // closed while Jira was being updated
         if (e.jira && e.jira.assignee) { // someone else's in Jira now: say so, and leave taking it over to the box
           seen = { key: k, st: { status: e.jira.status || '', category: 'new', assignee: e.jira.assignee } };
           touched = false;
@@ -5261,7 +5387,7 @@
     tracking.delete(key);
     const out = dashutil.trackOutcome(key, r, status);
     if (out.onBoard) reveals.set(key, Date.now() + REVEAL_WAIT);
-    toast(out.text, out.ok ? 5000 : 8000);
+    if (out.ok) toast(out.text); else CB.notify.fail({ text: out.text });
     render();
     poll();
     return { ok: out.ok, text: out.text };
@@ -5360,7 +5486,7 @@
         close();
         if (j.ok !== false) moves.set(key, { status: 'pr-open', until: Date.now() + MOVE_WAIT });
         const sent = (SUBMIT_DONE[j.mode] || SUBMIT_DONE.typed)(j.name);
-        toast(j.ok !== false ? `${sent}; ${key} is PR open` : `${sent}, but ${key} could not be set to PR open: ${firstText(j.output) || 'the status change failed'}`, j.ok !== false ? 6000 : 9000);
+        if (j.ok !== false) CB.notify.result({ key, text: `${sent}; ${key} is PR open` }); else CB.notify.fail({ key, text: `${sent}, but ${key} could not be set to PR open: ${firstText(j.output) || 'the status change failed'}` });
         showSession(j.name, (t.space && t.space.path) || '');
         render();
         poll();
@@ -5407,21 +5533,24 @@
   async function createDialog(id) {
     const s = session(id);
     if (!s) return;
+    // the session's last create: running or failed (Try again makes what it made already no second
+    // time), its dialog; stopped once its item was on the board, the form for that item
+    const last = createOf(sid(s));
+    if (jobRuns(last) || (last && last.state === 'failed' && last.can && last.can.retry)) { showCreate(last); return; }
+    const made = createItemOnly(last);
     closeHelp();
     document.querySelector('.modal.dash-cw')?.remove();
     const back = $('#modalBack'), opener = document.activeElement;
     const m = document.createElement('div');
     m.className = 'modal dash-new dash-cw';
     m.setAttribute('data-own-keys', ''); // keys typed here are the dialog's alone
-    const name = dashutil.sessionName(s) || sid(s).slice(0, 8), title = (s.transcript && s.transcript.title) || '';
-    m.innerHTML = `<div class="form"><h2>Create workspace</h2><div class="dc-title">${h(name)}${title ? ' · ' + h(title) : ''}</div>
+    m.innerHTML = `<div class="form"><h2>Create workspace</h2><div class="dc-title">${h(dashutil.createSub(s, '', tilde(s.cwd || '')))}</div>
       <div class="cw-body"><div class="dd-loading"><span class="ld-spin"></span>Looking at where it runs…</div></div>
-      <div class="cw-status hidden"></div>
       <div class="err"></div>
       <div class="row-btns"><button class="btn cancel">Cancel</button><button class="btn primary ok" disabled>Create workspace</button></div></div>`;
     document.body.appendChild(m);
     back.classList.remove('hidden');
-    const [body, status, err, ok] = ['.cw-body', '.cw-status', '.err', '.ok'].map(x => $(x, m));
+    const [body, err, ok] = ['.cw-body', '.err', '.ok'].map(x => $(x, m));
     let busy = false, mode = store.get('board.cwMode', 'jira') === 'local' ? 'local' : 'jira', submit = () => {};
     const close = () => {
       m.remove();
@@ -5447,7 +5576,7 @@
     if (!m.isConnected) return;
     const repos = list(facts.repos), where = tilde(facts.cwd || s.cwd || '');
     body.innerHTML = `<div class="dn-mode" role="radiogroup" aria-label="What the workspace is for">${CREATE_MODES.map(([k, label, tip]) => `<button type="button" role="radio" data-mode="${k}" title="${h(tip)}">${label}</button>`).join('')}</div>
-      <div class="dn-part" data-part="jira"><label>Ticket</label><input class="tk" spellcheck="false" autocomplete="off" placeholder="${h(P.get().examples.issueKey)} or a Jira link" aria-label="Ticket"><div class="dn-hint tk-hint"></div></div>
+      <div class="dn-part" data-part="jira"><label>Ticket</label><input class="tk" spellcheck="false" autocomplete="off" placeholder="${h(P.get().examples.issueKey)} or a Jira link" aria-label="Ticket"><div class="dn-hint tk-hint"></div>${made ? `<div class="dn-hint cw-made">${h(`The last try put ${made} on the board and stopped: this makes its workspace`)}</div>` : ''}</div>
       <div class="dn-part" data-part="local"><label>Title</label><input class="nt-title" maxlength="${dashutil.NO_TICKET_LIMITS.title}" autocomplete="off" placeholder="What the work is" aria-label="Title"><div class="dn-hint nt-hint"></div></div>
       <label>Repos</label>${repos.length ? `<div class="cw-repos" data-wm-fit="grid">${repos.map(r => `<label class="ds-check"><input type="checkbox" value="${h(r)}"${r === facts.repo ? ' checked' : ''}><span>${h(r)}</span></label>`).join('')}</div>`
         : `<div class="dn-hint dn-warn">${P.get().dirs.clones ? `No clones under ${h(P.get().dirs.clones)} to make a workspace of` : 'Set clones_dir to pick repos'}</div>`}
@@ -5457,6 +5586,8 @@
       <div class="dsub-note cw-note">${createNote(s, where)}</div>`;
     const [modes, tk, tkHint, ntTitle, ntHint, base] = ['.dn-mode', '.tk', '.tk-hint', '.nt-title', '.nt-hint', '.cw-base'].map(x => $(x, body));
     ntTitle.value = dashutil.workspaceTitle(s, facts.prompt);
+    if (made) { mode = 'jira'; tk.value = made; }
+    $('.dc-title', m).textContent = dashutil.createSub(s, facts.prompt, where);
     const boxes = () => [...body.querySelectorAll('.cw-repos input')];
     const update = () => {
       const key = dashutil.parseTicketKey(tk.value), t = key && ticket(key);
@@ -5497,26 +5628,65 @@
       const { cols, rows } = CB.term ? CB.term.size() : { cols: 120, rows: 32 };
       busy = true;
       ok.disabled = true;
-      ok.textContent = 'Creating…';
-      status.classList.remove('hidden');
-      // a long job's line (load.js): the time so far and what is usual once it passes JOB.clockAfter
-      const job = CB.load.job(status, { what: 'Making the workspace', step: 'a worktree per repo', usually: 'a minute or so' });
       const r = await post('sessions/workspace', { ...req.body, cols, rows }).catch(failed);
-      job.end();
       busy = false;
       ok.disabled = false;
-      ok.textContent = 'Create workspace';
-      status.classList.add('hidden');
-      const j = r.json || {};
-      poll();
-      if (!r.ok) { err.textContent = said(r); return; }
-      if (!j.ok) { err.innerHTML = `${h(j.error || 'The workspace was not made')}<div class="dc-out bad">${stepsHTML(j, r)}</div>`; ok.textContent = 'Try again'; return; }
-      close();
-      created(s, j);
+      const job = r.ok && r.json && r.json.job;
+      if (!job || !CB.jobs) { err.textContent = said(r); return; } // refused (400, 409): the form stays as it was
+      CB.jobs.started(job);
+      watchCreate(m, job, close);
     };
     setMode(mode);
     ok.disabled = !repos.length;
     (mode === 'local' ? ntTitle : tk).focus();
+  }
+
+  // watchCreate makes Create Workspace's dialog m its job's view (CB.jobs.watch, bg-work 3.1): the line
+  // with Stop, Run in background; ended, how, with Open workspace and Done (and, for a conversation
+  // running outside Workbench, the /cd to run there, with Copy), or the step that failed, its output,
+  // and Try again. Open shows the workspace, and the conversation's terminal where it
+  // moved; nothing opens by itself.
+  function watchCreate(m, record, close) {
+    for (const x of m.querySelectorAll('.cw-body, .cw-status, .err')) x.remove();
+    const resultOf = createResultOf, typeIn = r => { const c = resultOf(r).conflict; return c && c.error === 'external' && c.command ? c.command : ''; };
+    m.addEventListener('click', e => {
+      const b = e.target.closest('.cw-copy');
+      if (b) copy(b.dataset.cmd, 'Run it there to move the conversation into the workspace');
+    });
+    CB.jobs.watch(m, record, { close, base: 'Create workspace',
+      parts: (r, mode) => {
+        const res = resultOf(r), cmd = typeIn(r);
+        if (mode === 'end' && r && r.state === 'failed' && list(res.steps).length) return `<div class="dc-out bad">${stepsHTML(res, {})}</div>`;
+        return mode === 'end' && cmd ? `<div class="cw-cd"><code>${h(cmd)}</code><button type="button" class="tbtn cw-copy" data-cmd="${h(cmd)}">Copy</button></div>` : '';
+      },
+      open: openCreated });
+  }
+
+  // openCreated is a made workspace's Open: its terminal where the session went on, else the workspace
+  function openCreated(r) { const g = (r && r.go && r.go.args) || {}; if (g.terminal) showIn(g.terminal, g.path, null); else if (g.path) openPath(g.path); }
+
+  // showCreate brings a Create Workspace job's dialog back as it stands: from the bell, its card, or
+  // Create workspace again on the same session while it runs or once it failed.
+  function showCreate(record) {
+    document.querySelector('.modal.dash-cw')?.remove();
+    const back = $('#modalBack'), opener = document.activeElement;
+    const m = document.createElement('div');
+    m.className = 'modal dash-new dash-cw';
+    m.setAttribute('data-own-keys', '');
+    m.innerHTML = '<div class="form"><h2>Create workspace</h2><div class="row-btns"></div></div>';
+    document.body.appendChild(m);
+    back.classList.remove('hidden');
+    const close = () => {
+      m.remove();
+      if (!document.querySelector('.modal')) back.classList.add('hidden');
+      back.onclick = null;
+      giveBack(opener);
+    };
+    back.onclick = close;
+    m.addEventListener('keydown', e => { if (e.key === 'Escape') { e.stopPropagation(); close(); } });
+    watchCreate(m, record, close);
+    const b = m.querySelector('.row-btns .btn.ok');
+    if (b) b.focus({ preventScroll: true });
   }
 
   // createNote says in the dialog what becomes of the conversation and of the directory it leaves.
@@ -5528,23 +5698,6 @@
       case 'outside': return `It runs in ${h((s.host && s.host.app) || 'another terminal')}: once the workspace is made, run the /cd shown here in it to move it there. ${stays}`;
     }
     return stays;
-  }
-
-  // created shows what Create workspace made: the workspace and the conversation's terminal there
-  // once it moved; else the panel of a session running elsewhere, which says what to run in it, or
-  // why it did not move.
-  function created(s, j) {
-    const c = j.conflict || {};
-    if (j.moved) {
-      toast(`Made ${j.key}'s workspace and moved ${j.moved.name} into it`, 5000);
-      showIn(j.moved.name, j.workspace, null);
-    } else if (c.error === 'external' && c.command) {
-      copy(c.command, `Made ${j.key}'s workspace; run it in ${(s.host && s.host.app) || 'that session'} to move the conversation there`);
-      openSession(sid(s));
-    } else {
-      const why = dashutil.moveProblem(c).replace(/^Not moved: /, '');
-      toast(`Made ${j.key}'s workspace, but the conversation did not move: ${why.charAt(0).toLowerCase() + why.slice(1)}`, 9000);
-    }
   }
 
   // ---- the details drawer
@@ -6347,7 +6500,7 @@
   function openPRSpace(url) {
     const spaces = askSpace();
     if (!spaces) { toast('PR workspaces are not available here'); return; }
-    Promise.resolve().then(() => spaces.openPR(url)).catch(e => toast(`Cannot open a workspace on ${url}: ${(e && e.message) || e}`, 6000));
+    Promise.resolve().then(() => spaces.openPR(url)).catch(e => CB.notify.fail({ text: `Cannot open a workspace on ${url}: ${(e && e.message) || e}` }));
   }
 
   // prSection lists pull requests, a row each; '' for none. The view's own Refresh fetches their state
@@ -6539,7 +6692,7 @@
     const meta = [s.name && s.name !== title && h(s.name), s.agent && s.agent !== 'claude' && h(s.agent === 'shell' ? shellName() : s.agent),
       (s.since || s.lastActive) && `${exited ? 'Ended' : 'Since'} ${time(s.since || s.lastActive, 'ago', exited ? 'Ended' : 'In this state since')}`,
       s.version && `claude ${h(s.version)}`].filter(Boolean);
-    return `<div class="dd-row"><span class="cb-dot" data-state="${h(st)}"></span><span class="bs-state" data-state="${h(st)}">${h(dashutil.stateLabel(st))}</span>` +
+    return `<div class="dd-row"><span class="cb-dot" data-state="${h(st)}"></span><span class="bs-state" data-state="${h(st)}">${h(upFirst(dashutil.stateLabel(st)))}</span>` +
       `<span class="sd-detail">${h(detailOf(s, st))}</span>${sp.loading ? '<span class="ld-spin" title="Loading"></span>' : ''}<span class="spacer"></span>` +
       `<button class="icon-btn" data-act="sp-reload" title="Read the conversation and fetch its pull requests again">${ICON_REFRESH}</button>` +
       `<button class="icon-btn dd-close" data-act="sp-close" title="Close (Esc)">${ICON_X}</button></div>` +
@@ -6652,10 +6805,10 @@
     const r = await post('sessions/focus', s.pid ? { pid: s.pid, id: s.id } : { id: s.id }).catch(failed);
     const j = r.json || {};
     if (r.status === 409 && j.error === 'terminal' && j.name) { attach(j.name); return; }
-    if (!r.ok) { toast('Cannot show it: ' + said(r), 6000); return; }
+    if (!r.ok) { CB.notify.fail({ text: 'Cannot show it: ' + said(r) }); return; }
     if (j.dryRun) toast('Dry run: ' + list(j.argv).join(' '), 8000);
     else if (j.focus === 'none' && j.attach) copy(j.attach, 'It runs in another tmux server: attach to it from any terminal');
-    else if (j.focus === 'none') toast(`Cannot tell how to show it in ${j.app || 'its app'}`, 6000);
+    else if (j.focus === 'none') CB.notify.fail({ text: `Cannot tell how to show it in ${j.app || 'its app'}` });
     else if (j.found === false) toast(`${j.app} is in front, but has no tab of this session any more`, 6000);
   }
 
@@ -6692,6 +6845,9 @@
     'sp-move': () => { const s = sp && sp.snap, t = s && ticket(s.ticket); if (s && t) moveSession(s, t); },
     'sp-copy-cd': () => { const s = sp && sp.snap, cmd = s && cdHere(s); if (cmd) copy(cmd, `Run it in ${(s.host && s.host.app) || 'that session'}`); },
     'sp-create': () => { if (sp) createDialog(sp.id); },
+    'job-open': d => { if (CB.jobs) CB.jobs.open(d.job); },
+    'job-retry': d => { if (CB.activity) CB.activity.retry(d.job); },
+    'cleanup-retry': d => cleanupRetry(d.key),
     'sp-workspace': () => { const s = sp && sp.snap; if (s && s.workspace) openPath(s.workspace); },
     'sp-ticket': d => openDrawer(d.key, sp && sp.opener),
     'pr-space': d => openPRSpace(d.url),
@@ -6780,7 +6936,7 @@
         res = await startFromJira(k, { model, effort, review, plan, planner, plannerEffort, extra, transition: transition !== false && issue.category === 'new' });
       } else res = await startTicket(k, model, effort, extra, false, { review, plan, planner, plannerEffort });
     } catch (e) {
-      if (e.jira) toast(`Cannot start ${k}: ${e.message}`, 8000);
+      if (e.jira) CB.notify.fail({ text: `Cannot start ${k}: ${e.message}` });
       return { ok: false, text: `Cannot start ${k}: ${e.message}` };
     }
     const name = res.name || '';
@@ -6852,6 +7008,28 @@
   }
 
   keepTitles();
+  // a Create Workspace job brings its dialog back; one that changed redraws its session's card, and
+  // one that ended reads the board again, where its ticket and workspace now are
+  if (CB.jobs) CB.jobs.kind(CREATE_JOB, { dialog: r => showCreate(r), land: openCreated });
+  if (CB.jobs) CB.jobs.kind(CLEANUP_JOB, { dialog: r => showCleanup(r) });
+  // a change to a job the board shows, its removal (Clear in the list) too, draws the board again
+  let cleanupIds = new Set(), createIds = new Set();
+  const knows = (ids, was, now) => ids.some(id => was.has(id) || now.has(id));
+  document.addEventListener('cb:activity', e => {
+    const d = e.detail || {}, ids = list(d.changed), was = cleanupIds;
+    cleanupIds = new Set(cleanupJobs().map(r => r.id));
+    if (!knows(ids, was, cleanupIds)) return;
+    cleanupClosed();
+    if (list(d.ended).some(r => r && r.job && r.job.name === CLEANUP_JOB)) poll();
+    render();
+  });
+  document.addEventListener('cb:activity', e => {
+    const d = e.detail || {}, ids = list(d.changed), was = createIds;
+    createIds = new Set(createJobs().map(r => r.id));
+    if (!knows(ids, was, createIds)) return;
+    if (list(d.ended).some(r => r && r.job && r.job.name === CREATE_JOB)) poll();
+    render();
+  });
   CB.on('dashboard', () => { settleStarting(); settleReveals(); settleMarks(); keepTitles(); refreshDrawer(); refreshSession(); planJira(); });
   // helpRow is a row of the help that the profile words, [keys, what they do] read as the help opens.
   const helpRow = row => ({ get 0() { return row()[0]; }, get 1() { return row()[1]; } });
@@ -6880,7 +7058,7 @@
     // the place in the header for the review board's bar, so that Review mode has one toolbar
     reviewBarHost: () => (rbEl && el.contains(rbEl) ? $('.bd-rbbar', el) : null),
     // for the Agent tab's proposals: each answers {ok, text}; clean opens the Clean Up dialog
-    startSession, createItem, move: moveTo, refreshNow: startRefresh, attach: attachTicket, clean: key => cleanDialog(key),
+    startSession, createItem, move: moveTo, refreshNow: startRefresh, attach: attachTicket, clean: key => cleanDialog(key), archive,
     // Clean Up from a ticket's workspace: the ticket a workspace's Clean Up is for ('' for none), and
     // the dialog opened as from there, which shows the Board once the clean went through
     cleanable, cleanWorkspace, localCleanable, cleanOffered,

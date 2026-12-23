@@ -35,30 +35,13 @@
   }
 
   // peers are the items an item trades places with, in the order they show: its list's, or its
-  // group's in a grouped list. A list placed by CSS order (place: 'order') keeps its markup as it
-  // is, so its items are read in the kept order.
-  function peers(l, el) {
-    const mine = itemsOf(l).filter(x => groupOf(l, x) === groupOf(l, el));
-    if (l.place !== 'order') return mine;
-    const kept = O.merge(savedOf(l), mine.map(l.idOf));
-    return mine.sort((a, b) => kept.indexOf(l.idOf(a)) - kept.indexOf(l.idOf(b)));
-  }
-
-  // applyOrder places a list's items by CSS order, where they sit in more than one box of one row
-  // (the header's second line): nothing moves in the markup. host() is told whether an order is kept.
-  function applyOrder(l) {
-    const items = itemsOf(l), ids = items.map(l.idOf), has = new Set(ids), on = savedOf(l).some(id => has.has(id));
-    const kept = O.merge(savedOf(l), ids);
-    for (const el of items) el.style.order = on ? String(kept.indexOf(l.idOf(el)) + 1) : '';
-    const host = l.host && l.host();
-    if (host) host.toggleAttribute('data-ordered', on);
-  }
+  // group's in a grouped list.
+  const peers = (l, el) => itemsOf(l).filter(x => groupOf(l, x) === groupOf(l, el));
 
   // apply puts a list's items in the kept order on the page, each group in its own places.
   function apply(name) {
     const l = lists.get(name);
     if (!l) return;
-    if (l.place === 'order') { applyOrder(l); return; }
     const items = itemsOf(l);
     if (items.length < 2) return;
     const saved = savedOf(l), byGroup = new Map();
@@ -254,9 +237,7 @@
     // for a list whose pref depends on what it shows), selector (its items), filter(el), idOf(el),
     // axis ('y' a column, 'x' a row), group(el) (items trade places within their group), docks
     // (dock.js drags its items elsewhere), menu (false: no Move up/down on right-click),
-    // changed() (after its order changed), restore() (draw it in its own order, on Reset order),
-    // place ('order': its items are placed by CSS order and stay where they are in the markup;
-    // host() is the box that holds them, marked data-ordered while an order is kept)}.
+    // changed() (after its order changed), restore() (draw it in its own order, on Reset order)}.
     register(spec) { lists.set(spec.name, { axis: 'y', key: spec.name, ...spec }); },
     apply, order, sort, arranged, reset, snapshot, putBack, moveItems,
     // move steps the item with that id in list name one place up (-1) or down (1)
@@ -284,15 +265,9 @@
   CB.reorder.register({ name: 'rail.foot', selector: '.rail .rail-foot > button[data-rail]', idOf: b => b.dataset.rail });
   CB.reorder.register({ name: 'views.tabs', key: 'views', selector: '#homeTabs > .tab[data-tab]', idOf: b => b.dataset.tab, axis: 'x' });
   CB.reorder.register({ name: 'views.card', key: 'views', selector: '.anv-card > .anv-row:not([data-anvil="settings"])', idOf: b => b.dataset.anvil });
-  // The workspace header's tools, each known by its own id so a header drawn another way keeps the
-  // order: the quiet group after the chip (which stays put), and the git tools, which left the
-  // header for the status bar (#sbGit, wsheader.js) and keep their list and their ids.
+  // The workspace header's quiet tools after the chip (which stays put), each known by its own id so
+  // a header drawn another way keeps the order.
   CB.reorder.register({ name: 'header.right', selector: '#wsheadLine1 .wh-right > button[data-wh]', idOf: b => b.dataset.wh, axis: 'x' });
-  CB.reorder.register({
-    name: 'header.tools', selector: '#sbGit > #tbBranch, #sbGit > #tbBase, #sbGit > #tbPull', idOf: b => b.id, axis: 'x',
-    place: 'order', host: () => document.getElementById('sbGit'), restore: () => CB.reorder.apply('header.tools'),
-  });
-  addEventListener('DOMContentLoaded', () => CB.reorder.apply('header.tools'));
   // An open menu's rows (CB.menu and app.js showMenu mark the menu with its list): each within its group.
   CB.reorder.register({
     name: 'menu', key: () => (document.querySelector('.cb-menu[data-order^="menu."]') || document.getElementById('menu') || { dataset: {} }).dataset.order || 'menu', menu: false,

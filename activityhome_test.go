@@ -13,6 +13,7 @@ import (
 	"slices"
 	"strings"
 	"testing"
+	"time"
 
 	"github.com/svadlamudi/workbench/internal/activity"
 	configpkg "github.com/svadlamudi/workbench/internal/config"
@@ -43,6 +44,9 @@ func TestActivityStoreKeepsNoFileUnderTest(t *testing.T) {
 			activity.File = c.file
 			s := serverpkg.ServerWith(&configpkg.Config{Listen: "127.0.0.1:7878", TmuxSocket: "cbt-acthome-" + textx.RandomHex(6), TicketsDir: t.TempDir(), SpacesDir: t.TempDir()})
 			s.Routes(http.NewServeMux(), http.NotFoundHandler())
+			// the routes start work that writes under HOME (the terminals' tmux config): it ends before
+			// HOME goes
+			t.Cleanup(func() { s.StopFeatures(time.Now().Add(10 * time.Second)) })
 			a := activity.Of(s)
 			added := a.Note(activity.Record{Kind: activity.KindFail, Key: "PROJ-1", Text: "Not pushed: api: rejected"})
 			if _, _, ok := a.Get(added.ID); !ok {

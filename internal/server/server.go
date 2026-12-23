@@ -78,6 +78,11 @@ type Server struct {
 	loginMu   sync.Mutex          // a login attempt's turn
 
 	prefetches sync.WaitGroup // the reads POST /api/changes/prefetch started, which a stop waits for
+
+	features      sync.Map // *PerServer → the feature's state for this server
+	hooksMu       sync.Mutex
+	stopHooks     []func(deadline time.Time) // StopFeatures
+	settingsHooks []func(keys []string)      // settingsWritten
 }
 
 // monacoVendor is the URL prefix of the vendored Monaco build. Its version is in the path, so

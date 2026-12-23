@@ -232,6 +232,24 @@
       + `<button class="rail-new" data-rail="new" data-tip="New: ticket, scratch space, review…" aria-label="New" aria-haspopup="menu" aria-expanded="false">${CB.icon('plus')}</button>`;
   }
 
+  // jobsHTML are the tiles of the spaces being made (pendingspaceutil, as the Tree's rows), under New:
+  // dashed as New is, the space's label, the spinner while its job runs, the failure mark ("!") once
+  // it failed, nothing once stopped; the words in its tooltip. A click brings its dialog back
+  // (CB.jobs.open), where a failed one offers Try again; the bell's ✕ or the Tree's forgets it.
+  function jobsHTML() {
+    const A = CB.activity;
+    if (!A || typeof pendingspaceutil === 'undefined') return '';
+    const rows = pendingspaceutil.rows(A.of ? A.of({ kind: 'job' }) : A.all(), CB.inventory ? CB.inventory.all() : []);
+    if (!rows.length) return '';
+    const labels = wsgrouputil.avatarLabels(rows.map(m => ({ path: 'job:' + m.id, key: m.name })));
+    return '<span class="rail-jobs">' + rows.map(m => {
+      const ended = m.state !== 'running', said = `${m.name}: ${m.words}`;
+      const mark = ended ? (m.state === 'failed' ? '<span class="av-badge av-stop" aria-hidden="true">!</span>' : '') : '<span class="ld-spin rj-spin" aria-hidden="true"></span>';
+      return `<button class="rail-job" data-rail="job" data-job="${esc(m.id)}" data-state="${m.state}"${ended ? '' : ' data-spins'} aria-label="${esc(said)}" data-tip="${esc(m.tip ? `${said}\n${m.tip}` : said)}">`
+        + `<span class="av-ini">${esc(labels.get('job:' + m.id) || '')}</span>${mark}</button>`;
+    }).join('') + '</span>';
+  }
+
   // labelHTML is a group's label: rotated beside the avatars (spine) or two lines over them. The
   // lone section of a rail with no groups has no words: only its line, in the room that keeps the
   // avatars in line.
@@ -275,13 +293,15 @@
     hiddenOf.clear();
     let out = '';
     for (const g of sections) out += sectionHTML(g, showOf.has(g.id) ? showOf.get(g.id) : null, sel, mode);
-    return `<div class="rail" data-labels="${mode}">${homeHTML()}<span class="rail-div"></span><div class="rail-scroll">${out}</div>`
+    return `<div class="rail" data-labels="${mode}">${homeHTML()}${jobsHTML()}<span class="rail-div"></span><div class="rail-scroll">${out}</div>`
       + `<span class="rail-div"></span><span class="rail-foot">${footHTML()}</span></div>`;
   }
 
-  // The foot's buttons, in the order the user gave them (ui.order.rail.foot, reorder.js).
+  // The foot's buttons, in the order the user gave them (ui.order.rail.foot, reorder.js): the bell
+  // (bell.js) above Settings.
   function footHTML() {
     const foot = [
+      ...(CB.bell ? [{ id: 'bell', html: CB.bell.buttonHTML('rail-bell') }] : []),
       { id: 'settings', html: `<button class="rail-gear ib" data-rail="settings" data-tip="Settings" aria-label="Settings"${hereMark(CB.shell.tabs.current() === 'settings')}>${CB.icon('settings')}</button>` },
       { id: 'unfold', html: `<button class="rail-unfold ib" data-rail="unfold" data-tip="${wbutil.keyTip('Expand to Tree (Ctrl+Alt+W)')}" aria-label="Expand to Tree">${icon('panel-left-open', 'expand')}</button>` },
     ];
@@ -376,6 +396,7 @@
       case 'home': CB.shell.home.show('rail'); break;
       case 'grp': toggle(b.dataset.grp); break;
       case 'new': CB.shell.menus.open('new', b); break;
+      case 'job': if (CB.jobs) CB.jobs.open(b.dataset.job); break;
       case 'settings': if (CB.settings && CB.settings.open) CB.settings.open(); break;
       case 'unfold': if (CB.wsTree) CB.wsTree.toggle(); break;
     }
@@ -400,7 +421,7 @@
   // The rail is one stop for Tab: the control the keyboard was last on, else the shown workspace,
   // else the first. Up and Down move along its controls.
   const STOPS = '.rail button, .rail .av[data-path], .rail [data-rail-label]';
-  const stopId = el => el.dataset.path || el.dataset.railLabel || `${el.dataset.rail || el.className}:${el.dataset.grp || ''}`;
+  const stopId = el => el.dataset.path || el.dataset.railLabel || `${el.dataset.rail || el.className}:${el.dataset.grp || el.dataset.job || ''}`;
   const stops = () => (host ? [...host.querySelectorAll(STOPS)].filter(el => el.getClientRects().length && !el.disabled) : []);
   let stopAt = '';
   function rove() {

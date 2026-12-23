@@ -945,6 +945,9 @@ type WalkJob struct {
 
 	// Rewrite, when set, rewrites each event before it is kept (a break-up's tool events in plain words)
 	Rewrite func(WalkEvent) WalkEvent `json:"-"`
+	// Heard, when set, hears each event once it is kept, outside the job's lock and before Emit
+	// returns: the activity store's record of the job follows it (a build check's, a walkthrough's).
+	Heard func(WalkEvent) `json:"-"`
 
 	mu      sync.Mutex
 	Events  [][]byte `json:"-"` // JSON, in order; done is the last
@@ -961,8 +964,8 @@ func (j *WalkJob) Emit(ev WalkEvent) {
 		return
 	}
 	j.mu.Lock()
-	defer j.mu.Unlock()
 	if j.done || ev.Type == "text" && len(j.Events) >= walkMaxEvents {
+		j.mu.Unlock()
 		return
 	}
 	j.Events = append(j.Events, data)
@@ -971,6 +974,11 @@ func (j *WalkJob) Emit(ev WalkEvent) {
 	}
 	close(j.Changed)
 	j.Changed = make(chan struct{})
+	heard := j.Heard
+	j.mu.Unlock()
+	if heard != nil {
+		heard(ev)
+	}
 }
 
 func (j *WalkJob) Status(text string) { j.Emit(WalkEvent{Type: "status", Text: text}) }
@@ -2067,7 +2075,7 @@ var AgentWriteActions = []string{"jira_create", "jira_update", "jira_transition"
 	"gh_pr_comment", "gh_pr_ready", "gh_pr_reviewers", "gh_pr_edit", "gh_run_rerun", "gh_pr_review"}
 
 // AgentsBySrv holds each server's agents, whose questions' answers its walkthroughs tour.
-var AgentsBySrv sync.Map // *server -> *agents
+var AgentsBySrv serverpkg.PerServer // *server -> *agents
 
 const attachSniffLen = 512 // the first bytes http.DetectContentType reads
 

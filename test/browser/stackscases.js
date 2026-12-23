@@ -25,12 +25,15 @@
   // whether the toolbar's Pull in latest main showed
   const pullShown = () => !document.getElementById('tbPull').classList.contains('hidden');
   const SEEN = [];
+  // LOADED is each project a switch went on to load to the end (cb:project-loaded)
+  const LOADED = [];
+  CB.on('project-loaded', d => LOADED.push(d.pid));
   document.addEventListener('cb:workspace', e => SEEN.push({ path: e.detail.path, pid: S.pid, pull: pullShown() }));
   const menuRows = () => [...document.querySelectorAll('#menu:not(.hidden) .mi')].map(m => m.textContent);
   const dots = () => [...document.querySelectorAll('#menu:not(.hidden) .mi')].map(m => { const d = m.querySelector('.ws-sdot'); return d ? [d.dataset.tone, m.title.split('\n').pop()] : null; }).filter(Boolean);
   addEventListener('DOMContentLoaded', async () => {
     try {
-      const { SPACE, ROOT } = STACK, G2 = ROOT + '/G2', G10 = ROOT + '/G10';
+      const { SPACE, ROOT } = STACK, G2 = ROOT + '/G2', G10 = ROOT + '/G10', WEB = '/home/me/src/web';
       await until(() => READY && S.pid === 'acme-12' && chip() !== null);
       check('the space\'s tab is the one tab of its stack, its chip saying it shows the ticket\'s space', [tabs(), chip()], [[SPACE, '/home/me/src/web'], 'Stack▾']);
       check('CB.ws.stacks lists the groups in their natural order', CB.ws.stacks(SPACE).map(g => [g.id, g.pid, g.path]), [['G2', 'acme-12-stack-g2', G2], ['G10', 'acme-12-stack-g10', G10]]);
@@ -62,6 +65,37 @@
       await CB.ws.setStack('G2');
       await CB.ws.open(G10 + '/api/');
       check('opening a path in a group (a repo of it) shows the group in the space\'s tab', [tabs(), S.pid], [[SPACE, '/home/me/src/web'], 'acme-12-stack-g10']);
+
+      // a switch asked while another is still letting the project loaded go wins: from web, a group's
+      // path (or the space's tab) opened and web again at once ends on web, the other never loaded
+      for (const [label, to, shows] of [['a group\'s path', G2, G2], ['the space\'s tab, showing a group', SPACE, G10]]) {
+        await CB.ws.open(WEB);
+        await CB.ws.open(G10);
+        await CB.ws.open(WEB);
+        LOADED.length = 0;
+        const on = CB.ws.open(to), mid = [S.pid, CB.ws.active().path];
+        await Promise.all([on, CB.ws.open(WEB)]);
+        await until(() => LOADED.length > 0, 5000, 'a switch loads');
+        await sleep(300);
+        check(`${label} opened, then web while the switch to it still lets web go, ends on web`, [mid, LOADED, S.pid, CB.ws.active().path], [['web', shows], ['web'], 'web', WEB]);
+      }
+      // and on the space, a group picked and the space's own again at once ends on the space
+      await CB.ws.open(SPACE);
+      await CB.ws.setStack('');
+      LOADED.length = 0;
+      const picked = CB.ws.setStack('G2'), between = [S.pid, CB.ws.active().path];
+      await Promise.all([picked, CB.ws.setStack('')]);
+      await until(() => LOADED.length > 0, 5000, 'a switch loads');
+      await sleep(300);
+      check('a group picked, then the space\'s own while the switch to it still lets the space go, ends on the space', [between, LOADED, S.pid, CB.ws.active().path], [['acme-12', G2], ['acme-12'], 'acme-12', SPACE]);
+      // a switch that fails letting the project go is on its way nowhere after: the next one is a switch
+      const dispose = CB.files.disposeProject;
+      CB.files.disposeProject = async () => { throw new Error('a test\'s failed dispose'); };
+      const failed = await switchProject('acme-12-stack-g2').then(() => 'switched', e => e.message);
+      CB.files.disposeProject = dispose;
+      await CB.ws.setStack('G2');
+      check('a switch that failed letting the project go leaves the next switch to it one', [failed, S.pid, CB.ws.active().path], ['a test\'s failed dispose', 'acme-12-stack-g2', G2]);
+      await CB.ws.open(G10);
       await openProjectMenu(document.getElementById('projBtn'), false);
       const projects = menuRows();
       check('the project menu leaves the groups out, the space checked while a group shows, and offers no Hide of the group',
@@ -182,6 +216,18 @@
       await size(380);
       check('narrow (380): the tier, the group you are on marked with "here", nothing pushed as the pane opens', [pane.dataset.tier, marked(), qa('.sk-here').map(r => r.dataset.id), !!view(), getComputedStyle(detail()).display], ['narrow', ['G2'], ['G2'], false, 'none']);
       check('narrow: the bar is one 6px line with its counts', [getComputedStyle(q('.pa-vis .pa-stack')).height, /1 CI running/.test(q('.pa-vis .pa-lbl').textContent)], ['6px', true]);
+      {
+        // as narrow as a 412 window leaves the pane: a row's title wraps and its word goes under it, lined
+        // up with the title, neither cut off
+        await size(260);
+        const cut = el => el.scrollWidth > el.clientWidth + 1;
+        const laid = r => { const tx = r.querySelector('.tp-tx'), ev = r.querySelector('.tp-ev'), a = tx.getBoundingClientRect(), b = ev.getBoundingClientRect();
+          const words = document.createRange(); words.selectNodeContents(ev);
+          return [r.dataset.id, cut(tx), cut(ev), b.top >= a.bottom - 1, Math.abs(words.getClientRects()[0].left - a.left) <= 1.5]; };
+        check('260 wide: each row whole, its word under its title and lined up with it', qa('.sk-chain .pa-row').map(laid),
+          [['@space', false, false, true, true], ['G2', false, false, true, true], ['G10', false, false, true, true]]);
+        await size(380);
+      }
       const onGroup = id => until(() => S.pid === `acme-12-stack-${id.toLowerCase()}` && rowOf(id) && rowOf(id).classList.contains('sk-here'));
       // idle: the app's reads are in (the stub's INFLIGHT) and the pane is not marked busy: a switch reads
       // the stack again once STACK_FRESH has passed, so what a look finds must wait for that, not for a while
@@ -211,8 +257,103 @@
       const sp = document.querySelector('.modal.sk-split');
       check('Split off… is reachable there: its dialog, the group named, one case', [sp.querySelector('h2').textContent, sp.querySelector('.ok').textContent, [...sp.querySelectorAll('.dn-mode [data-mode]')].filter(b => !b.classList.contains('hidden')).map(b => b.textContent), /go\.work|ledger|\/home\//.test(sp.querySelector('.sk-plan').textContent)],
         ['Split off G10', 'Split off', wbprofile.feature('jira') ? ['Existing ticket', 'New Jira issue', 'No ticket'] : ['Existing ticket', 'No ticket'], false]);
+      {
+        // the plan's line keeps a hint's gap under the fields over it, in each case
+        const gaps = [];
+        for (const b of [...sp.querySelectorAll('.dn-mode [data-mode]')].filter(x => !x.classList.contains('hidden'))) {
+          b.click();
+          await sleep(30);
+          const plan = sp.querySelector('.sk-plan'), above = [...sp.querySelectorAll('.dn-row, .sk-hits, .sk-find')].filter(e => e.getClientRects().length).pop();
+          gaps.push([b.textContent, !plan.getClientRects().length || (plan.getBoundingClientRect().top - above.getBoundingClientRect().bottom >= 4 && plan.getBoundingClientRect().top - above.getBoundingClientRect().bottom <= 10)]);
+        }
+        check('the plan\'s line has a gap under the fields', gaps.map(g => g[1]), gaps.map(() => true));
+      }
       sp.querySelector('.cancel').click();
       await sleep(30);
+      {
+        // bg-work 3.1: a split refused stays in its form; one that checks out is a job, the dialog its view;
+        // the job is a record of the page's activity server (notifyfake.js), which it ends as the server would
+        const said = [];
+        let refuse = true, answer = null;
+        EXTRA_ROUTES['POST /api/stacks/split'] = async (_, opts) => {
+          const body = JSON.parse(opts.body);
+          await new Promise(r => { answer = r; }); // each answers once let go, as a server takes its time
+          if (refuse) { refuse = false; return [409, { error: 'G10 is in use', busy: true, terminals: ['cb-sh-4'] }]; }
+          const job = { id: 'split-1', kind: 'job', state: 'running', key: body.key, text: `Splitting G10 off to ${body.key}`, place: { view: 'stack', ref: G10 },
+            at: Date.now(), changed: Date.now(), until: 0, seen: false, can: { undo: false, stop: false, retry: false }, job: { name: 'stack.split', usually: 30000 } };
+          FAKE.records.unshift(job);
+          FAKE.changed();
+          return [202, { job, joined: false }];
+        };
+        const toastWas = window.toast;
+        window.toast = (text, ...rest) => { said.push(text); return toastWas(text, ...rest); };
+        view().querySelector('[data-pa="split"]').click();
+        await until(() => document.querySelector('.modal.sk-split .ok'));
+        const m = document.querySelector('.modal.sk-split'), btns = () => [...m.querySelectorAll('.row-btns .btn')].map(b => b.textContent);
+        m.querySelector('.dn-mode [data-mode="nt"]').click();
+        // the dialog keeps its top from the form, through its Checking… line while the server answers, a
+        // refusal, to the job's view and on to its end (keepTop): it does not move as its height changes
+        CB.motion.reduced(false);
+        // settle reads its top along each ease running (a quarter at a time), then once they finished
+        const top = () => Math.round(m.getBoundingClientRect().top), along = [];
+        const settle = async () => {
+          await sleep(30);
+          const eases = document.getAnimations();
+          for (const f of [0, 0.25, 0.5, 0.75]) { for (const a of eases) a.currentTime = a.effect.getComputedTiming().endTime * f; along.push(top()); }
+          eases.forEach(a => a.finish());
+          await sleep(30);
+          return top();
+        };
+        const tops = [await settle()];
+        const press = async () => { answer = null; m.querySelector('.ok').click(); await until(() => answer && !m.querySelector('.as-status').classList.contains('hidden')); tops.push(await settle()); answer(); };
+        await press();
+        await until(() => m.querySelector('.err').textContent);
+        tops.push(await settle());
+        check('a split refused (in use) stays in its form: why, and the button ends them', [m.querySelector('.err').textContent, btns(), !!m.querySelector('.dn-mode')],
+          ['Still in use: terminal cb-sh-4. End them and split?', ['Cancel', 'End them and split'], true]);
+        await press();
+        await until(() => m.querySelector('.jb-line'));
+        tops.push(await settle());
+        const key = BODIES.filter(b => b.key === 'POST /api/stacks/split').pop().body.key;
+        check('pressed again, it is a job: the dialog its view, its line, Run in background alone, nothing moved yet',
+          [BODIES.filter(b => b.key === 'POST /api/stacks/split').map(b => b.body.force), m.querySelector('h2').textContent, m.querySelector('.jb-line').textContent.startsWith(`Splitting G10 off to ${key}`), btns(), !!m.querySelector('.dn-mode'), S.pid],
+          [[false, true], `Split off G10 · ${key}`, true, ['Run in background'], false, 'acme-12-stack-g10']);
+        const reads = CALLS.filter(c => c === 'GET /api/projects').length;
+        // bellfix: it went through with a caveat (a PR not looked up), which the server puts on the
+        // record as its also (stacksplitjob.go splitCaveat): the page posts no failure of its own
+        const caveat = 'But a PR could not be looked up. api: its PR was not looked up: no remote.';
+        Object.assign(FAKE.find('split-1'), { state: 'done', text: `Split G10 off to ${key}`, also: caveat, ended: Date.now(), changed: Date.now(), go: { label: 'Open workspace', view: 'workspace', args: { path: `${STACK.SPACES}/${key}` } },
+          job: { name: 'stack.split', usually: 30000, result: { key, path: `${STACK.SPACES}/${key}`, project: key.toLowerCase(), moved: ['api'], notes: ['ended the terminals cb-sh-4', 'api: its PR was not looked up: no remote'] } } });
+        FAKE.changed();
+        await CB.activity.refresh();
+        await until(() => m.dataset.state === 'done' && S.pid === 'acme-12');
+        await idle();
+        tops.push(await settle());
+        CB.motion.reduced(null);
+        check('the Split dialog stays where it stood: form, checking, refused, checking, running, ended', tops.map(t => t - tops[0]), [0, 0, 0, 0, 0, 0]);
+        check('nor moves while it eases between them', along.map(t => t - tops[0]), along.map(() => 0));
+        check('it ends in the dialog, Open workspace and Done; the projects are read again and the tab leaves the group, nothing opened, no toast',
+          [m.querySelector('.jb-end .jb-t').textContent, btns(), CALLS.filter(c => c === 'GET /api/projects').length > reads, S.pid, said], [`Split G10 off to ${key}`, ['Open workspace', 'Done'], true, 'acme-12', []]);
+        m.querySelector('.row-btns .primary').click();
+        check('Done closes it', document.contains(m), false);
+        {
+          const ink = v => { const e = document.createElement('span'); e.style.color = `var(${v})`; document.body.append(e); const c = getComputedStyle(e).color; e.remove(); return c; };
+          CB.bell.open();
+          await until(() => !!document.querySelector('#bellPop .bl-row[data-id="split-1"]'));
+          const row = document.querySelector('#bellPop .bl-row[data-id="split-1"]'), why = row.querySelector('.bl-why');
+          check('bellfix: a split that went through with a caveat is one done row, its key, its caveat in neutral words; no failure of its own',
+            [FAKE.records.filter(r => r.kind === 'fail').map(r => r.text), row.dataset.state, row.classList.contains('bl-fail'), row.querySelector('.bl-k').textContent, why && why.textContent,
+              why && getComputedStyle(why).color === ink('--text-dim') ? 'dim' : why && getComputedStyle(why).color],
+            [[], 'done', false, key, caveat, 'dim']);
+          CB.bell.close();
+        }
+        delete EXTRA_ROUTES['POST /api/stacks/split'];
+        window.toast = toastWas;
+        await CB.ws.setStack('G10');
+        crOf('G10').click();
+        await onGroup('G10');
+        await idle();
+      }
       (view().contains(document.activeElement) ? document.activeElement : view()).focus();
       press(view(), 'Escape');
       check('Esc goes back to the list, the focus on the group\'s row', [!!view(), document.activeElement === crOf('G10')], [false, true]);
@@ -458,6 +599,11 @@
         check('a step that starts: the strip names the group and repo, its row says what builds with its clock, quietly',
           [stripLine(), evOf('G2').slice(1), /^here · building api · 0:0\d$/.test(evOf('G2')[0])],
           ['Checking that each group builds · G2 api', ['', false], true]);
+        await size(260);
+        if (view()) { q('.pa-crumb .bk').click(); await until(() => !view() && strip() && strip().clientWidth); }
+        const now = strip().querySelector('.bk-prog-now');
+        check('260 wide: the strip\'s line wraps rather than cut off', [now.scrollWidth <= now.clientWidth + 1, now.getClientRects().length > 1 || now.offsetHeight > 20], [true, true]);
+        await size(1200, 800);
         push('step', res('api', 'fail', { group: 'G2', tail: TAIL, output: true }));
         push('step', { group: 'G10', repo: 'api', state: 'run', cmd: GO });
         push('step', { group: 'G10', ...res('api', 'pass') });
@@ -577,6 +723,76 @@
       }
       CB.rp.show('walkthrough');
 
+      // a group picked goes (split off) while the switch to it still lets the space go: the projects
+      // read again takes the tab back to the space's own, and the gone group's project never loads
+      const shownBefore = CB.ws.active().stack ? CB.ws.active().stack.group : '';
+      await CB.ws.setStack('');
+      const letsGo = CB.files.disposeProject;
+      let letGo;
+      const held = new Promise(r => { letGo = r; });
+      CB.files.disposeProject = async pid => { await held; return letsGo(pid); };
+      LOADED.length = 0;
+      const goingTo = CB.ws.setStack('G2');
+      const goneAt = PROJECTS.findIndex(p => p.path === G2), gone = PROJECTS.splice(goneAt, 1)[0];
+      await loadProjects();
+      CB.files.disposeProject = letsGo;
+      letGo();
+      await goingTo;
+      await until(() => LOADED.length > 0, 5000, 'a switch loads');
+      await sleep(300);
+      check('a group picked that goes while the switch to it still lets the space go leaves the tab on the space, its project never loaded',
+        [LOADED, S.pid, CB.ws.active().path], [['acme-12'], 'acme-12', SPACE]);
+      PROJECTS.splice(goneAt, 0, gone);
+      await loadProjects();
+      await CB.ws.setStack(shownBefore);
+
+      {
+        // a switch back to the space while letting it go still waits on its question about unsaved edits
+        // (a projects reload or a job's Open can ask for it behind that dialog) waits for the answer: the
+        // files the answer disposes are never the ones shown again
+        await CB.ws.setStack('');
+        await until(() => S.pid === 'acme-12', 5000, 'the space shows');
+        const letsGoNow = CB.files.disposeProject, resetWas = CB.groups.reset, seen = [];
+        let answer;
+        const asked = new Promise(r => { answer = r; });
+        CB.files.disposeProject = async pid => { await asked; const kept = await letsGoNow(pid); seen.push('disposed ' + pid); return kept; };
+        CB.groups.reset = (...a) => { seen.push('reset'); return resetWas.apply(CB.groups, a); };
+        try {
+          const away = CB.ws.setStack('G2');
+          await sleep(30);
+          const back = CB.ws.setStack('');
+          await sleep(150);
+          const whileAsked = [...seen];
+          answer();
+          await away;
+          await back;
+          await until(() => S.pid === 'acme-12' && seen.includes('reset'), 5000, 'the space shows again');
+          await sleep(200);
+          check('a switch back while the space is let go waits for its answer, then shows it again', [whileAsked, seen, S.pid, CB.ws.active().path], [[], ['disposed acme-12', 'reset'], 'acme-12', SPACE]);
+          // and a switch asked while it waits wins: the one back stops at the answer, nothing reset twice
+          let again;
+          const askedAgain = new Promise(r => { again = r; });
+          CB.files.disposeProject = async pid => { await askedAgain; const kept = await letsGoNow(pid); seen.push('disposed ' + pid); return kept; };
+          seen.length = 0;
+          const away2 = CB.ws.setStack('G2');
+          await sleep(30);
+          const back2 = CB.ws.setStack('');
+          await sleep(30);
+          const onward = CB.ws.setStack('G10');
+          await sleep(100);
+          again();
+          await Promise.all([away2, back2, onward]);
+          await until(() => S.pid === 'acme-12-stack-g10', 5000, 'G10 shows');
+          await sleep(200);
+          check('a switch asked while the one back waits wins, nothing reset twice', [seen.filter(x => x === 'reset').length, S.pid, CB.ws.active().path], [1, 'acme-12-stack-g10', G10]);
+        } finally {
+          CB.files.disposeProject = letsGoNow;
+          CB.groups.reset = resetWas;
+          answer();
+        }
+        await CB.ws.setStack(shownBefore);
+      }
+
       PROJECTS.splice(PROJECTS.findIndex(p => p.path === G2), 1);
       await loadProjects();
       await until(() => S.pid === 'acme-12');
@@ -609,6 +825,40 @@
         CB.breakup = was.breakup; CB.inventory = was.inv; CB.dash = was.dash; wbprofile.get = profileWas;
       }
       CB.rpTabs.stacks.hide();
+      {
+        // the project menu's Remove from list (CONTRACT section 9): a hold as settings' Remove is, with
+        // no question; the project leaves the menu's list at once and its tabs and editor groups are let
+        // go only once the hold is done, so Undo puts back everything
+        await until(() => S.pid === 'web');
+        const holdWas = notifyutil.LIFE.hold, forgetWas = CB.groups.forget, forgot = [];
+        CB.groups.forget = pid => { forgot.push(pid); return forgetWas(pid); };
+        EXTRA_ROUTES['DELETE /api/projects'] = q => { PROJECTS.splice(PROJECTS.findIndex(p => p.id === q.get('project')), 1); return { ok: true }; };
+        const deletes = () => CALLS.filter(c => c.startsWith('DELETE /api/projects'));
+        const removeRow = () => [...document.querySelectorAll('#menu:not(.hidden) .mi')].find(m => /from list/.test(m.textContent));
+        const listed = async () => { await openProjectMenu(document.getElementById('projBtn'), false); const rows = menuRows().filter(t => /^[^+⟳]*web$/.test(t.replace(/^✓/, ''))); hideMenu(); return rows.length; };
+        const pillOf = text => [...document.querySelectorAll('#toast > .nb:not(.mo-ghost)')].find(t => t.textContent.includes(text));
+        notifyutil.LIFE.hold = 60000;
+        await openProjectMenu(document.getElementById('projBtn'), false);
+        check('the menu offers Remove “web” from list', removeRow() && removeRow().textContent, 'Remove “web” from list');
+        removeRow().click();
+        await until(() => !!pillOf('Removing the project “web”'), 3000);
+        check('Remove asks nothing: a hold with Undo, nothing sent, the tabs and groups kept, the project off the menu\'s list at once',
+          [!!document.querySelector('.modal:not(.hidden)'), !!pillOf('Removing the project “web”').querySelector('.nb-undo'), deletes(), forgot, await listed(), S.pid], [false, true, [], [], 0, 'web']);
+        pillOf('Removing the project “web”').querySelector('.nb-undo').click();
+        await until(() => !pillOf('Removing the project “web”') || !pillOf('Removing the project “web”').querySelector('.nb-undo'), 3000);
+        check('its Undo sends nothing, forgets nothing, and puts the project back on the list', [deletes(), forgot, await listed(), S.pid], [[], [], 1, 'web']);
+        notifyutil.LIFE.hold = 50;
+        await openProjectMenu(document.getElementById('projBtn'), false);
+        const pressed = performance.now();
+        removeRow().click();
+        await until(() => deletes().length === 1 && S.pid === 'acme-12', 5000);
+        check('the hold goes out on the page\'s hold time (50 ms here), not the server\'s 5 s', performance.now() - pressed < 4000, true);
+        check('let go, the hold sends the one request, then lets go of its tabs and groups and opens the next project',
+          [deletes(), forgot, PROJECTS.some(p => p.id === 'web'), S.pid], [['DELETE /api/projects?project=web'], ['web'], false, 'acme-12']);
+        notifyutil.LIFE.hold = holdWas;
+        CB.groups.forget = forgetWas;
+        delete EXTRA_ROUTES['DELETE /api/projects'];
+      }
       check('the page threw no error', ERRORS, []);
     } catch (err) { OUT.error = String((err && err.stack) || err); } finally {
       OUT.passed = `${OUT.cases.filter(c => c.ok).length} of ${OUT.cases.length}`;

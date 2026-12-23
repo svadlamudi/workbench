@@ -230,6 +230,7 @@ test('Workspaces: Work, Reviews and All pick the Tree\'s and the Grid\'s tab and
   Object.assign(CB.ws, { nav: () => st.nav, scope: () => st.scope, setScope: v => { calls.push(['ws.setScope', v]); st.scope = v; } });
   CB.wsTree = { folded: () => st.folded, toggle: () => { calls.push(['wsTree.toggle']); st.folded = !st.folded; } };
   CB.overview = { show: () => { calls.push(['overview.show']); st.grid = true; }, view: () => (st.grid ? 'grid' : null) };
+  CB.notify = { undo: () => Promise.resolve({ state: 'done' }) };
   try {
     assert.deepStrictEqual(['work', 'reviews', 'all'].map(x => pal.row('ws.scope.' + x, EDITOR).title), ['Workspaces: Work', 'Workspaces: Reviews', 'Workspaces: All']);
     const reviews = pal.commands().find(c => c.id === 'ws.scope.reviews');
@@ -246,6 +247,7 @@ test('Workspaces: Work, Reviews and All pick the Tree\'s and the Grid\'s tab and
     for (const k of ['nav', 'scope', 'setScope']) delete CB.ws[k];
     delete CB.wsTree;
     delete CB.overview;
+    delete CB.notify;
   }
 });
 
@@ -345,7 +347,7 @@ test('a Workspaces scope change says what now shows, with Undo; picking the one 
   const st = { scope: 'all' }, said = [];
   Object.assign(CB.ws, { nav: () => 'grid', scope: () => st.scope, setScope: v => { st.scope = v; } });
   CB.overview = { show() {}, view: () => 'grid' };
-  globalThis.toastAction = (msg, label, run) => said.push([msg, label, run]);
+  CB.notify = { undo: o => { said.push([o.text, 'Undo', o.undo]); return Promise.resolve({ state: 'done' }); } };
   try {
     pal.commands().find(c => c.id === 'ws.scope.reviews').run(EDITOR);
     assert.deepStrictEqual(said.map(x => x.slice(0, 2)), [['Showing review spaces only', 'Undo']]);
@@ -356,6 +358,6 @@ test('a Workspaces scope change says what now shows, with Undo; picking the one 
   } finally {
     for (const k of ['nav', 'scope', 'setScope']) delete CB.ws[k];
     delete CB.overview;
-    delete globalThis.toastAction;
+    delete CB.notify;
   }
 });

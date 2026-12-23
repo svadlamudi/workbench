@@ -155,18 +155,20 @@
       check(`a ticket at research, its agent idle${W}: Approve off with why, Ask for hand-off by it, no spinner`, [foot(), words(askEl), !!hb()], [[APPROVE, true, NH], 'Ask for hand-off', false]);
       if (window.NARROWGUARD) check(`the foot with Ask for hand-off${W}: nothing cut off`, NARROWGUARD.cut(footEl()), []);
       if (askEl) {
-      const holdWas = CB.changes.sendHold.ms;
-      CB.changes.sendHold.ms = 60000;
+      // the ask is a hold (CB.notify): its pill's Undo sends nothing; once it goes out, the line is typed
+      const asked = () => FAKE.records.find(r => r.kind === 'hold' && r.state === 'held' && /^Asking ACME-12's agent to hand off for review/.test(r.text));
+      const pillOf = re => qa('#toast > .nb:not(.mo-ghost)').find(x => re.test(words(x)));
       askEl.click();
-      await until(() => qa('#toast button').some(x => words(x) === 'Undo'), 3000);
-      const said = words(qa('#toast > *').find(x => /hand off/.test(words(x))));
-      qa('#toast button').find(x => words(x) === 'Undo').click();
+      await until(() => !!asked() && !!pillOf(/hand off/), 3000);
+      const undoBtn = pillOf(/hand off/) && pillOf(/hand off/).querySelector('.nb-undo');
+      if (undoBtn) undoBtn.click();
+      await until(() => !asked(), 3000, false);
       await sleep(200);
-      check(`Ask for hand-off${W} holds the line for an Undo, which sends nothing`, [/^Asking ACME-12's agent to hand off for review/.test(said), MESSAGES.length], [true, 0]);
-      CB.changes.sendHold.ms = 150;
+      check(`Ask for hand-off${W} holds the line for an Undo, which sends nothing`, [!!undoBtn, MESSAGES.length], [true, 0]);
       q('#cvPane .cvp-foot .cm-ask').click();
+      await until(() => !!asked(), 3000);
+      if (asked()) FAKE.goOutNow(asked().id);
       await until(() => MESSAGES.length === 1, 5000);
-      CB.changes.sendHold.ms = holdWas;
       check(`once the hold ends${W} it types one line into the ticket's session asking it to hand off`, MESSAGES, [{ key: 'ACME-12', text: reviewutil.handoffAsk('ACME-12') }]);
       }
 
@@ -320,8 +322,8 @@
       await to('heldAnyway');
       const anyHeld = 'Approved · goes to the agent once its turn ends, without waiting for its helpers';
       await until(() => !!foot() && foot()[2] === anyHeld, 3000, false);
-      check(`an approval made anyway, the agent's turn at work${W}: the foot says it waits for the turn alone, with Send now`,
-        [foot(), words(q('#cvPane .cvp-foot .cm-sendnow')), q('#cvPane .cvp-foot .cm-sendnow')?.dataset.round], [[APPROVE, true, anyHeld], 'Send now', '2']);
+      check(`an approval made anyway, the agent's turn at work${W}: the foot says it waits for the turn alone, with Send now saying it goes into that turn`,
+        [foot(), words(q('#cvPane .cvp-foot .cm-sendnow')), q('#cvPane .cvp-foot .cm-sendnow')?.dataset.round, q('#cvPane .cvp-foot .cm-sendnow')?.title], [[APPROVE, true, anyHeld], 'Send now', '2', 'Sends round 2 to the agent now: it takes it once its turn ends']);
       if (window.NARROWGUARD) check(`the foot of an approval made anyway${W}: no button cut off`, NARROWGUARD.cut(footEl()), []);
 
       // the busy guard lets a button rest with a spinner only if it says so (data-spins), drawn in ink,

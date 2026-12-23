@@ -39,7 +39,7 @@
       window.open = url => { opened.push(String(url)); return null; };
       await until(() => READY && CB.ws.dashData() && S.pid === 'acme-12');
       await until(() => CB.inventory.askCount() >= 5 && !!CB.today.inbox());
-      CB.asks.undoMs = 40;
+      notifyutil.LIFE.hold = 40; // the answers' holds go at once here
       await showHome();
       check('Home mounts over the dashboard', [CB.shell.tabs.current(), CB.dash.view()], ['home', 'today']);
       check('what is cut stays cut: no Today rail, Overseer band, view toggle or yesterday card',
@@ -129,6 +129,11 @@
         check('Merge on a ready PR opens its workspace\'s PRs pane, or GitHub with none', pr.path ? went : opened, pr.path ? [['ask', 'merge', pr.path]] : [pr.url]);
       } else check('no PR is ready, so the ladder offers no Merge', [ladder.rungs[0].prs.length, homes('.hm-merge').length], [0, 0]);
       check('only a ready PR carries Merge', homes('.hm-merge').length, ladder.rungs[0].prs.length);
+      // polish1 C1: Merge is an action, so a neutral button; green is a merge done, not one you can do
+      const neutral = c => { const [r, g, b] = (c.match(/\d+(\.\d+)?/g) || []).map(Number); return Math.max(r, g, b) - Math.min(r, g, b) < 24; };
+      const mergeBtn = home('.hm-rung[data-rung="ready"] .hm-merge');
+      check('polish1 C1: the ladder\'s Merge is a neutral button, its words and its outline grey',
+        [!!mergeBtn, mergeBtn && neutral(getComputedStyle(mergeBtn).color), mergeBtn && neutral(getComputedStyle(mergeBtn).borderTopColor)], [true, true, true]);
       check('nothing was written by going places', posts.slice(before), []);
       CB.direct.toAsk = toAsk;
       CB.direct.toWorkspace = toWorkspace;
@@ -368,6 +373,24 @@
       const startFits = fits(verbs[0]);
       verbs[0].textContent = was;
       check('1280: no verb button runs past the Needs you panel or cuts its word, Start… included', [verbs.filter(b => !fits(b)).length, startFits], [0, true]);
+      { // W116 #5: at a phone's width (its 412 window less the rail: 336) Home ran past its right edge and
+        // scrolled sideways: the strip, the rows' verbs and the ladder's Merge; at 560 the side panels too
+        for (const w of [560, 336]) {
+          const over = (await layout(w))[2], hm = home('.hm'), needsRight = home('.hm-needs').getBoundingClientRect().right;
+          const lefts = new Set(homes('.hm-side > .hm-panel:not([hidden])').map(p => Math.round(p.getBoundingClientRect().left)));
+          check(`${w}: nothing runs past Home's edge or scrolls it sideways; the side panels one above the other; every verb inside Needs you`,
+            [over, hm.scrollWidth <= hm.clientWidth, lefts.size, homes('.hm-row .hm-verb').filter(b => b.getBoundingClientRect().right > needsRight + 0.5).length], [0, true, 1, 0]);
+          // a row's words and their "+1 more" have room of their own: none is drawn over a neighbour
+          const crowded = homes('.hm-row').filter(r => { const say = r.querySelector('.hm-say'); if (!say) return false; const s = say.getBoundingClientRect();
+            return [...say.children].some(c => c.getBoundingClientRect().right > s.right + 1) || [...r.children].some(c => c !== say && c.getClientRects().length && (() => { const b = c.getBoundingClientRect(); return b.width > 0 && b.left < s.right - 1 && b.right > s.left + 1 && b.top < s.bottom - 1 && b.bottom > s.top + 1; })()); });
+          check(`${w}: a row's words, its "+1 more" too, lie in a cell of their own, over nothing`, crowded.map(r => r.textContent.trim().slice(0, 30)), []);
+          // a rung of the ladder has the panel's width for its PRs: each PR's Merge beside its chip
+          const merges = homes('.hm-pr').filter(p => p.querySelector('.hm-merge'));
+          check(`${w}: the ladder's PRs (${merges.length}) each one line, Merge beside its chip`,
+            [merges.length > 0, merges.filter(p => Math.abs(p.querySelector('.hm-merge').getBoundingClientRect().top - p.querySelector('.hm-pr-open').getBoundingClientRect().top) > 2).length], [true, 0]);
+        }
+        await layout(1218);
+      }
       { // Z5-21: at text size 16 the header facts drop below the stage strip rather than run under it, and no verb is cut
         CB.prefs.set('ui.textSize', 16);
         await until(() => getComputedStyle(document.documentElement).getPropertyValue('--k').trim() !== '1');
@@ -550,9 +573,59 @@
       CB.taskWork = { open: (t, day) => worked.push([t.id, day]) };
       home('.hm-tasks .tk-row[data-id="t9"] [data-tk="work"]').click();
       CB.taskWork = twWas;
+      {
+        // Work on task left by Esc with something changed goes at once, asking nothing; its Undo brings
+        // it back as it was
+        CB.taskWork.open({ id: 't9', text: 'Write the release notes', ref: { ticket: '', pr: '' }, done: false }, dayNow, { kind: 'research' });
+        await until(() => !!document.querySelector('.modal.tw-dialog'), 4000);
+        const tw = document.querySelector('.modal.tw-dialog'), title = tw.querySelector('.tw-title');
+        title.value = 'Release notes, mine';
+        title.dispatchEvent(new Event('input', { bubbles: true }));
+        title.focus();
+        key('Escape');
+        const pillOf = text => [...document.querySelectorAll('#toast > .nb:not(.mo-ghost)')].find(t => t.textContent.includes(text));
+        await until(() => !!pillOf('Closed Work on task'), 4000);
+        check('Esc on Work on task with a change closes it at once with an Undo, asking nothing',
+          [!!document.querySelector('.modal.tw-dialog'), !!document.querySelector('.cf-dialog'), !!pillOf('Closed Work on task').querySelector('.nb-undo')], [false, false, true]);
+        pillOf('Closed Work on task').querySelector('.nb-undo').click();
+        await until(() => !!document.querySelector('.modal.tw-dialog'), 4000);
+        check('its Undo brings the dialog back as it was, the keyboard where it was, the scrim up',
+          [document.querySelector('.modal.tw-dialog .tw-title').value, document.activeElement === document.querySelector('.modal.tw-dialog .tw-title'), $('#modalBack').classList.contains('hidden')], ['Release notes, mine', true, false]);
+        document.querySelector('.modal.tw-dialog .cancel').click();
+        await until(() => !document.querySelector('.modal.tw-dialog'), 4000);
+      }
       home('.hm-tasks .tk-row[data-id="t9"] .tk-check').click();
       await until(() => taskRows().length === 1, 4000);
       check('Work on this opens its work; the tick checks it off the card', [worked, listOps[1], taskRows().map(r => r[0]), home('.hm-tasks .hm-headsub').textContent], [[['t9', dayNow]], ['update', 't9', true], ['t2'], '2 done today']);
+
+      // a task's start runs as a job (taskjob.go): its row shows the job's line while it runs, and once
+      // it failed "Not started" with Retry; a click on the line brings the job's dialog back
+      const jobLine = () => { const r = home('.hm-tasks .tk-row[data-id="t2"] .tk-jobrow'); return r ? [...r.children].map(e => e.textContent.trim()).join(' · ') : ''; };
+      const taskJob = (state, step) => ({ id: 'jt2', kind: 'job', state, key: '', place: { view: 'today', ref: `task:${dayNow} t2` }, text: 'Making the task space for Reply to ops', at: Date.now() - 2000,
+        changed: Date.now(), ended: state === 'running' ? 0 : Date.now(), seen: false, can: { stop: false, retry: state === 'failed' }, job: { name: 'task.start', step, n: 0, of: 0, usually: 5000 } });
+      // the job is a record of the page's activity server (notifyfake.js), put in and changed there
+      const putJob = r => { const i = FAKE.records.findIndex(x => x.id === 'jt2'); if (i >= 0) FAKE.records.splice(i, 1); if (r) FAKE.records.unshift(r); FAKE.changed(); };
+      putJob(taskJob('running', 'making the task space'));
+      CB.activity.refresh();
+      await until(() => jobLine(), 4000);
+      check('a task being started shows its job\'s line on its row, with the spinner', [jobLine(), !!home('.hm-tasks .tk-row[data-id="t2"] .tk-job .ld-spin')], ['Starting · making the task space', true]);
+      const jobOpened = [], jobsWas = CB.jobs.open;
+      CB.jobs.open = id => jobOpened.push(id);
+      home('.hm-tasks .tk-row[data-id="t2"] .tk-job').click();
+      CB.jobs.open = jobsWas;
+      check('a click on the line brings its dialog back', jobOpened, ['jt2']);
+      putJob(taskJob('failed', ''));
+      CB.activity.refresh();
+      await until(() => /Not started/.test(jobLine()), 4000);
+      check('once it failed, the row says so with Retry, which retries its job', jobLine(), 'Not started · Retry');
+      const actsWas = FAKE.ACTS.length;
+      home('.hm-tasks .tk-row[data-id="t2"] [data-tk="job-retry"]').click();
+      await until(() => FAKE.ACTS.length > actsWas, 4000);
+      check('Retry posts its job\'s retry', FAKE.ACTS.slice(actsWas), ['POST /api/activity/jt2/retry']);
+      putJob(null);
+      CB.activity.refresh();
+      await until(() => !jobLine(), 4000);
+      check('cleared from the list, its line leaves the row', jobLine(), '');
 
       // Copy standup and Copy detailed read the day from the history when asked, from anywhere
       Object.defineProperty(navigator, 'clipboard', { configurable: true, value: { writeText: async text => { copied.push(text); } } });
@@ -762,20 +835,22 @@
       await until(() => !!delOf(), 6000);
       del();
       await until(() => !!undoOf(), 6000);
-      const undoToastEl = undoOf(), undoAct = undoToastEl.querySelector('[data-nb="ta"]');
-      const undoSeen = [undoToastEl.parentElement.id, undoToastEl.querySelector('.nb-t').textContent, /^Undo \((⌘Z|Ctrl\+Z)\)$/.test(undoAct.textContent), undoAct.getAttribute('aria-keyshortcuts'), !!undoToastEl.querySelector('.nb-x')];
+      const undoToastEl = undoOf(), undoAct = undoToastEl.querySelector('.nb-undo');
+      const undoSeen = [undoToastEl.parentElement.id, undoToastEl.querySelector('.nb-t').textContent, /^Undo\s*(⌘Z|Ctrl\+Z)$/.test(undoAct.textContent.trim()), undoAct.getAttribute('aria-keyshortcuts'), !!undoToastEl.querySelector('.nb-x')];
       undoAct.click();
-      await until(() => todayOps.length === 2 && !!delOf(), 6000);
+      // the restore is sent before the tab reads the record undone: until then the first pill stays,
+      // its Undo pressed; the next Delete waits for it to go
+      await until(() => todayOps.length === 2 && !!delOf() && !undoOf(), 6000);
       const byClick = [todayOps.slice(), !!undoOf()];
       del();
       await until(() => !!undoOf(), 6000);
-      const mac = undoOf().querySelector('[data-nb="ta"]').getAttribute('aria-keyshortcuts') === 'Meta+Z';
+      const mac = undoOf().querySelector('.nb-undo').getAttribute('aria-keyshortcuts') === 'Meta+Z';
       (document.activeElement || document.body).dispatchEvent(new KeyboardEvent('keydown', { key: 'z', metaKey: mac, ctrlKey: !mac, bubbles: true, cancelable: true }));
-      await until(() => todayOps.length === 4 && !!delOf(), 6000);
+      await until(() => todayOps.length === 4 && !!delOf() && !undoOf(), 6000);
       const byKey = [todayOps.slice(2), !!undoOf()];
-      check('Today\'s list\'s Delete says so in the app\'s toast with Undo and its key; Undo, or the key, puts the task back and the toast goes',
+      check('Today\'s list\'s Delete says so on the bar with Undo and its key (CB.notify\'s); Undo, or the key, puts the task back and the pill goes',
         [undoSeen, byClick, byKey],
-        [['toast', 'Deleted “Reply to ops about the retry budget”', true, mac ? 'Meta+Z' : 'Control+Z', true], [['delete', 'restore'], false], [['delete', 'restore'], false]]);
+        [['toast', 'Deleted “Reply to ops about the retry budget”', true, mac ? 'Meta+Z' : 'Control+Z', false], [['delete', 'restore'], false], [['delete', 'restore'], false]]);
       window.fetch = todayFetch;
       await showHome();
 

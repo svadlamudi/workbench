@@ -477,7 +477,7 @@
     const space = spaceOf(path);
     if (!space) return false;
     let st = CB.reviews.state(path);
-    try { st = await CB.reviews.load(path, { maxAge: 3000 }); } catch (err) { if (!st) { toast('Cannot load the review: ' + err.message, 5000); return false; } }
+    try { st = await CB.reviews.load(path, { maxAge: 3000 }); } catch (err) { if (!st) { CB.notify.fail({ text: 'Cannot load the review: ' + err.message }); return false; } }
     const { groups, other } = R.githubGroups(st && st.comments, space.prs);
     if (!groups.length) { toast('This review space names no pull requests', 4000); return false; }
     const p = { groups, other, choice: R.githubStart(groups), plans: new Map(), planState: 'reading', planErr: '', busy: false, previews: new Set(), pvAll: new Set(), edit: '' };
@@ -511,11 +511,12 @@
   }
 
   // closePublish is Cancel, Esc, ✕ and the scrim: nothing posts, and the summaries typed wait for
-  // the next open. Not while it posts.
+  // the next open. Not while the post is being asked for; once it is a job, Run in background, Done
+  // and Close (postEnded keeps or drops the summaries as it ends).
   async function closePublish(path) {
     const p = PUB.get(path);
     if (!p || p.busy) return;
-    KEPT.set(path, new Map([...p.choice.bodies].filter(([, b]) => String(b).trim())));
+    if (!p.job) KEPT.set(path, new Map([...p.choice.bodies].filter(([, b]) => String(b).trim())));
     PUB.delete(path);
     unmountPublish(path);
     refresh();
@@ -536,6 +537,7 @@
     if (!p) return 'Open Submit review first';
     const stale = U.outdatedPicked(commentsAt(path)).length;
     if (stale) return `${plural(stale, 'outdated draft')} first: move or drop ${stale === 1 ? 'it' : 'them'}`;
+    if (p.job) return '';
     if (p.busy) return 'Posting to GitHub…';
     if (p.planState === 'reading') return 'Reading the pull requests on GitHub first';
     const moved = p.groups.filter(g => (p.plans.get(g.url) || {}).moved).map(g => U.prRef(g.url));
@@ -543,9 +545,8 @@
     return '';
   }
 
-  // publish is Submit to GitHub: the button busy, "Posting to GitHub…", while it posts. All went: the
-  // dialog closes and a toast per PR says what posted, with View on GitHub; the pane and the editor
-  // stay as they were. Any did not: the dialog stays, each PR's outcome in it.
+  // publish is Submit to GitHub: the button busy while the post is asked for; once it is a job the
+  // dialog is its view (watchPost). A refusal of the whole stays in the dialog, which stays as it was.
   async function publish(path) {
     const p = PUB.get(path);
     if (!p || whyNotPublish(path)) return;
@@ -554,36 +555,120 @@
     p.outcomes = null;
     renderPublish(path);
     refresh();
-    const d = pubModals.get(path), post = RV().postToGitHub(path, body);
+    const d = pubModals.get(path), post = RV().postToGitHub(path, { ...body, job: true });
     const r = await (d && CB.busy ? CB.busy(d.ok, post, { delay: 0, quiet: true }) : post).catch(err => ({ status: 0, error: err.message || String(err) }));
     p.busy = false;
-    const refs = new Map(p.groups.map(g => [g.url, g.ref]));
-    const outcomes = R.githubOutcomes(r.json, r.status, { error: r.error, refs });
-    const changed = outcomes.some(o => o.unknown) ? body.reviews.map(x => x.url) : outcomes.filter(o => o.ok).map(o => o.url);
-    for (const url of changed) {
-      const { owner, repo } = dashutil.prRef(url);
-      CB.emit('github-changed', { url, repo: `${owner}/${repo}` });
-    }
-    if (outcomes.length && outcomes.every(o => o.ok)) {
-      KEPT.delete(path);
-      PUB.delete(path);
-      unmountPublish(path);
-      refresh();
-      for (const o of outcomes) CB.toast(o.text, { tone: 'success', ms: 8000, tag: `posted ${o.url}`, actions: [{ label: 'View on GitHub', run: () => window.open(o.reviewURL || o.url, '_blank', 'noopener') }] });
+    const job = r.json && r.json.job;
+    if (job && CB.jobs) {
+      CB.jobs.started(job);
+      POSTS.set(job.id, { path, bodies: new Map(p.choice.bodies) });
+      if (PUB.get(path) === p && pubModals.get(path) === d) {
+        p.job = job.id;
+        watchPost(d.m, job, () => closePublish(path), { dressed: d.handle, body: d.body });
+      }
       return;
     }
-    p.outcomes = outcomes;
-    // a PR that went is not posted again with the next Submit: its verdict and summary are spent
-    for (const o of outcomes) if (o.ok) { p.choice.events.set(o.url, R.GH_COMMENT); p.choice.bodies.delete(o.url); }
-    const st = await CB.reviews.load(path).catch(() => null);
-    if (st && PUB.get(path) === p) {
-      const again = R.githubGroups(st.comments, (spaceOf(path) || {}).prs);
-      p.groups = again.groups;
-      for (const id of [...p.choice.picked]) if (!p.groups.some(g => g.drafts.some(c => c.id === id))) p.choice.picked.delete(id);
-    }
+    p.outcomes = R.githubOutcomes(r.json, r.status, { error: r.error, refs: new Map(p.groups.map(g => [g.url, g.ref])) });
     renderPublish(path);
     refresh();
   }
+
+  // ---- Submit to GitHub and Approve on GitHub as a job (bg-work round 4, the kind review.post): the
+  // post answers 202 {job} once it is checked, and the dialog that sent it becomes the job's view
+  // (CB.jobs.watch, bg-work 3.1): "Approving on GitHub", each PR a part as it lands; ended, ✓ and what
+  // went, or what did not, with Try again, which posts again the PRs that did not go. Run in
+  // background (Enter, Esc) closes it; the bell has it, and its Open brings the dialog back
+  // (showPost). What a post changes (the PRs' rows, the review's drafts, the stage) follows its end
+  // wherever it ended (postEnded).
+  const POST_JOB = 'review.post';
+  const POSTS = new Map(); // job id -> {path, bodies}: the space a post of this tab is of, and the summaries it sent
+  const postBase = r => (/approv/i.test((r && r.text) || '') ? 'Approve on GitHub' : 'Submit to GitHub');
+  // openPosted is a done approval's Open PRs: the space, its PRs pane where what comes next is
+  function openPosted(r) {
+    const g = (r && r.go && r.go.args) || {};
+    if (!g.path) return;
+    if (CB.ws && CB.ws.current && CB.ws.current() !== g.path && CB.ws.open) CB.ws.open(g.path);
+    if (g.pane && CB.panes) CB.panes.maximize(g.pane);
+  }
+  function watchPost(m, record, close, opts = {}) {
+    return CB.jobs.watch(m, record, { close, base: postBase(record), open: openPosted, ...opts });
+  }
+
+  // postDialog is a dialog for a post's job: Approve on GitHub's question until it is answered (ask),
+  // else, brought back from the bell, the job as it stands.
+  function postDialog({ title, text = '', ok = '', record = null, run = null } = {}) {
+    document.querySelector('.modal.rf-post')?.remove();
+    const back = document.getElementById('modalBack'), opener = document.activeElement;
+    const m = document.createElement('div');
+    m.className = 'modal rf-post';
+    m.setAttribute('data-own-keys', '');
+    m.innerHTML = `<div class="form"><h2>${escHtml(title)}</h2>${text ? `<p class="wm-ct rf-post-q">${escHtml(text)}</p>` : ''}<div class="rs-out"></div>`
+      + `<div class="row-btns">${ok ? `<button type="button" class="btn cancel">Cancel</button><button type="button" class="btn primary ok">${escHtml(ok)}</button>` : ''}</div></div>`;
+    document.body.appendChild(m);
+    if (back) back.classList.remove('hidden');
+    let busy = false;
+    const close = () => {
+      if (busy) return;
+      m.remove();
+      if (back && !document.querySelector('.modal')) { back.classList.add('hidden'); back.onclick = null; }
+      if (opener && opener.isConnected && opener !== document.body) opener.focus({ preventScroll: true });
+    };
+    const handle = CB.modal ? CB.modal.adopt(m, { size: 'm', icon: 'pr', action: '.ok', note: 'Posts to GitHub as you, not to an agent', close }) : null;
+    if (back) back.onclick = close;
+    m.addEventListener('keydown', e => { if (e.key === 'Escape') { e.preventDefault(); e.stopPropagation(); close(); } });
+    const watch = rec => { for (const x of m.querySelectorAll('.rf-post-q, .rs-out')) x.remove(); watchPost(m, rec, close, { dressed: handle }); };
+    if (record) { watch(record); return m; }
+    const yes = m.querySelector('.ok'), no = m.querySelector('.cancel'), out = m.querySelector('.rs-out');
+    no.onclick = close;
+    yes.onclick = async () => {
+      if (busy) return;
+      busy = true;
+      yes.disabled = no.disabled = true;
+      out.className = 'rs-out';
+      out.innerHTML = '<span class="ld-spin"></span>Checking the pull requests on GitHub…';
+      const r = await run().catch(err => ({ said: err.message || String(err) }));
+      busy = false;
+      yes.disabled = no.disabled = false;
+      if (r && r.job) { watch(r.job); return; }
+      // refused, or nothing left to approve: the question stays, saying why
+      out.className = 'rs-out warn';
+      out.textContent = (r && r.said) || 'Nothing was posted';
+      if (r && r.gone) { yes.remove(); no.textContent = 'Close'; no.focus(); }
+    };
+    // an approval cannot be taken back: the keyboard starts on Cancel, as the question did
+    no.focus({ preventScroll: true });
+    return m;
+  }
+  const showPost = record => { postDialog({ title: postBase(record), record }); };
+  if (CB.jobs) CB.jobs.kind(POST_JOB, { dialog: showPost });
+
+  // postEnded is what a post's end changes, in every tab, the dialog open or not: GitHub is read
+  // again for the PRs it touched; an approval stands in for the board's next read (LOCAL); the space's
+  // drafts and its re-review are read again. A post of this tab that went whole forgets the
+  // summaries typed for it; one that did not keeps them for the next Submit.
+  function postEnded(r) {
+    const path = (r.place && r.place.ref) || '', res = list(r.job && r.job.result && r.job.result.results);
+    for (const x of res) if (x.ok && x.event === R.GH_APPROVE) LOCAL.set(normURL(x.url), { at: Date.now(), patch: { myReview: 'APPROVED', pushedSinceMyReview: false, reRequested: false } });
+    for (const x of res) {
+      if (!x.ok) continue;
+      const { owner, repo } = dashutil.prRef(x.url);
+      CB.emit('github-changed', { url: x.url, repo: `${owner}/${repo}` });
+    }
+    const mine = POSTS.get(r.id);
+    POSTS.delete(r.id);
+    if (mine && path) {
+      if (r.state === 'done') KEPT.delete(path);
+      else KEPT.set(path, new Map([...mine.bodies].filter(([url, b]) => String(b).trim() && !res.some(x => x.ok && x.url === url))));
+    }
+    if (!path) return;
+    if (RV() && RV().load) RV().load(path).catch(() => {});
+    if (markAt(path)) readRereview(path, { force: true }).catch(() => {});
+    if (CB.inventory) CB.inventory.refresh();
+    refresh();
+  }
+  document.addEventListener('cb:activity', e => {
+    for (const r of list(e.detail && e.detail.ended)) if (r && r.kind === 'job' && r.job && r.job.name === POST_JOB) postEnded(r);
+  });
 
   const VERDICTS = [[R.GH_REQUEST_CHANGES, 'Request changes', 'bad'], [R.GH_COMMENT, 'Comment', ''], [R.GH_APPROVE, 'Approve', 'ok']];
 
@@ -658,7 +743,7 @@
   // changed eases to it (CB.motion.tint); the dialog grows as a preview opens (CB.modal).
   function renderPublish(path) {
     const d = pubModals.get(path), p = PUB.get(path);
-    if (!d || !p) return;
+    if (!d || !p || p.job) return;
     const host = d.body;
     const focused = document.activeElement && host.contains(document.activeElement) && document.activeElement.classList.contains('pb-body');
     const at = document.activeElement && host.contains(document.activeElement) ? document.activeElement : null;
@@ -756,10 +841,10 @@
     try {
       const r = await postJSON('askspaces', { kind: 'review', key: mark.key, urls: list(mark.prs).map(p => p.url) });
       const bad = list(r && r.results).filter(x => x.outcome === 'failed' || x.outcome === 'kept');
-      if (bad.length) { toast(`Cannot bring ${bad.map(x => x.name).join(', ')} up to date: ${bad[0].note || bad[0].outcome}`, 8000); return false; }
+      if (bad.length) { CB.notify.fail({ text: `Cannot bring ${bad.map(x => x.name).join(', ')} up to date: ${bad[0].note || bad[0].outcome}` }); return false; }
     } catch (err) {
       if (err.status === 409 && BUSY_SPACE.test(err.message)) { later(path, 'The space is busy: it is brought up to date once it is free'); return false; }
-      toast(`Cannot bring the space up to date: ${err.message}`, 8000);
+      CB.notify.fail({ text: `Cannot bring the space up to date: ${err.message}` });
       return false;
     }
     return true;
@@ -767,7 +852,7 @@
   const BUSY_SPACE = /is being made, refreshed or removed/;
   const LATER_EVERY = 5000;
   function later(path, said) {
-    if (!LATER.has(path)) CB.toast(said, { tone: 'info', ms: 6000 });
+    if (!LATER.has(path)) toast(said);
     clearTimeout(LATER.get(path));
     LATER.set(path, setTimeout(() => { if (rechecking(path)) { later(path); return; } LATER.delete(path); updateToLatest(path); }, LATER_EVERY));
   }
@@ -791,7 +876,7 @@
   const keptAt = path => U.notPublished(commentsAt(path));
   async function publishKept(path) {
     const kept = keptAt(path);
-    try { for (const c of kept) await CB.reviews.update(path, c.id, { out: false }); } catch (err) { toast(`Cannot include the drafts: ${err.message || err}`, 5000); return; }
+    try { for (const c of kept) await CB.reviews.update(path, c.id, { out: false }); } catch (err) { CB.notify.fail({ text: `Cannot include the drafts: ${err.message || err}` }); return; }
     if (CB.inventory) CB.inventory.refresh();
     await openPublish(path);
   }
@@ -829,7 +914,7 @@
   }
 
   async function moveDraft(path, id, line) {
-    try { await postJSON('reviews/comments/move', { workspace: path, id, line }); return true; } catch (err) { toast(`Cannot move the draft: ${err.message}`, 6000); return false; }
+    try { await postJSON('reviews/comments/move', { workspace: path, id, line }); return true; } catch (err) { CB.notify.fail({ text: `Cannot move the draft: ${err.message}` }); return false; }
   }
 
   async function moveAll(path) {
@@ -841,10 +926,17 @@
     toast(n === stale.length ? `Moved ${plural(n, 'draft')} to the new code` : `Moved ${n} of ${stale.length}: rewrite or drop the rest in Comments`, 5000);
   }
 
+  // dropDraft deletes an outdated draft with no question asked: the undo's Undo (CB.notify) writes it
+  // again where it was (POST /api/reviews/comments), as the Comments pane's discard does.
   async function dropDraft(path, id) {
-    if (!await CB.confirm({ title: 'Drop this draft?', text: 'It is deleted; nothing posts.', ok: 'Drop draft', danger: true, icon: 'comment' })) return;
-    try { await postJSON('reviews/comments/delete', { workspace: path, id }); } catch (err) { toast(`Cannot drop the draft: ${err.message}`, 6000); }
+    const c = commentsAt(path).find(x => x && x.id === id);
+    let dropped = true;
+    try { await postJSON('reviews/comments/delete', { workspace: path, id }); } catch (err) { dropped = false; CB.notify.fail({ text: `Cannot drop the draft: ${err.message}` }); }
     await CB.reviews.load(path).catch(() => {});
+    if (!dropped || !c || typeof commentsutil === 'undefined') return;
+    CB.notify.undo({ key: (CB.reviews.state(path) || {}).key || '', place: { view: 'comments' }, text: 'Draft dropped', undone: 'The draft is back',
+      undo: { method: 'POST', url: '/api/reviews/comments', body: { workspace: path, ...commentsutil.draftFields(c) } } })
+      .then(o => { if (o.state === 'undone') CB.reviews.load(path).catch(() => {}); });
   }
 
   CB.shell.primary.register({
@@ -881,7 +973,7 @@
   async function verify(path, id) {
     const t = list((rrView(path) || {}).threads).find(x => x.id === id);
     if (!t) return;
-    try { await postJSON('reviews/comments/checked', { workspace: path, id, checked: !t.myCheck }); } catch (err) { toast(`Cannot keep your check: ${err.message}`, 6000); }
+    try { await postJSON('reviews/comments/checked', { workspace: path, id, checked: !t.myCheck }); } catch (err) { CB.notify.fail({ text: `Cannot keep your check: ${err.message}` }); }
     await readRereview(path, { force: true });
   }
 
@@ -894,7 +986,7 @@
       await postJSON('github/pr/thread/reply', { ws: path, url: t.pr, thread: t.thread, body: String(text) });
       toast('Replied on GitHub', 3000);
       ok = true;
-    } catch (err) { toast(`Cannot reply: ${err.message}`, 6000); }
+    } catch (err) { CB.notify.fail({ text: `Cannot reply: ${err.message}` }); }
     await readRereview(path, { force: true });
     return ok;
   }
@@ -909,7 +1001,7 @@
     ASKING.set(path, new Promise(r => { asked = r; }));
     rrChanged(path);
     let r = null;
-    try { r = await postJSON('askspaces/review/run', { path, mode: 'recheck', cols: size.cols || 0, rows: size.rows || 0 }); } catch (err) { CB.toast(`Cannot start the re-check: ${err.message}`, { tone: 'error' }); }
+    try { r = await postJSON('askspaces/review/run', { path, mode: 'recheck', cols: size.cols || 0, rows: size.rows || 0 }); } catch (err) { CB.notify.fail({ text: `Cannot start the re-check: ${err.message}` }); }
     ASKING.delete(path);
     asked();
     if (r && r.name) {
@@ -917,7 +1009,7 @@
       // the dashboard lists the session soon; past the grace a run it never saw at work has ended
       setTimeout(() => { if (CB.inventory) CB.inventory.refresh(); }, U.RECHECK_GRACE + 200);
       if (CB.ws && typeof CB.ws.refreshAskSpaces === 'function') CB.ws.refreshAskSpaces();
-      CB.toast('Re-check started', { tone: 'success', actions: [{ label: 'Watch', title: 'Shows the agent\'s terminal', run: () => watchRecheck(path) }] });
+      CB.notify.result({ key: (CB.reviews.state(path) || {}).key || '', place: { view: 'rounds' }, text: 'Re-check started', go: { label: 'Watch', run: () => watchRecheck(path) } });
     }
     rrChanged(path);
     if (CB.inventory) CB.inventory.refresh();
@@ -981,38 +1073,28 @@
     return targetsOf(path).map(p => ({ ...p, title: p.title || by.get(normURL(p.url)) || '' }));
   };
 
-  // approveOnGitHub approves the PRs asked about (only: their links, as the question listed them) that
-  // are still ready once GitHub is read again.
-  async function approveOnGitHub(path, only = null) {
-    // an approval goes on GitHub's head now: never on one this space has not shown you
-    await readRereview(path, { force: true });
-    const targets = targetsOf(path).filter(p => !only || only.includes(normURL(p.url))), mark = markAt(path);
-    if (!targets.length) return;
-    const behind = U.pushesOf(mark, WATCH.spaces[path] || {}, rrView(path)).filter(p => targets.some(t => normURL(t.url) === normURL(p.url)));
-    if (behind.length) {
-      toast(U.behindText(behind), 9000);
-      if (CB.inventory) CB.inventory.refresh();
-      refresh();
-      return;
-    }
-    const body = { ids: [], reviews: targets.map(p => ({ url: p.url, event: R.GH_APPROVE, body: '' })) };
-    const r = await RV().postToGitHub(path, body);
-    const outcomes = R.githubOutcomes(r.json, r.status, { error: r.error, refs: new Map(targets.map(p => [p.url, U.prRef(p.url)])) });
-    for (const o of outcomes) toast(o.text, o.ok ? 4000 : 8000);
-    const done = outcomes.filter(o => o.ok).map(o => o.url);
-    // the stage follows what was just posted, not the board's next read of GitHub
-    for (const url of done) LOCAL.set(normURL(url), { at: Date.now(), patch: { myReview: 'APPROVED', pushedSinceMyReview: false, reRequested: false } });
-    for (const url of outcomes.some(o => o.unknown) ? body.reviews.map(x => x.url) : done) {
-      const { owner, repo } = dashutil.prRef(url);
-      CB.emit('github-changed', { url, repo: `${owner}/${repo}` });
-    }
-    await readRereview(path, { force: true });
-    if (done.length) {
-      if (CB.inventory) CB.inventory.refresh();
-      const it = CB.inventory && CB.inventory.get(path), here = CB.ws && CB.ws.current && CB.ws.current() === path;
-      if (here && it && it.reviewStage === 'approve' && CB.panes) CB.panes.maximize('prs');
-      refresh();
-    }
+  // approveOnGitHub asks before it approves the PRs asked about (only: their links, as the question
+  // listed them) that are still ready once GitHub is read again; the question's dialog becomes the
+  // job's view (postDialog). A PR pushed to since you looked keeps the question, saying so.
+  function approveOnGitHub(path, only = null, q = U.approveConfirm(titled(path))) {
+    postDialog({ title: q.title, text: q.text, ok: q.ok, run: async () => {
+      // an approval goes on GitHub's head now: never on one this space has not shown you
+      await readRereview(path, { force: true });
+      const targets = targetsOf(path).filter(p => !only || only.includes(normURL(p.url))), mark = markAt(path);
+      if (!targets.length) return { said: 'Nothing is left to approve: GitHub has them approved, or they changed', gone: true };
+      const behind = U.pushesOf(mark, WATCH.spaces[path] || {}, rrView(path)).filter(p => targets.some(t => normURL(t.url) === normURL(p.url)));
+      if (behind.length) {
+        if (CB.inventory) CB.inventory.refresh();
+        refresh();
+        return { said: U.behindText(behind), gone: true };
+      }
+      const body = { ids: [], reviews: targets.map(p => ({ url: p.url, event: R.GH_APPROVE, body: '' })), job: true };
+      const r = await RV().postToGitHub(path, body);
+      const job = r.json && r.json.job;
+      if (job && CB.jobs) { CB.jobs.started(job); return { job }; }
+      const o = R.githubOutcomes(r.json, r.status, { error: r.error, refs: new Map(targets.map(p => [p.url, U.prRef(p.url)])) });
+      return { said: o.map(x => x.text).join('; ') };
+    } });
   }
 
   CB.shell.primary.register({
@@ -1023,7 +1105,9 @@
     consequence: item => U.approveConsequence(targetsOf(item.path)),
     next: item => `You: approve ${targetsOf(item.path).map(p => U.prRef(p.url)).join(', ')}`,
     confirm: item => ({ ...U.approveConfirm(titled(item.path)), icon: 'pr' }),
-    run: item => approveOnGitHub(item.path, targetsOf(item.path).map(p => normURL(p.url))),
+    // its question is a dialog of its own, which becomes the approval's job (approveOnGitHub)
+    asks: 'dialog',
+    run: (item, q) => approveOnGitHub(item.path, targetsOf(item.path).map(p => normURL(p.url)), q),
   });
 
   // Re-review with answers still to check: the primary opens the page where you check them; none
@@ -1066,7 +1150,7 @@
     if (JSON.stringify(WATCH.spaces) !== was) { for (const path of apHosts.keys()) renderApproved(path); if (CB.inventory) CB.inventory.refresh(); }
   }
   async function setPaused(path, paused) {
-    try { const r = await postJSON('askspaces/watch', { path, paused }); WATCH.spaces[path] = r.watch; } catch (err) { toast(`Cannot change the watch: ${err.message}`, 6000); }
+    try { const r = await postJSON('askspaces/watch', { path, paused }); WATCH.spaces[path] = r.watch; } catch (err) { CB.notify.fail({ text: `Cannot change the watch: ${err.message}` }); }
     renderApproved(path);
     if (CB.inventory) CB.inventory.refresh();
   }
@@ -1118,7 +1202,7 @@
         if (!await CB.confirm({ title: 'Force the clean up?', text: 'Removes the worktrees with any changes left in them; your comments stay on GitHub. A terminal at work is never ended by Force.', ok: 'Force clean up', danger: true })) return;
       }
       line = await cleanCall(path, { force });
-    } catch (err) { toast(`Cannot clean up: ${err.message}`, 6000); return; }
+    } catch (err) { CB.notify.fail({ text: `Cannot clean up: ${err.message}` }); return; }
     if (line.ok) {
       CLEAN.delete(path);
       toast('Cleaned up: the worktrees and the review agent are gone', 4000);

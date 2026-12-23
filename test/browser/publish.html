@@ -1,10 +1,15 @@
 <!doctype html>
 <html lang="en"><head><meta charset="utf-8"><title>Workbench: publishing and re-review, in a browser</title>
 <!-- The browser test of Publish, outdated drafts and Re-review (run.mjs runs it in headless Chrome):
-     web/index.html as the app ships it, on publishstub.js's server holding a review space with drafts.
+     web/index.html as the app ships it, on publishstub.js's server holding a review space with drafts;
+     a post to GitHub is a job on jobsrvstub.js's stand-in activity store.
      publishcases.js writes its findings as JSON into #out. -->
 <base href="../../web/">
+<script src="../test/browser/jobsrvstub.js"></script>
 <script src="../test/browser/publishstub.js"></script>
+<script src="../test/browser/notifyfake.js"></script>
+<script src="../test/browser/activityfake.js"></script>
+<script src="../test/browser/jobsrvfake.js"></script>
 <script>
 // INDEX is web/index.html as the app ships it, its web fonts left out: the page reaches no network.
 window.INDEX = (() => {

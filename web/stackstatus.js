@@ -238,19 +238,6 @@ const stackstatus = (() => {
     return { ok: false, key: str(j.key), path: str(j.path), project: str(j.project), notes: list(j.notes).map(str), moved: list(j.moved).map(str), created: !!j.created, error, busy, retry: !r || !r.status || r.status >= 500, jiraOff: !!r && r.status === 503 && /\b(jira|twg)/i.test(error) };
   }
 
-  // SPLIT_FAILS word, plainly, the steps a split may fail at after the worktrees moved (stacksplit.go's
-  // notes); a note none matches is news of what it did (terminals ended, runs left), no failure.
-  const SPLIT_FAILS = [[/ failed: /, 'a ticket tool command failed'], [/PR was not looked up/, 'a PR could not be looked up'], [/^go\.work: /, 'the Go workspace file was not updated'],
-    [/ledger still names/, 'the ticket it came from still lists it'], [/\bstays?: /, 'something was left behind']];
-  // splitToast is the toast of a split that went through: {text, error, title}. The news first; then,
-  // an error, the steps after it that did not finish in plain words, their raw text the tooltip.
-  function splitToast(o, group) {
-    const done = `${group} split off to ${o.key}`, failed = [], raw = [];
-    for (const n of o.notes) { const f = SPLIT_FAILS.find(([re]) => re.test(n)); if (f) { raw.push(n); if (!failed.includes(f[1])) failed.push(f[1]); } }
-    if (!failed.length) return { text: done, error: false, title: '' };
-    return { text: `${done}, but ${andList(failed)}. Hover for what it said.`, error: true, title: raw.join('\n') };
-  }
-
   // failText says why a split failed, for the dialog: that the issue was created first (mode jira,
   // created), the server's words, then what moved already and where, and its notes.
   function failText(o, mode) {
@@ -448,7 +435,7 @@ const stackstatus = (() => {
   const summaryLine = (groups, details) => { const gs = Array.isArray(groups) ? groups : []; return gs.length ? `${gs.length} group${gs.length === 1 ? '' : 's'} · ${headState(gs, details).status}` : ''; };
 
   return { summaryLine, titleOf, rowState, tallyParts, headState, evText, localWords, prWords, basedOn, sizeOf, SHORTCUT, failText, baseChip, PRS_PER_ASK, MATCHES_MAX, CHAIN_INDENT_MAX, SPLIT_TYPE, STATES, detailOf, prsOf, groupState, summaryText, chainOf, prChips, localFacts,
-    keyKind, suggestKey, projectOf, ticketMatches, splitPlan, splitBody, splitCheck, splitOutcome, splitToast,
+    keyKind, suggestKey, projectOf, ticketMatches, splitPlan, splitBody, splitCheck, splitOutcome,
     checkState, checkOf, checkWords, checkLine, checkSummary, checkHint, cmdName, repoWords, secs };
 })();
 

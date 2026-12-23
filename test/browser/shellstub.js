@@ -50,6 +50,9 @@
       spaces: [{ key: 'ACME-12', path: P.a12, projectId: 'acme-12' }, { key: 'ACME-14', path: P.a14, projectId: 'acme-14' }, { key: 'nt-tidy-docs', path: P.nt, projectId: 'nt-tidy-docs' }],
     }),
     'GET /api/tree': () => [],
+    // Remote Control: off (404, as with terminals off) unless a case sets window.REMOTE
+    'GET /api/remote-control': () => (window.REMOTE ? window.REMOTE : [404, { error: 'not found' }]),
+    'POST /api/remote-control/restart': () => ({ ...window.REMOTE, restarted: true }),
     'GET /api/status': () => ({ version: 1, index: 'ready', gopls: 'stopped', branch: 'main', dirty: false, files: 1204 }),
     'GET /api/changes': () => ({ files: [], deleted: [] }),
   };

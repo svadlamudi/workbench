@@ -460,20 +460,25 @@
     // than the comment's body.
     const unsaved = b => { const t = textOf(b).trim(); return !!t && t !== String(b.id ? commentOf(b.id) && commentOf(b.id).body : '').trim(); };
 
-    // discard closes a box, then runs then: at once when it holds no typed text, else once the
-    // reviewer said Discard (CB.confirm); Cancel keeps the box and gives it the keyboard back, and a
-    // second discard of it meanwhile does nothing.
+    // discard closes a box, then runs then, asking nothing: with typed text in it an Undo (this tab's)
+    // opens it again as it was (reopenBox).
     function discard(b, then = () => {}) {
-      if (!unsaved(b)) { closeBox(b); then(); return; }
-      if (b.asking) return;
-      b.asking = true;
-      CB.confirm({ title: 'Discard this comment?', ok: 'Discard', danger: true }).then(yes => {
-        b.asking = false;
-        if (boxes.get(boxKey(b)) !== b) return;
-        if (!yes) { focusBox(b); return; }
-        closeBox(b);
-        then();
-      });
+      const typed = unsaved(b);
+      closeBox(b);
+      then();
+      if (typed) CB.reviews.discardedComment(() => reopenBox(b));
+    }
+
+    // reopenBox opens a box closed with typed text again, its text and caret as they were, its
+    // document shown, unless another box of that document holds typed text of its own.
+    function reopenBox(b) {
+      const k = boxKey(b), now = boxes.get(k);
+      if (now && now !== b && unsaved(now)) { notify('Save or cancel the comment being written first, then undo', 4000); return; }
+      if (now && now !== b) closeBox(now);
+      boxes.set(k, b);
+      pin(b.name);
+      decorate();
+      focusBox(b);
     }
 
     // the boxes holding text not saved, put aside ones too, as a ticket's comments being written
@@ -497,6 +502,7 @@
         placeholder: 'Feedback for the agent', text: b.text, draft: b.draft,
         onSave: body => save(b, body),
         onCancel: () => closeBox(b),
+        onReopen: () => reopenBox(b),
       });
       el.classList.add('dc-box');
       el.dataset.seq = b.seq;
@@ -708,7 +714,7 @@
     function rowHTML(r) {
       if (r.kind === 'box') return `<div class="dc-row-head"><span class="dc-row-text" title="${escHtml(r.label)}">${escHtml(r.label)}</span><button class="cb-cm-act hit" data-dc="copy">Copy</button><button class="cb-cm-act hit" data-dc="discard">Discard</button></div>`
         + `<div class="dc-row-said">${escHtml(r.box.text || textOf(r.box))}</div>`;
-      const c = r.c, acts = [...(!c.round ? [['delete', 'Delete']] : []), c.status === 'resolved' ? ['reopen', 'Reopen'] : ['resolve', 'Resolve'], ...(r.kind === 'other' ? [['show', 'Show']] : [])], by = R.authorLabel(c);
+      const c = r.c, acts = [...(!c.round ? [['discard', 'Discard']] : []), c.status === 'resolved' ? ['reopen', 'Reopen'] : ['resolve', 'Resolve'], ...(r.kind === 'other' ? [['show', 'Show']] : [])], by = R.authorLabel(c);
       return `<div class="dc-row-head"><span class="dc-row-text" title="${escHtml(r.label)}">${escHtml(r.label)}</span>${by ? `<span class="cb-cm-author">${escHtml(by)}</span>` : ''}${acts.map(([a, l]) => `<button class="cb-cm-act hit" data-dc="${a}">${l}</button>`).join('')}</div>`;
     }
 
@@ -1124,7 +1130,7 @@
       }
       if ((k === 'Delete' || k === 'Backspace') && picked) {
         const c = commentOf(picked);
-        if (c && !c.round && shown) { CB.reviews.act(shown.space, c, 'delete'); return true; }
+        if (c && !c.round && shown) { CB.reviews.act(shown.space, c, 'discard'); return true; }
         if (c) { notify('Only a draft never sent can be deleted: resolve this one instead', 2500); return true; }
       }
       return false;

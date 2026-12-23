@@ -3,9 +3,14 @@
 package tickets
 
 import (
+	"encoding/json"
+	"net/http"
 	"path/filepath"
 	"strings"
 	"testing"
+	"time"
+
+	"github.com/svadlamudi/workbench/internal/activity"
 
 	"github.com/svadlamudi/workbench/internal/jira"
 	"github.com/svadlamudi/workbench/internal/testkit"
@@ -19,11 +24,14 @@ import (
 type splitEnv struct {
 	*jira.TicketEnv
 	Space, stack, g3, G4 string `json:"-"`
+	settled              chan string
+	refused              map[string]any // the body of the last refusal SplitJob met
 }
 
 func NewSplitEnv(t *testing.T) *splitEnv {
 	t.Helper()
-	e := &splitEnv{TicketEnv: jira.NewTicketEnv(t)}
+	e := &splitEnv{TicketEnv: jira.NewTicketEnv(t), settled: make(chan string, 16)}
+	activity.JobsOf(e.Srv).Settled(func(id string) { e.settled <- id })
 	e.Space, e.stack = filepath.Join(e.Spaces, "ACME-12"), filepath.Join(e.Spaces, "ACME-12-stack")
 	e.g3, e.G4 = filepath.Join(e.stack, "G3"), filepath.Join(e.stack, "G4")
 	for _, repo := range []string{"api", "web"} {
@@ -51,8 +59,61 @@ func (e *splitEnv) pr(t *testing.T, repo, branch, url, state string) {
 		`[{"number":1,"url":"`+url+`","state":"`+state+`","mergedAt":null,"updatedAt":"2026-11-01T00:00:00Z"}]`)
 }
 
+// Split splits as the dialog does, and answers as the route did before a split was a job: a refusal
+// as it came; a job started, once it ended, 200 with its result when done, 502 when it failed.
 func (e *splitEnv) Split(t *testing.T, body map[string]any) (int, stackSplitAnswer, map[string]any) {
 	t.Helper()
+	code, r := e.SplitJob(t, body)
+	if r == nil {
+		raw, _ := json.Marshal(e.refused)
+		var ans stackSplitAnswer
+		_ = json.Unmarshal(raw, &ans)
+		return code, ans, e.refused
+	}
+	var ans stackSplitAnswer
+	var raw map[string]any
+	if err := json.Unmarshal(r.Job.Result, &ans); err != nil {
+		t.Fatalf("a split's result: %v: %s", err, r.Job.Result)
+	}
+	_ = json.Unmarshal(r.Job.Result, &raw)
+	if r.State == activity.StateDone {
+		return http.StatusOK, ans, raw
+	}
+	return http.StatusBadGateway, ans, raw
+}
+
+// SplitJob starts a split and, when it starts a job (202), waits for it to end and answers its record;
+// a refusal answers its status and no record, its body kept as Split answers it.
+func (e *splitEnv) SplitJob(t *testing.T, body map[string]any) (int, *activity.Record) {
+	t.Helper()
 	rec := testkit.Call(t, e.Mux, "POST", "/api/stacks/split", body)
-	return rec.Code, testkit.Decode[stackSplitAnswer](t, rec), testkit.Decode[map[string]any](t, rec)
+	if rec.Code != http.StatusAccepted {
+		e.refused = testkit.Decode[map[string]any](t, rec)
+		return rec.Code, nil
+	}
+	start := testkit.Decode[struct {
+		Job activity.Record `json:"job"`
+	}](t, rec)
+	r := e.waitJob(t, start.Job.ID)
+	return rec.Code, &r
+}
+
+// waitJob waits for the job id to end and answers its record.
+func (e *splitEnv) waitJob(t *testing.T, id string) activity.Record {
+	t.Helper()
+	for {
+		select {
+		case got := <-e.settled:
+			if got != id {
+				continue
+			}
+			r, _, err := activity.JobsOf(e.Srv).Get(id)
+			if err != nil {
+				t.Fatal(err)
+			}
+			return r
+		case <-time.After(time.Minute):
+			t.Fatalf("the split's job %s never ended", id)
+		}
+	}
 }

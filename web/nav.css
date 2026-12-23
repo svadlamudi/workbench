@@ -21,6 +21,13 @@
 .rail .rail-new svg.ic { width: calc(18px * var(--k, 1)); height: calc(18px * var(--k, 1)); pointer-events: none; }
 .rail .rail-new:hover, .rail .rail-new[aria-expanded="true"] { border-color: var(--g-6b); background: var(--hover-bg); color: var(--g-e6); }
 .rail .rail-new:focus-visible { outline: 1.5px solid var(--focus-ring); outline-offset: 2px; }
+/* a space being made (rail.js jobsHTML): New's dashed tile with the space's label; the spinner in its
+   corner while its job runs (inside the tile: the busy guard), the failure mark in the badge's once it failed */
+.rail .rail-jobs { display: contents; }
+.rail .rail-job { position: relative; flex: none; box-sizing: border-box; width: var(--rail-tile); height: var(--rail-tile); margin-right: calc(var(--rail-edge) - 4px); padding: 0; border-radius: 8px; border: 1px dashed var(--g-4a); background: none; color: var(--g-c4, var(--g-da)); font: 650 var(--fs-sm, 12px) var(--ui-font, Inter, sans-serif); display: inline-grid; place-items: center; cursor: pointer; }
+.rail .rail-job:hover { border-color: var(--g-6b); background: var(--hover-bg); color: var(--g-e6); }
+.rail .rail-job:focus-visible { outline: 1.5px solid var(--focus-ring); outline-offset: 2px; }
+.rail .rail-job > .rj-spin { position: absolute; right: 3px; top: 3px; width: 10px; height: 10px; margin: 0; }
 .rail .rail-home[data-cur], .rail .rail-foot .rail-gear[data-cur] { background: var(--sel-bg); box-shadow: inset 0 0 0 1px var(--sel-line); color: var(--g-ff); }
 .rail .rail-foot { gap: 2px; }
 /* every label in a rail avatar is one size: two letters, three digits or four (a clash); four sit
@@ -390,6 +397,14 @@ button.wsj-fk:disabled { opacity: .5; cursor: default; }
 #wsnav .wn-row .wn-close svg.ic { width: 12px; height: 12px; }
 #wsnav .wn-row.active:not(:hover, :focus-visible, :focus-within) .wn-close { display: none; }
 #wsnav .wn-row:hover { background: var(--nav-hover); }
+/* a space being made (wstree.js makingHTML): its spinner, or the failure mark, in the dot's place; its
+   words, then Retry where it is offered */
+#wsnav .wn-making { padding: 2px 0 4px; }
+#wsnav .wn-mrow { grid-template-columns: 10px minmax(0, 1fr) auto auto; grid-template-areas: "dot name step act"; cursor: pointer; }
+#wsnav .wn-mrow > .ld-spin { grid-area: dot; justify-self: center; width: 10px; height: 10px; margin: 0; }
+#wsnav .wn-mrow .wn-step { font: 400 var(--fs-xs, 11.5px) var(--ui-font, Inter, sans-serif); color: var(--g-8c); white-space: nowrap; }
+#wsnav .wn-mrow .wn-mretry { grid-area: act; height: 20px; padding: 0 7px; border-radius: 5px; border: 0; background: color-mix(in srgb, var(--overlay) 10%, transparent); color: var(--g-e6); font: 500 var(--fs-xs, 11.5px) var(--ui-font, Inter, sans-serif); cursor: pointer; }
+#wsnav .wn-mrow .wn-mretry:hover { background: color-mix(in srgb, var(--overlay) 17%, transparent); }
 #wsnav .wn-rows { --swatch: var(--gc); }
 #wsnav .wn-swatch { border-radius: 2px; }
 #wsnav .wn-row.active { background: var(--nav-sel); box-shadow: inset 0 0 0 1px var(--nav-line); }

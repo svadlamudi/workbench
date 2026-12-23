@@ -227,7 +227,7 @@ func (f *taskFailure) write(w http.ResponseWriter) {
 func init() { serverpkg.RouteRegistrars = append(serverpkg.RouteRegistrars, registerTasks) }
 
 // tasksBySrv holds each server's task lists, which the task spaces set the work of.
-var tasksBySrv sync.Map // *server -> *taskStore
+var tasksBySrv serverpkg.PerServer // *server -> *taskStore
 
 // taskStoreOf is a server's task lists; nil where the terminals are off.
 func taskStoreOf(s *serverpkg.Server) *taskStore {

@@ -2,7 +2,7 @@
    open in place, the fleet's stage lanes, the merge ladder and the shipped trend.
    Three layouts by the room Home has (data-w: wide, mid, narrow). */
 #tabview > section.tabview[data-tab="home"] { height: 100%; }
-.hm { display: flex; flex-direction: column; gap: 14px; padding: 14px 18px 24px; height: 100%; box-sizing: border-box; overflow: auto; color: var(--text); font-size: var(--fs-md, 13px); }
+.hm { display: flex; flex-direction: column; gap: 14px; padding: 14px 18px 24px; height: 100%; box-sizing: border-box; overflow: auto; color: var(--text); font-size: var(--fs-md, 13px); container: hm / inline-size; }
 .hm:focus { outline: none; }
 .hm b { color: var(--text-strong); font-weight: 600; }
 .hm-dim { color: var(--text-dim); }
@@ -228,8 +228,8 @@
 .hm-pr { display: inline-flex; align-items: center; gap: 5px; }
 .hm-pr-open { height: var(--h-ctl, 24px); cursor: pointer; }
 .hm-pr-open:hover { border-color: var(--g-66); color: var(--g-ff); }
-.hm-merge { height: var(--h-ctl, 24px); border-color: var(--done); color: var(--done); }
-.hm-merge:hover { background: var(--g-2e); border-color: var(--done); color: var(--g-ff); }
+.hm-merge { height: var(--h-ctl, 24px); }
+.hm-merge:hover { background: var(--g-2e); border-color: var(--g-66); color: var(--g-ff); }
 .hm-none { font-size: var(--fs-sm, 12px); color: var(--text-dimmer); }
 .hm-wrap { display: flex; align-items: center; gap: 10px; margin-top: 10px; padding-top: 10px; border-top: 1px solid var(--g-2c); font-size: var(--fs-sm, 12px); color: var(--g-d6); }
 .hm-wrap-h { font-weight: 600; white-space: nowrap; }
@@ -295,7 +295,7 @@
 /* the whole text of a long ask, in the open row; two clean lines of it on a narrow row */
 .hm-full { color: var(--g-c0); line-height: 1.5; max-width: 100ch; white-space: pre-wrap; overflow-wrap: anywhere; }
 .hm-topics-h { color: var(--text-dim); font-size: var(--fs-sm, 12px); }
-.hm[data-w="narrow"] .hm-text { white-space: normal; display: -webkit-box; -webkit-box-orient: vertical; -webkit-line-clamp: 2; line-height: 1.35; padding: 5px 0; }
+.hm[data-w="narrow"] .hm-text { white-space: normal; display: -webkit-box; -webkit-box-orient: vertical; -webkit-line-clamp: 2; line-height: 1.35; padding-top: 5px; margin-bottom: 5px; }
 
 /* Home with no workspace: one card, the six stages drawn over it, one primary */
 .hm-first { display: flex; flex-direction: column; gap: 10px; align-items: flex-start; max-width: 760px; margin: 6vh auto; padding: 22px 24px; }
@@ -367,6 +367,12 @@
 .tk-tick { flex: none; display: inline-grid; place-items: center; width: 24px; height: 24px; margin-left: -6px; cursor: pointer; }
 .tk-check { margin: 0; cursor: pointer; }
 .tk-text { flex: 1; min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; color: var(--text); }
+.tk-jobrow { display: inline-flex; align-items: center; gap: 6px; flex: none; max-width: 45%; min-width: 0; font-size: var(--fs-sm, 12px); }
+.tk-job { display: inline-flex; align-items: center; gap: 6px; min-width: 0; padding: 0; border: 0; background: none; color: var(--text-dim); font: inherit; cursor: pointer; }
+.tk-job > .ld-spin { flex: none; margin: 0; }
+.tk-job-t { min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.tk-job:hover .tk-job-t, .tk-job:focus-visible .tk-job-t { text-decoration: underline; }
+.tk-job.bad { color: var(--fail-text); }
 .tk-due { flex: none; font-size: var(--fs-xs, 11px); color: var(--text-dim); white-space: nowrap; }
 .tk-due[data-you] { color: var(--you-text); }
 .tk-acts { flex: none; display: inline-flex; gap: 2px; visibility: hidden; }
@@ -378,3 +384,24 @@
 .tk-empty { padding: 4px; font-size: var(--fs-sm, 12px); color: var(--text-dimmer); }
 .tk-more { font-size: var(--fs-xs, 11px); color: var(--text-dimmer); padding: 2px 4px 0; }
 .tk-more:empty { display: none; }
+
+/* A phone's width (W116 #5: at 412 the strip, the rows' verbs and the ladder ran past the page, which
+   scrolled sideways). Under 640px the strip wraps its counts onto more lines, the side panels stack and
+   the ladder's merged line wraps; under 440px a row of Needs you drops its wait bar's room to 40px and
+   tightens its gaps, so that the verb stays inside the panel, and its words (with their "+1 more",
+   which had no room and was drawn over the bar) go on a line of their own under its name; a rung of
+   the ladder puts its PRs under its name, and an open row's stage steps wrap. Nothing scrolls
+   sideways. */
+@container hm (width < 640px) {
+  .hm[data-w] .hm-segs { flex: 1 1 100%; flex-wrap: wrap; height: auto; }
+  .hm[data-w] .hm-seg { flex: 1 0 auto; height: calc(40px * var(--k, 1)); }
+  .hm[data-w] .hm-side { grid-template-columns: minmax(0, 1fr); }
+  .hm[data-w] .hm-wrap { flex-wrap: wrap; }
+}
+@container hm (width < 440px) {
+  .hm[data-w] .hm-row { grid-template-columns: 18px 10px minmax(56px, 1fr) 0 40px 30px auto; column-gap: 6px; }
+  .hm[data-w] .hm-row { grid-template-rows: auto auto; row-gap: 0; padding-bottom: 6px; }
+  .hm[data-w] .hm-row > .hm-say { grid-column: 3 / -1; grid-row: 2; }
+  .hm[data-w] .hm-rung { grid-template-columns: minmax(0, 1fr); gap: 4px; }
+  .hm[data-w] .hm-stage .stepper { flex-wrap: wrap; row-gap: 2px; white-space: normal; max-width: 100%; }
+}

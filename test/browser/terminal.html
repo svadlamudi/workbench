@@ -63,15 +63,44 @@ window.CB = {
 window.SESSIONS = [{ name: 'api-sh', kind: 'shell', workspace: WS, created: 1761000000, title: '' },
   { name: 'PROJ-5-1', kind: 'claude', role: 'ticket', workspace: WS, created: 1761000060, title: '' }];
 window.ENDED = [];
+// a new shell's number, counted on, never one a shell still running has: the first is api-sh-4
+let SH_SEQ = 3;
 async function api(path, params = {}, opts = {}) {
   const method = opts.method || 'GET';
   if (path === 'sessions' && method === 'GET') return SESSIONS.filter(s => !params.workspace || s.workspace === params.workspace);
   if (path === 'sessions' && method === 'POST' && window.HOLD_POST) await window.HOLD_POST; // a start the cases hold, to see the page meanwhile
-  if (path === 'sessions' && method === 'POST') { const s = { name: `api-sh-${SESSIONS.length + 2}`, kind: params.kind, workspace: params.workspace, created: 1761000100, title: '', command: 'zsh' }; SESSIONS.push(s); return s; }
+  if (path === 'sessions' && method === 'POST' && window.START_FAILS) throw new Error(window.START_FAILS); // a start the server refuses
+  if (path === 'sessions' && method === 'POST') { const s = { name: `api-sh-${++SH_SEQ}`, kind: params.kind, workspace: params.workspace, created: 1761000100, title: '', command: 'zsh' }; SESSIONS.push(s); return s; }
   if (path === 'sessions' && method === 'DELETE') { ENDED.push(params.name); SESSIONS = SESSIONS.filter(s => s.name !== params.name); return {}; }
   throw new Error(`no route ${method} ${path}`);
 }
+// a hold's commit goes out through fetch (notifystub.js): DELETE /api/sessions?name= ends one as api
+// does; POST /api/sessions/end, End several's one request, ends each name as DELETE ends one, one in
+// REFUSE_END refused (500), one gone counted done. AFTER_END, when set, runs once they are ended and
+// before the answer goes back: a refresh then sees them gone while their hold still waits.
+window.REFUSE_END = new Set();
+window.AFTER_END = null;
+window.fetch = async (url, opts = {}) => {
+  const u = new URL(String(url), location.href), method = (opts.method || 'GET').toUpperCase();
+  const json = (body, status = 200) => new Response(JSON.stringify(body), { status, headers: { 'Content-Type': 'application/json' } });
+  if (u.pathname === '/api/sessions/resume' && method === 'POST') return json({ error: 'no-conversation' }, 409);
+  if (u.pathname === '/api/sessions' && method === 'DELETE') { await api('sessions', { name: u.searchParams.get('name') }, { method }); if (AFTER_END) await AFTER_END(); return json({}); }
+  if (u.pathname === '/api/sessions/end' && method === 'POST') {
+    const names = JSON.parse(opts.body).names, sessions = [];
+    for (const name of names) {
+      if (REFUSE_END.has(name)) { sessions.push({ name, error: 'tmux kill-session: boom' }); continue; }
+      const had = SESSIONS.some(s => s.name === name);
+      if (had) { ENDED.push(name); SESSIONS = SESSIONS.filter(s => s.name !== name); }
+      sessions.push(had ? { name } : { name, gone: true });
+    }
+    if (AFTER_END) await AFTER_END();
+    const left = sessions.filter(s => s.error);
+    return json({ sessions, ...(left.length ? { error: `${names.length - left.length} of ${names.length} ended · ${left.map(s => `${s.name}: ${s.error}`).join(' · ')}` } : {}) }, left.length ? 500 : 200);
+  }
+  return json({ error: 'no route' }, 404);
+};
 </script>
+<script src="notifystub.js"></script>
 <!-- The profile the util scripts read (web/profile.js): the example's, as GET /api/profile answers it -->
 <script src="../../web/profile.js"></script>
 <script>

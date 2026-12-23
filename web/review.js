@@ -51,6 +51,8 @@
   const appState = () => (typeof S !== 'undefined' && S) || null;
   const curPid = () => { const s = appState(); return s ? s.pid : null; };
   const notify = (msg, ms) => (typeof toast === 'function' ? toast(msg, ms) : console.warn(msg));
+  // failed says something did not work: a CB.notify.fail, which stays until acted on (id keeps one)
+  const failed = (msg, o = {}) => (window.CB && CB.notify && CB.notify.fail ? CB.notify.fail({ text: msg, ...o }) : console.warn(msg));
   const kbd = (action, mode) => R.kbd(action, MAC, mode);
   const pref = {
     get(k, d) { try { const v = localStorage.getItem('cb.' + k); return v == null ? d : JSON.parse(v); } catch { return d; } },
@@ -176,6 +178,21 @@
     setReviewState(ws, R.dropComment(RV.states.get(ws) || emptyState(ws), id));
   }
 
+  // discardDraft deletes a draft with no question asked, the undo's Undo (CB.notify) writing it again
+  // where it was (POST /api/reviews/comments): the one Discard of the Comments pane (⌫), a card in the
+  // editor and the QA viewer (Z6-22).
+  const discarding = new Set();
+  async function discardDraft(ws, c) {
+    if (!c || discarding.has(c.id)) return false;
+    discarding.add(c.id);
+    try { await deleteComment(ws, c.id); } catch (err) { CB.notify.fail({ text: `Cannot discard the draft: ${err.message || err}` }); return false; } finally { discarding.delete(c.id); }
+    const fields = typeof commentsutil !== 'undefined' ? commentsutil.draftFields(c) : { file: c.file, side: c.side, start: c.start, end: c.end, anchor: c.anchor, body: c.body };
+    CB.notify.undo({ key: (RV.states.get(ws) || {}).key || '', place: { view: 'comments' }, text: 'Draft discarded', undone: 'The draft is back',
+      undo: { method: 'POST', url: '/api/reviews/comments', body: { workspace: ws, ...fields } } })
+      .then(o => { if (o.state === 'undone') loadReviews(ws).catch(() => {}); });
+    return true;
+  }
+
   // submitReview sends a round of a workspace's review (POST /api/reviews/submit): scope, null for
   // everything, keeps it to some repos or files, of either verdict; updates, an approval's alone, say
   // how each repo's commits already on its branch take the changes (repo → reviewutil's UPDATE_AMEND
@@ -250,66 +267,111 @@
 
   // ---- review comments: Reword…, a draft's words rewritten by Claude
 
-  // RW.staged holds the drafts being reworded or reworded, by workspace and id (stageKey), each as
-  // reviewutil stages one ({state, label, from, text, error}; one running also has its
-  // AbortController, ctrl, and the promise of its end, done). A change tells cb:reword {workspace,
-  // id}: the review tabs draw it on the draft's card, Reword Reviewer Drafts… in its list. Nothing of
-  // it is saved: Accept saves the words proposed as the comment's (POST /api/reviews/comments/update).
-  const RW = { staged: new Map(), pop: null };
-  const stageKey = (ws, id) => ws + '\n' + id;
-  const stagedOf = (ws, id) => RW.staged.get(stageKey(ws, id)) || null;
-  const stagedIn = ws => [...RW.staged].filter(([k]) => k.startsWith(ws + '\n')).map(([k, s]) => ({ id: k.slice(ws.length + 1), s }));
+  // A draft's rewording is a job of the activity store (bg-work round 8, review.reword): POST
+  // /api/reviews/comments/reword with job answers its record at once, Claude runs on the server
+  // whether the page stays or not, and the proposal is the record's result, kept until it is
+  // accepted or dismissed. What a card shows is drawn from the records (reviewutil.rewordStages), the
+  // same in every tab and after a reload; a change tells cb:reword {workspace} for the review tabs and
+  // Reword Reviewer Drafts…. RW.gone are the records taken here (accepted, opened in the edit box,
+  // dismissed), left out until the store forgets them; RW.mine the popover's own rewordings, by record,
+  // whose words open in the card's edit box as they end (onReady), the card still showing.
+  const RW = { pop: null, gone: new Set(), mine: new Map(), accepting: new Set(), labels: new Map(), sig: '' };
+  const activity = () => (window.CB && CB.activity) || null;
+  const rewordRecords = () => { const a = activity(); return a ? a.of({ name: R.REWORD_JOB }) : []; };
+  // a proposal Accept all holds reads accepting on its card until the hold ends; a rewording this tab
+  // started has its label (RW.labels) before its run puts it on the record
+  const stagesIn = ws => {
+    const out = R.rewordStages(rewordRecords(), ws, RW.gone);
+    for (const [id, s] of out) {
+      if (RW.accepting.has(s.rid)) out.set(id, { ...s, state: 'accepting' });
+      else if (!s.label && RW.labels.has(s.rid)) out.set(id, { ...s, label: RW.labels.get(s.rid) });
+    }
+    return out;
+  };
+  const stagedOf = (ws, id) => stagesIn(ws).get(id) || null;
+  const stagedIn = ws => [...stagesIn(ws)].map(([id, s]) => ({ id, s }));
+  const rewordPlace = r => { const ref = String((r && r.place && r.place.ref) || ''), i = ref.lastIndexOf('#'); return i < 0 ? null : { ws: ref.slice(0, i), id: ref.slice(i + 1) }; };
 
-  function setStaged(ws, id, s) {
-    if (s) RW.staged.set(stageKey(ws, id), s); else RW.staged.delete(stageKey(ws, id));
-    CB.emit('reword', { workspace: ws, id });
+  // takeReword leaves a rewording's record out here at once and has the store forget it.
+  function takeReword(ws, rid) {
+    if (!rid) return;
+    RW.gone.add(rid);
+    RW.mine.delete(rid);
+    const a = activity();
+    if (a) a.forget([rid]).catch(() => {});
+    CB.emit('reword', { workspace: ws });
   }
 
-  // rewordDraft asks for a draft reworded as ask says ({instruction, label}: reviewutil.rewordAsk),
-  // staging it as it runs and once it is done. onReady(ready) may take the words proposed (answering
-  // true), which then are not staged; a draft already being reworded goes on as it is. It resolves to
-  // the proposal, or null when it failed or was cancelled.
-  function rewordDraft(ws, c, ask, onReady = null) {
+  // rewordsChanged follows the store: a rewording that moved redraws its workspace's cards; one of
+  // this tab's popover that ended done opens in its card's edit box (onReady), and one that ended
+  // while its card showed, in a tab in sight, was watched: seen.
+  function rewordsChanged(detail) {
+    const recs = rewordRecords(), sig = recs.map(r => `${r.id}:${r.state}:${r.changed}`).join(' ');
+    const ended = ((detail && detail.ended) || []).filter(r => r && r.job && r.job.name === R.REWORD_JOB);
+    if (sig === RW.sig && !ended.length) return;
+    const was = RW.sig;
+    RW.sig = sig;
+    const seen = [];
+    for (const r of ended) {
+      const at = rewordPlace(r);
+      if (!at) continue;
+      const onReady = RW.mine.get(r.id);
+      RW.mine.delete(r.id);
+      const s = R.rewordStage(r);
+      if (s && s.state === 'ready' && onReady && onReady(s)) { takeReword(at.ws, r.id); continue; }
+      if (!document.hidden && cardShown(at.id, at.ws)) seen.push(r.id);
+    }
+    const a = activity();
+    if (a && seen.length) a.seen(seen).catch(() => {});
+    if (sig === was) return;
+    for (const ws of new Set([...recs, ...ended].map(r => (rewordPlace(r) || {}).ws).filter(Boolean))) CB.emit('reword', { workspace: ws });
+    if (!recs.length && was) CB.emit('reword', { workspace: currentRoot() });
+  }
+  document.addEventListener('cb:activity', e => rewordsChanged(e.detail));
+
+  // rewordDraft asks for a draft reworded as ask says ({instruction, label}: reviewutil.rewordAsk): a
+  // job, its record taken in at once. onReady(ready) may take the words proposed as it ends (answering
+  // true), which then are not kept. A draft already being reworded goes on as it is; one reworded
+  // before gives its proposal up for the new one. It resolves to the record's id, or '' when the
+  // server refused it (said in a failure's pill).
+  async function rewordDraft(ws, c, ask, onReady = null) {
     const was = stagedOf(ws, c.id);
-    if (was && was.state === 'running') return was.done;
-    const s = { state: 'running', label: ask.label, from: c.body, ctrl: new AbortController() };
-    s.done = (async () => {
-      try {
-        const r = await reviewCall('POST', 'reviews/comments/reword', { workspace: ws, id: c.id, instruction: ask.instruction }, s.ctrl.signal);
-        if (stagedOf(ws, c.id) !== s) return null;
-        const ready = { state: 'ready', label: s.label, from: s.from, text: String((r && r.text) || '').trim() };
-        setStaged(ws, c.id, onReady && onReady(ready) ? null : ready);
-        return ready;
-      } catch (err) {
-        if (stagedOf(ws, c.id) !== s) return null;
-        setStaged(ws, c.id, err.name === 'AbortError' ? null : { state: 'failed', label: s.label, from: s.from, error: err.message || String(err) });
-        if (err.name !== 'AbortError') failedToast(ws, c, ask, onReady, err.message || String(err));
-        return null;
-      }
-    })();
-    setStaged(ws, c.id, s);
-    return s.done;
+    if (was && was.state === 'running') return was.rid;
+    if (was) takeReword(ws, was.rid);
+    let res;
+    try {
+      res = await reviewCall('POST', 'reviews/comments/reword', { workspace: ws, id: c.id, instruction: ask.instruction, label: ask.label, job: true });
+    } catch (err) {
+      const text = 'Not reworded: ' + String(err.message || err).replace(/\bclaude(?=\s)/g, 'Claude');
+      if (CB.notify && CB.notify.fail) CB.notify.fail({ key: (RV.states.get(ws) || {}).key || '', text, also: ask.label }); else notify(text, 8000);
+      return '';
+    }
+    const rec = res && res.job;
+    if (!rec || !rec.id) return '';
+    if (onReady) RW.mine.set(rec.id, onReady);
+    RW.labels.set(rec.id, ask.label);
+    if (CB.jobs && CB.jobs.started) CB.jobs.started(rec); else if (activity()) activity().put(rec);
+    rewordsChanged(null);
+    CB.emit('reword', { workspace: ws });
+    return rec.id;
   }
 
-  // failedToast says a rewording failed (Z7-06): an error toast in sentence case with Try again (and
-  // the Copy every error toast has); the card itself shows nothing of it.
-  function failedToast(ws, c, ask, onReady, error) {
-    const text = R.rewordFailText(error);
-    if (!CB.toast) { notify(text, 8000); return; }
-    const t = CB.toast(text, { tone: 'error', tag: 'reword-failed-' + c.id, title: `Reword · ${ask.label}`, actions: [
-      { label: 'Try again', run: () => { setStaged(ws, c.id, null); rewordDraft(ws, c, ask, onReady); } },
-    ] });
-    // the failure lasts as long as its toast: dismissed, the draft is as it was
-    const failed = stagedOf(ws, c.id);
-    if (t && t.closed) t.closed.then(() => { if (stagedOf(ws, c.id) === failed) setStaged(ws, c.id, null); });
+  // stopReword is a running rewording's Cancel: Claude stopped, and nothing of it kept.
+  async function stopReword(ws, s) {
+    const a = activity();
+    RW.gone.add(s.rid);
+    RW.mine.delete(s.rid);
+    CB.emit('reword', { workspace: ws });
+    if (!a) return;
+    await a.stop(s.rid).catch(() => {});
+    a.forget([s.rid]).catch(() => {});
   }
 
-  // dropReword forgets a draft's rewording, cancelling it while it runs.
+  // dropReword is a rewording's Discard or Dismiss, or Cancel while it runs.
   function dropReword(ws, id) {
     const s = stagedOf(ws, id);
     if (!s) return;
-    if (s.ctrl) s.ctrl.abort();
-    setStaged(ws, id, null);
+    if (s.state === 'running') stopReword(ws, s); else takeReword(ws, s.rid);
   }
 
   // acceptReword saves the words proposed as the draft's, unless the draft changed since it was
@@ -319,9 +381,19 @@
     if (!s || s.state !== 'ready') return false;
     if (!R.stagedFresh(s, c)) { notify('The comment changed since it was reworded: edit it, or reword it again', 5000); return false; }
     await updateComment(ws, c.id, { body: s.text });
-    if (stagedOf(ws, c.id) === s) setStaged(ws, c.id, null);
+    takeReword(ws, s.rid);
     return true;
   }
+
+  // a rewording's Open (the bell's list, its pill): its draft's card in its review tab
+  if (CB.jobs && CB.jobs.kind) CB.jobs.kind(R.REWORD_JOB, { open: r => {
+    const at = rewordPlace(r);
+    if (!at) return false;
+    if (CB.ws && CB.ws.open && currentRoot() !== at.ws) CB.ws.open(at.ws);
+    const c = ((RV.states.get(at.ws) || {}).comments || []).find(x => x.id === at.id);
+    if (c && c.file) openComment(at.ws + '/' + c.file, c.id);
+    return true;
+  } });
 
   // rewordPop is Reword… on a draft's card: a popover under the card (placePop: from its button) with the presets, which
   // reword at a click, and a box to say how (Enter or Reword; Shift+Enter a new line). Once the
@@ -349,11 +421,10 @@
       closeRewordPop();
       rewordDraft(ws, c, ask, ready => {
         const cur = (RV.states.get(ws) || emptyState(ws)).comments.find(x => x.id === c.id);
-        if (!cur || !R.stagedFresh(ready, cur) || !cardShown(c.id)) return false;
+        if (!cur || !R.stagedFresh(ready, cur) || !cardShown(c.id, ws)) return false;
         edit(cur, { text: ready.text, label: ready.label });
         return true;
-      });
-      requestAnimationFrame(() => { const b = document.querySelector(`.cb-rv-thread .cb-cm[data-id="${CSS.escape(c.id)}"] [data-c="reword-cancel"]`); if (b) b.focus({ preventScroll: true }); });
+      }).then(rid => { if (rid) requestAnimationFrame(() => { const b = document.querySelector(`.cb-rv-thread .cb-cm[data-id="${CSS.escape(c.id)}"] [data-c="reword-cancel"]`); if (b) b.focus({ preventScroll: true }); }); });
     };
     pop.addEventListener('click', e => {
       const b = e.target.closest('button');
@@ -397,7 +468,8 @@
     el.style.top = Math.round(Math.max(8, Math.min(top, innerHeight - h - 8))) + 'px';
   }
 
-  // REWORD_AT_ONCE is how many drafts Reword Reviewer Drafts… rewords at once (the server takes 4).
+  // REWORD_AT_ONCE is how many of Reword Reviewer Drafts…' start requests are out at once; the
+  // server runs Claude a few at a time and queues the rest.
   const REWORD_AT_ONCE = 3;
 
   // rewordRows are the drafts Reword Reviewer Drafts… lists in a workspace: its agents' drafts
@@ -410,10 +482,11 @@
   const rewordCount = ws => (ws ? rewordRows(ws).length : 0);
 
   // rewordDialog is Reword Reviewer Drafts…: the drafts the agents left in the workspace, each ticked,
-  // a preset (In my voice first) and words to say how. Reword runs them REWORD_AT_ONCE at a time, each
-  // staged on its card as it ends (stagedEl), its row saying how it stands; Accept all saves those
-  // ready that still fit their drafts, Discard all drops them all, those running cancelled. Closing it
-  // (Close, Esc, a click outside) leaves the rewordings going and staged: opened again, it lists them.
+  // a preset (In my voice first) and words to say how. Reword starts a job for each, which shows on its
+  // card (stagedEl) and its row as it runs and ends; Accept all saves those ready that still fit their
+  // drafts in one request, held 5 s on the bar with Undo (CB.notify.hold); Discard all drops them all,
+  // those running stopped. Closing it (Close, Esc, a click outside) leaves the rewordings going and
+  // kept: opened again, in any tab, it lists them.
   function rewordDialog(ws = currentRoot()) {
     if (!ws) return;
     document.querySelector('.modal.rv-reword')?.remove();
@@ -437,7 +510,8 @@
     let busy = false;
     const comments = () => (RV.states.get(ws) || emptyState(ws)).comments;
     const rows = () => rewordRows(ws);
-    const stateText = s => (!s ? '' : s.state === 'running' ? 'rewording…' : s.state === 'failed' ? 'failed' : 'reworded');
+    const stateText = s => (!s ? '' : s.state === 'running' ? 'rewording…' : s.state === 'failed' ? 'failed' : s.state === 'accepting' ? 'accepting…' : 'reworded');
+    let wasRunning = false;
     const render = () => {
       if (!m.isConnected) return;
       const cs = rows(), n = R.rewordCounts(stagedIn(ws).map(x => x.s)), authors = [...new Set(cs.map(c => R.authorOf(c)).filter(Boolean))];
@@ -447,7 +521,7 @@
         const s = stagedOf(ws, c.id), st = stateText(s);
         return `<label class="rs-f rw-row" title="${escHtml(s && s.state === 'failed' ? s.error : String(c.body || ''))}"><input type="checkbox" value="${escHtml(c.id)}"${picked.has(c.id) ? ' checked' : ''}>`
           + `<span class="rs-fname">${escHtml(c.file)}:${escHtml(R.lineLabel(c.start, c.end).slice(1))}${R.commentSide(c.side) === 'old' ? ' (base)' : ''}</span>`
-          + (st ? `<span class="rg-where rw-st" data-st="${escHtml(s.state)}">${s.state === 'running' ? '<span class="ld-spin"></span>' : ''}${escHtml(st)}</span>` : '')
+          + (st ? `<span class="rg-where rw-st" data-st="${escHtml(s.state)}">${s.state === 'running' || s.state === 'accepting' ? '<span class="ld-spin"></span>' : ''}${escHtml(st)}</span>` : '')
           + `<span class="rs-n rg-words">${escHtml(String((s && s.state === 'ready' ? s.text : c.body) || '').split('\n')[0].slice(0, 90))}</span></label>`;
       }).join('') || '<div class="rs-n">Nothing to reword: the agents left no drafts here.</div>';
       if (focus != null) { const again = [...listEl.querySelectorAll('input')].find(x => x.value === focus); if (again) again.focus(); }
@@ -458,6 +532,9 @@
       accept.classList.toggle('primary', !!n.ready && !n.running);
       ok.classList.toggle('primary', !n.ready || !!n.running);
       discard.disabled = !(n.ready + n.running + n.failed);
+      // the last rewording ending with the keyboard in the dialog: Accept all is the action now
+      if (wasRunning && !n.running && n.ready && m.contains(document.activeElement) && !document.activeElement.closest('.rw-list, .rw-how')) accept.focus();
+      wasRunning = !!n.running;
     };
     const off = CB.on('reword', d => { if (d && d.workspace === ws) render(); });
     const offReviews = CB.on('reviews', d => { if (d && d.workspace === ws) render(); });
@@ -474,31 +551,50 @@
       const cs = rows().filter(c => picked.has(c.id));
       if (!cs.length || busy) return;
       busy = true;
+      const many = `${cs.length.toLocaleString()} draft${cs.length === 1 ? '' : 's'}`;
       out.className = 'rs-out';
-      out.textContent = `Rewording ${cs.length.toLocaleString()} draft${cs.length === 1 ? '' : 's'}, ${REWORD_AT_ONCE} at a time: each shows on its card as it is done.`;
+      out.textContent = `Rewording ${many}: each shows on its card as it is done, and they go on if you close this.`;
       for (const c of cs) picked.delete(c.id);
       render();
-      const done = await R.eachLimited(cs, REWORD_AT_ONCE, c => rewordDraft(ws, c, ask));
+      const started = (await R.eachLimited(cs, REWORD_AT_ONCE, c => rewordDraft(ws, c, ask))).filter(Boolean).length;
       busy = false;
-      const ready = done.filter(Boolean).length, failed = cs.length - ready;
-      if (m.isConnected) {
-        out.className = 'rs-out' + (failed ? ' warn' : ' ok');
-        out.textContent = `Reworded ${ready.toLocaleString()} of ${cs.length.toLocaleString()}${failed ? `; ${failed.toLocaleString()} failed or were cancelled` : ''}. Accept all saves them, or look at each on its card.`;
-        render();
-        if (!accept.disabled) accept.focus();
-      } else notify(`Reworded ${ready.toLocaleString()} of ${cs.length.toLocaleString()} drafts: accept or discard each on its card`, 5000);
-    };
-    const acceptAll = async () => {
-      let saved = 0, stale = 0;
-      for (const { id, s } of stagedIn(ws)) {
-        const c = comments().find(x => x.id === id);
-        if (s.state !== 'ready' || !c) continue;
-        if (!R.stagedFresh(s, c)) { stale++; continue; }
-        try { if (await acceptReword(ws, c)) saved++; } catch (err) { out.className = 'rs-out bad'; out.textContent = `Cannot save ${c.file}:${R.lineLabel(c.start, c.end).slice(1)}: ${err.message || err}`; return; }
+      if (started < cs.length && m.isConnected) {
+        out.className = 'rs-out warn';
+        out.textContent = `Rewording ${started.toLocaleString()} of ${many}: the rest could not start, each saying why.`;
       }
-      out.className = 'rs-out' + (stale ? ' warn' : ' ok');
-      out.textContent = `Saved ${saved.toLocaleString()} reworded draft${saved === 1 ? '' : 's'}${stale ? `; ${stale.toLocaleString()} changed since they were reworded and wait on their cards` : ''}.`;
       render();
+    };
+    // acceptAll saves the proposals that still fit their drafts in one request (POST
+    // /api/reviews/comments/reword/accept), held 5 s on the bar first; the drafts changed since keep
+    // their words and their proposals
+    const acceptAll = () => {
+      const cs = comments(), ready = stagedIn(ws).filter(x => x.s.state === 'ready');
+      const fresh = ready.filter(x => R.stagedFresh(x.s, cs.find(c => c.id === x.id))), stale = ready.length - fresh.length;
+      const staleText = stale ? `; ${stale.toLocaleString()} changed since ${stale === 1 ? 'it was' : 'they were'} reworded and wait${stale === 1 ? 's' : ''} on ${stale === 1 ? 'its card' : 'their cards'}` : '';
+      if (!fresh.length) { out.className = 'rs-out warn'; out.textContent = `Saved none${staleText}.`; return; }
+      const ids = fresh.map(x => x.id), noun = `${ids.length.toLocaleString()} reworded draft${ids.length === 1 ? '' : 's'}`;
+      const body = { workspace: ws, ids };
+      for (const x of fresh) RW.accepting.add(x.s.rid);
+      CB.emit('reword', { workspace: ws });
+      out.className = 'rs-out';
+      out.textContent = `Accepting ${noun}: Undo on the bar keeps their words.`;
+      const ended = CB.notify && CB.notify.hold
+        ? CB.notify.hold({ key: (RV.states.get(ws) || {}).key || '', place: { view: 'review', ref: ws }, text: `Accepting ${noun}`, done: `Accepted ${noun}`, failed: 'Not all accepted',
+          undone: 'The drafts keep their words', commit: { method: 'POST', url: '/api/reviews/comments/reword/accept', body } })
+        : reviewCall('POST', 'reviews/comments/reword/accept', body).then(b => ({ state: 'done', answer: { status: 200, body: b } }), err => ({ state: 'failed', answer: { status: 0, body: { error: err.message || String(err) } } }));
+      ended.then(async ({ state, answer }) => {
+        const a = (answer && answer.body) || {}, saved = Array.isArray(a.saved) ? a.saved : [];
+        for (const x of fresh) { RW.accepting.delete(x.s.rid); if (saved.includes(x.id)) RW.gone.add(x.s.rid); }
+        if (saved.length) await loadReviews(ws).catch(() => {});
+        if (m.isConnected) {
+          const left = fresh.length - saved.length + ((a.stale || []).length);
+          out.className = 'rs-out' + (state === 'undone' ? '' : state === 'failed' || stale || left ? ' warn' : ' ok');
+          out.textContent = state === 'undone' ? 'Not accepted: the rewordings wait on their cards.'
+            : state === 'failed' ? `Not all accepted: ${R.rewordFailText(a.error || 'the request failed')}.`
+              : `Saved ${saved.length.toLocaleString()} reworded draft${saved.length === 1 ? '' : 's'}${staleText}${(a.stale || []).length ? `; ${a.stale.length.toLocaleString()} changed meanwhile and wait on their cards` : ''}.`;
+        }
+        CB.emit('reword', { workspace: ws });
+      });
     };
     m.addEventListener('click', e => {
       const b = e.target.closest('button[data-rw]');
@@ -521,20 +617,37 @@
     (m.querySelector('input[name="rwPreset"]:checked') || ok).focus();
   }
 
-  // cardShown reports whether a review tab shows the card of comment id.
-  const cardShown = id => !!document.querySelector(`.cb-rv-thread .cb-cm[data-id="${CSS.escape(id)}"]`);
+  // cardShown reports whether the card of comment id of workspace ws is in front of the user: ws the
+  // workspace shown, no Board or Home over the editor (CB.rp.place 'board'), the card drawn and inside
+  // the window and every scroller around it. A card scrolled away, or under Board or Home, is not.
+  function cardShown(id, ws) {
+    const el = document.querySelector(`.cb-rv-thread .cb-cm[data-id="${CSS.escape(id)}"]`);
+    if (!el || (ws && ws !== currentRoot()) || (CB.rp && CB.rp.place && CB.rp.place() === 'board')) return false;
+    if (el.checkVisibility && !el.checkVisibility()) return false;
+    const r = el.getBoundingClientRect(), inside = b => r.bottom > b.top && r.top < b.bottom && r.right > b.left && r.left < b.right;
+    if (!r.width || !r.height || !inside({ top: 0, left: 0, bottom: innerHeight, right: innerWidth })) return false;
+    for (let p = el.parentElement; p && p !== document.body; p = p.parentElement) {
+      if (getComputedStyle(p).overflow !== 'visible' && !inside(p.getBoundingClientRect())) return false;
+    }
+    return true;
+  }
 
-  // stagedEl is what a draft's card shows of its rewording (c the draft): running, with Cancel;
-  // reworded, the words proposed with Accept (while the draft is as it was reworded), Edit, which
-  // opens them in the edit box, and Discard; failed, why, with Dismiss.
+  // stagedEl is what a draft's card shows of its rewording (c the draft), drawn from its record:
+  // running, with Cancel; reworded, the words proposed with Accept (while the draft is as it was
+  // reworded), Edit, which opens them in the edit box, and Discard; held by Accept all, the words
+  // proposed (Undo is on the bar); failed, "Not reworded" and why, with Try again and Dismiss.
   function stagedEl(s, c) {
     const el = document.createElement('div');
     el.className = 'cb-rw cb-rw-' + s.state;
     const what = `<span class="cb-rw-what" title="${escHtml(s.label)}">`;
     if (s.state === 'running') {
-      el.innerHTML = `<div class="cb-rw-head"><span class="ld-spin"></span>${what}Rewording · ${escHtml(s.label)}…</span><span class="spacer"></span><button class="cb-cm-act" data-c="reword-cancel">Cancel</button></div>`;
+      el.innerHTML = `<div class="cb-rw-head"><span class="ld-spin"></span>${what}${s.label ? `Rewording · ${escHtml(s.label)}…` : 'Rewording…'}</span><span class="spacer"></span><button class="cb-cm-act" data-c="reword-cancel">Cancel</button></div>`;
     } else if (s.state === 'failed') {
-      el.innerHTML = `<div class="cb-rw-head">${what}${escHtml(s.error || 'Claude did not answer')}</span><span class="spacer"></span><button class="cb-cm-act" data-c="reword-discard">Dismiss</button></div>`;
+      el.innerHTML = `<div class="cb-rw-head">${what}${s.label ? `Not reworded · ${escHtml(s.label)}` : 'Not reworded'}</span><span class="spacer"></span><button class="cb-cm-act" data-c="reword-retry">Try again</button><button class="cb-cm-act" data-c="reword-discard">Dismiss</button></div>`
+        + `<div class="cb-rw-note">${escHtml(R.rewordFailText(s.error))}</div>`;
+    } else if (s.state === 'accepting') {
+      el.innerHTML = `<div class="cb-rw-head"><span class="ld-spin"></span>${what}Accepting · ${escHtml(s.label)}…</span></div><div class="cb-cm-body"></div>`;
+      el.querySelector('.cb-cm-body').appendChild(mdFragment(s.text));
     } else {
       const fresh = R.stagedFresh(s, c);
       el.innerHTML = `<div class="cb-rw-head">${what}Reworded · ${escHtml(s.label)}</span><span class="spacer"></span>`
@@ -588,7 +701,7 @@
     const title = state.title || (state.id ? (state.reworded ? `Edit comment · reworded: ${state.reworded}` : 'Edit comment') : `Comment on ${R.lineLabel(state.start, state.end)}${state.side === 'old' ? ' (base)' : ''}`);
     const placeholder = state.placeholder != null ? state.placeholder : state.id ? '' : 'Feedback for the agent';
     const orig = state.reworded ? '<button class="cb-cm-act" data-c="orig" aria-expanded="false" title="The comment\'s words before Claude reworded them">Show original</button>' : '';
-    el.innerHTML = `<div class="cb-cm-head"><span class="cb-cm-where" title="${escHtml(title)}">${escHtml(title)}</span><span class="spacer"></span>${orig}<span class="cb-cm-hint">Markdown · ${MAC ? '⌘↩' : 'Ctrl+Enter'} saves · Esc cancels</span></div>` +
+    el.innerHTML = `<div class="cb-cm-head"><span class="cb-cm-where" title="${escHtml(title)}">${escHtml(title)}</span><span class="spacer"></span>${orig}<span class="cb-cm-hint">Markdown · ${MAC ? '⌘↩' : 'Ctrl+Enter'} saves · Esc cancels${state.id && state.draft === false ? ' · sent: the agent sees the edit only in a later round' : ''}</span></div>` +
       (state.reworded ? '<div class="cb-rw-orig cb-cm-body hidden"></div>' : '') +
       `<textarea class="cb-cm-input" aria-label="${escHtml(title)}" rows="3" spellcheck="true" placeholder="${escHtml(placeholder)}"></textarea>` +
       `<div class="cb-cm-foot"><span class="cb-cm-err"></span><button class="tbtn" data-c="cancel">Cancel</button><button class="tbtn primary" data-c="save">${escHtml(state.saveLabel || (state.id && !state.draft ? 'Save' : 'Save draft'))}</button></div>`;
@@ -640,26 +753,29 @@
     }
   }
 
-  // discardable runs then once a composer may close: at once with nothing typed, or only the text it
-  // opened with, else once the user said Discard (CB.confirm); Cancel keeps the box as it is, and a
-  // second close of it meanwhile does nothing.
-  function discardable(state, then) {
+  // discardable runs then, a composer closing, at once, asking nothing. With text typed in it (other
+  // than what it opened with) an Undo of this tab's offers, for 5 s, to open the box again as it was:
+  // reopen(state), which says so where it cannot.
+  function discardable(state, then, reopen) {
     const text = String(state.text || '').trim();
-    if (!text || text === String(state.orig || '').trim()) { then(); return; }
-    if (state.asking) return;
-    state.asking = true;
-    CB.confirm({ title: 'Discard this comment?', ok: 'Discard', danger: true }).then(yes => {
-      state.asking = false;
-      if (yes) then();
-    });
+    then();
+    if (text && text !== String(state.orig || '').trim() && reopen) discardedComment(() => reopen(state));
+  }
+
+  // discardedComment is the Undo of a comment box closed with text typed in it (discardable, and the
+  // document and capture boxes, doccomments.js and artifacts.js): reopen opens it again as it was.
+  function discardedComment(reopen) {
+    CB.notify.undo({ text: 'Closed the comment you were writing', undone: 'The comment is back as you left it', undo: reopen });
   }
 
   // composer is a box to write a comment in outside the review tabs, a comment on a QA capture
   // (artifacts.js): composerEl's, titled title, holding text, a draft's button reading Save Draft.
   // Saving hands the body typed to onSave, whose refusal (a rejected promise) shows in the box, the
   // buttons usable again; Cancel and Esc call onCancel once the box may close (discardable).
-  function composer({ title = '', placeholder = 'Feedback for the agent', text = '', draft = true, saveLabel = '', onSave, onCancel } = {}) {
-    const state = { seq: ++composeSeq, id: draft ? '' : 'edit', draft, title, placeholder, text, orig: text, saveLabel };
+  // onReopen opens the box again as it was, the Undo of a Cancel with text typed (discardable); orig
+  // is what it opened with, text by default (words brought back are typed, not its own).
+  function composer({ title = '', placeholder = 'Feedback for the agent', text = '', orig = text, draft = true, saveLabel = '', onSave, onCancel, onReopen } = {}) {
+    const state = { seq: ++composeSeq, id: draft ? '' : 'edit', draft, title, placeholder, text, orig, saveLabel };
     const save = async () => {
       const ta = state.el.querySelector('textarea'), err = state.el.querySelector('.cb-cm-err'), body = ta.value.trim();
       if (!body) { ta.focus({ preventScroll: true }); return; }
@@ -672,7 +788,7 @@
         for (const b of state.el.querySelectorAll('button')) b.disabled = false;
       }
     };
-    return composerEl(state, { save, cancel: () => { if (!state.busy) discardable(state, onCancel); } });
+    return composerEl(state, { save, cancel: () => { if (!state.busy) discardable(state, onCancel, onReopen); } });
   }
 
   // focusSoon focuses a textarea once it shows (a view zone's box shows on the editor's next render).
@@ -689,19 +805,38 @@
   // A draft of a review space posted to GitHub (github, the review's address) is resolved there: it
   // links to its review instead of Reopen. In a review tab (ws, its workspace) a draft on lines also
   // has Reword… (R.rewordable), and under its words its rewording (stagedEl).
+  // timeNotes are a card's time: a sent comment's when it went, not when it last changed, and
+  // "edited" once its words changed since (c.edited), the agent seeing them only in a later round
+  // (Z7-24); any other comment's when it last changed.
+  function timeNotes(c, ws) {
+    if (!c.round) return [{ text: timeAgo(c.updated || c.created), title: fullTime(c.updated || c.created) }];
+    const st = RV.states.get(ws), rd = st && (st.rounds || []).find(r => r.n === c.round), at = (rd && rd.submitted) || c.created;
+    return [{ text: timeAgo(at), title: `Sent ${fullTime(at)}` },
+      ...(c.edited ? [{ text: 'edited', title: `Edited ${fullTime(c.edited)} · the agent sees the new words only if it goes in a later round` }] : [])];
+  }
+
+  // replyNote says on a reply's card what it answers (Z6-06): the comment sent before at its place
+  function replyNote(c, ws) {
+    if (!c.replyTo) return [];
+    const st = RV.states.get(ws), parent = st && (st.comments || []).find(x => x.id === c.replyTo);
+    const said = parent ? String(parent.body || '').trim().split('\n')[0] : '';
+    return [{ text: 'reply', title: said ? `In reply to: ${said}` : 'A reply to the comment sent before at these lines' }];
+  }
+
   function cardEl(c, ws = '') {
     const posted = !!c.github, reword = !!ws && R.rewordable(c);
-    const acts = [['edit', 'Edit'], ...(reword ? [['reword', 'Reword…']] : []), ...(!c.round ? [['delete', 'Delete']] : []), posted ? null : c.status === 'resolved' ? ['reopen', 'Reopen'] : c.status !== 'draft' ? ['resolve', 'Resolve'] : null].filter(Boolean);
+    // a draft is discarded as its row in Comments is, by that word (Z6-22); its Leave out is its tick (draftRow)
+    const acts = [['edit', 'Edit'], ...(reword ? [['reword', 'Reword…']] : []), ...(!c.round ? [['discard', 'Discard']] : []), posted ? null : c.status === 'resolved' ? ['reopen', 'Reopen'] : c.status !== 'draft' ? ['resolve', 'Resolve'] : null].filter(Boolean);
     const where = R.isMedia(c) ? R.mediaPlace(c) : R.isDoc(c) ? R.docPlace(c) : R.lineLabel(c.start, c.end) + (R.commentSide(c.side) === 'old' ? ' · base' : '');
     const el = commentCard({
       cls: `cb-cm-${c.status}`, id: c.id, chip: posted ? 'On GitHub' : R.statusLabel(c.status), author: R.authorLabel(c), where,
-      notes: [...(c.round ? [{ text: `round ${c.round}` }] : []), { text: timeAgo(c.updated || c.created), title: fullTime(c.updated || c.created) }],
+      notes: [...(c.round ? [{ text: `round ${c.round}` }] : []), ...replyNote(c, ws), ...timeNotes(c, ws)],
       acts: [...acts.map(([c, label]) => ({ c, label })), ...(posted ? [{ href: c.github, label: 'Open review', title: 'Open the review it was posted with on GitHub' }] : [])],
       quote: R.isDoc(c) && c.doc ? c.doc.quote || '' : '', body: typeof paneutil !== 'undefined' ? paneutil.unprefixed(c.body) : c.body,
     });
     if (ws && typeof commentsutil !== 'undefined' && commentsutil.pending(c)) el.appendChild(draftRow(c, ws));
     const s = reword ? stagedOf(ws, c.id) : null;
-    if (s && s.state !== 'failed') el.appendChild(stagedEl(s, c));
+    if (s) el.appendChild(stagedEl(s, c));
     return el;
   }
 
@@ -752,7 +887,7 @@
   }
   // ACT_ICONS are the icons a card's actions take when its head is too narrow for their words
   // (fitHead); an action with none keeps its words.
-  const ACT_ICONS = { edit: 'pencil', reword: 'sparkle', delete: 'trash', reopen: 'refresh', resolve: 'check' };
+  const ACT_ICONS = { edit: 'pencil', reword: 'sparkle', discard: 'trash', delete: 'trash', reopen: 'refresh', resolve: 'check' };
   function actButton(a) {
     const name = ACT_ICONS[a.c];
     if (name === 'pencil' && CB.icons && !CB.icons.has('pencil')) CB.icons.add('pencil', '<path d="M21.17 6.81a1 1 0 0 0-3.99-3.99L3.84 16.17a2 2 0 0 0-.5.83l-1.32 4.35a.5.5 0 0 0 .62.62l4.35-1.32a2 2 0 0 0 .83-.5z"/><path d="m15 5 4 4"/>');
@@ -776,31 +911,23 @@
   const headFits = new ResizeObserver(es => { for (const e of es) if (e.target.isConnected) fitHead(e.target); else headFits.unobserve(e.target); });
   const fitCards = el => { for (const h of el.querySelectorAll('.cb-cm-head')) if (h.querySelector(':scope > :is(.cb-cm-dim, .cb-cm-act)')) fitHead(h); };
 
-  // commentAction runs a card's Edit, Delete (once confirmed: CB.confirm; a second Delete of the
-  // comment meanwhile does nothing), Resolve or Reopen; edit(c) starts editing in place. A review
+  // commentAction runs a card's Edit, Leave out, Discard (discardDraft: Undo in its toast, no
+  // question; 'delete' is its older name), Resolve or Reopen; edit(c) starts editing in place. A review
   // tab's cards also have Reword… (from, the button: rewordPop) and their rewording's Cancel, Accept,
   // Edit, which edits the comment in place with the words proposed (edit(c, {text, label})), and
   // Discard or Dismiss.
-  const deleting = new Set();
   async function commentAction(ws, c, action, edit, from = null) {
     try {
       if (action === 'edit') edit(c);
       else if (action === 'reword') rewordPop(ws, c, from, edit);
       else if (action === 'reword-cancel' || action === 'reword-discard') dropReword(ws, c.id);
       else if (action === 'reword-accept') await acceptReword(ws, c);
+      else if (action === 'reword-retry') { const s = stagedOf(ws, c.id); if (s && s.state === 'failed' && activity()) await activity().retry(s.rid); }
       else if (action === 'reword-edit') {
         const s = stagedOf(ws, c.id);
-        if (s && s.state === 'ready') { setStaged(ws, c.id, null); edit(c, { text: s.text, label: s.label }); }
+        if (s && s.state === 'ready') { takeReword(ws, s.rid); edit(c, { text: s.text, label: s.label }); }
       }
-      else if (action === 'delete') {
-        if (deleting.has(c.id)) return;
-        deleting.add(c.id);
-        try {
-          if (await CB.confirm({ title: 'Delete this draft comment?', text: 'It was never sent, and cannot be brought back.', ok: 'Delete draft', danger: true, icon: 'comment' })) await deleteComment(ws, c.id);
-        } finally {
-          deleting.delete(c.id);
-        }
-      }
+      else if (action === 'discard' || action === 'delete') await discardDraft(ws, c);
       else if (action === 'resolve' || action === 'reopen') await updateComment(ws, c.id, { status: action === 'resolve' ? 'resolved' : 'open' });
       else if (action === 'out') await updateComment(ws, c.id, { out: !c.out });
       else if (action === 'restore') await updateComment(ws, c.id, { restore: true });
@@ -820,6 +947,14 @@
     try { data = text ? JSON.parse(text) : null; } catch { /* a plain text error */ }
     if (!res.ok) throw new Error((data && data.error) || text.trim() || res.statusText);
     return data || {};
+  }
+
+  // fetchDisk asks GET /api/file for the file as it is on disk: its text, the saved one.
+  async function fetchDisk(pid, path) {
+    const res = await fetch('/api/file?' + new URLSearchParams({ project: pid || '', path }));
+    const data = await res.json().catch(() => null);
+    if (!res.ok || !data || typeof data.content !== 'string') throw new Error((data && data.error) || res.statusText || 'error ' + res.status);
+    return data.content;
   }
 
   // fetchRoundFile asks GET /api/reviews/rounds/file for the file as round n's snapshot of the code held
@@ -1677,7 +1812,9 @@
 
     // revert (» or ⟲, Ctrl+Cmd+Right, the menu) writes the base version of a change into the file
     // and saves it. If the disk changed meanwhile (409) nothing is written: the change is taken out
-    // of the editor again and the file shows the disk version.
+    // of the editor again and the file shows the disk version. Over unsaved edits it asks nothing:
+    // they are saved with it, and an Undo (this tab's) puts back both the file on disk as it was saved
+    // before and the edits, unsaved again.
     async revert(i) {
       if (!this.diff) return;
       if (this.busy) { notify('Saving…', 1000); return; }
@@ -1687,13 +1824,14 @@
       const s = this.spans[i == null ? this.current() : i];
       if (!s) { notify('No change at the caret'); return; }
       const f = this.file, model = this.diff.getModel();
+      let unsaved = null;
       if (f.dirty()) {
-        if (this.askingRevert) return;
-        this.askingRevert = true;
-        const yes = await CB.confirm({ title: `${fileName(f.path)} has unsaved changes`, text: 'Revert this change and save the file with them?', ok: 'Revert' });
-        this.askingRevert = false;
-        if (!yes) return;
+        if (this.readingDisk) return;
+        this.readingDisk = true;
+        let disk;
+        try { disk = await fetchDisk(this.pid, f.path); } catch (err) { failed(`Cannot read ${fileName(f.path)} on disk, so nothing was reverted: ${err.message || err}`); return; } finally { this.readingDisk = false; }
         if (!this.diff || this.busy || this.file !== f || this.diff.getModel() !== model || !this.spans.includes(s)) { notify('The diff changed meanwhile: try again'); return; }
+        unsaved = { disk, text: f.model.getValue() };
       }
       const before = f.model.getLinesContent();
       const next = R.revertedLines(before, model.original.getLinesContent(), s);
@@ -1701,15 +1839,40 @@
       try {
         const res = await this.applyAndSave(f, next);
         if (!res.ok || res.noop) return;
-        // what ⌘Z puts back, valid while the model is still the one the revert saved
-        const stack = this.undo.get(f.path) || [];
-        stack.push({ before: before.join('\n'), model: f.model, alt: res.alt });
-        this.undo.set(f.path, stack.slice(-MAX_UNDO));
+        // what ⌘Z puts back, valid while the model is still the one the revert saved; a revert over
+        // unsaved edits is taken back by its Undo alone, which leaves them unsaved
+        if (!unsaved) {
+          const stack = this.undo.get(f.path) || [];
+          stack.push({ before: before.join('\n'), model: f.model, alt: res.alt });
+          this.undo.set(f.path, stack.slice(-MAX_UNDO));
+        }
         this.renderBar();
-        notify(this.mode === 'edit' ? 'Reverted the change (Undo Revert, in the toolbar, puts it back)' : `Reverted the change (${kbd('undo')} undoes it)`, 2500);
+        if (unsaved) this.unsavedUndo(f, unsaved, res.alt);
+        else notify(this.mode === 'edit' ? 'Reverted the change (Undo Revert, in the toolbar, puts it back)' : `Reverted the change (${kbd('undo')} undoes it)`, 2500);
       } finally {
         this.busy = false;
       }
+    }
+
+    // unsavedUndo offers, for 5 s, to take back a revert saved over unsaved edits: the file on disk
+    // as it was saved before (unsaved.disk), then the edits (unsaved.text) in the editor, unsaved
+    // again; nothing once the file changed since the revert saved it (alt).
+    unsavedUndo(f, unsaved, alt) {
+      const name = fileName(f.path);
+      CB.notify.undo({ text: `Reverted the change and saved ${name} with its unsaved changes`, undone: `${name} is as it was, the changes unsaved`,
+        undo: async () => {
+          if (f._disposed || f.model.isDisposed() || f.model.getAlternativeVersionId() !== alt) { notify(`${name} changed since the revert: undo it in the editor instead`, 4000); return; }
+          this.busy = true;
+          try {
+            const res = await this.applyAndSave(f, EU.splitLines(unsaved.disk));
+            if (!res.ok) return;
+            const back = EU.reloadEdits(f.model.getLinesContent(), EU.splitLines(unsaved.text), f.model.getEOL());
+            if (back.length) { f.model.pushStackElement(); f.model.pushEditOperations([], back, () => null); f.model.pushStackElement(); }
+            this.renderBar();
+          } finally {
+            this.busy = false;
+          }
+        } });
     }
 
     // undoRevert (Cmd+Z) puts the last revert of this file back, unless the file changed since.
@@ -1745,9 +1908,10 @@
       return rec && !f.model.isDisposed() && f.model === rec.model && f.model.getAlternativeVersionId() === rec.alt ? rec : null;
     }
 
-    // saveFile and discardFile are the unsaved-changes banner's Save and Discard…: the file saved as ⌘S
-    // saves it in its editor, or once confirmed its unsaved edits dropped for the file on disk, in its
-    // editor tabs too, which share its model.
+    // saveFile and discardFile are the unsaved-changes banner's Save and Discard: the file saved as ⌘S
+    // saves it in its editor, or its unsaved edits dropped at once for the file on disk, in its editor
+    // tabs too, which share its model, with an Undo that puts them back, unsaved, while the file is as
+    // the discard left it.
     async saveFile() {
       const f = this.file;
       if (!f || !f.dirty()) return;
@@ -1757,8 +1921,14 @@
     async discardFile() {
       const f = this.file;
       if (!f || !f.dirty()) return;
-      if (!(await CB.confirm({ title: `Discard the unsaved changes to ${fileName(f.path)}?`, text: 'They cannot be undone.', ok: 'Discard', danger: true })) || !f.dirty()) return;
-      try { await f.discard(); } catch (err) { notify(err.message || String(err)); }
+      const kept = f.model.getValue();
+      try { await f.discard(); } catch (err) { notify(err.message || String(err)); return; }
+      const left = f.model.isDisposed() ? null : f.model.getValue();
+      CB.notify.undo({ text: `Discarded the unsaved changes to ${fileName(f.path)}`, undone: 'The changes are back, unsaved',
+        undo: () => {
+          if (f._disposed || f.model.isDisposed() || f.model.getValue() !== left) { notify(`${fileName(f.path)} changed since: its discarded changes cannot come back`, 4000); return; }
+          f.model.pushEditOperations([], [{ range: f.model.getFullModelRange(), text: kept }], () => null);
+        } });
     }
 
     // applyAndSave makes the file's lines next (one undo step) and saves it unformatted, so that only
@@ -1952,7 +2122,21 @@
         if (this.editing === state) this.editing = null;
         this.renderZones();
         if (had) this.focus();
-      });
+      }, s => this.reopenComposer(s));
+    }
+
+    // reopenComposer opens a box closed with text typed in it again, as it was (discardable's Undo),
+    // unless the tab went or another box of its kind holds text of its own.
+    reopenComposer(state) {
+      const slot = state.id ? 'editing' : 'compose', now = this[slot];
+      if (this.disposed) { notify('The review tab it was in is closed: the comment cannot come back', 4000); return; }
+      if (now && now !== state && String(now.text || '').trim() && String(now.text || '').trim() !== String(now.orig || '').trim()) {
+        notify('Save or cancel the comment being written first, then undo', 4000);
+        return;
+      }
+      this[slot] = state;
+      this.renderZones();
+      this.showComposer(state);
     }
 
     // openComposer starts a comment on lines start..end (1-based) of a side ('old' or 'new') under
@@ -2014,7 +2198,7 @@
         this.renderZones();
         this.showComposer(this.editing);
       };
-      if (prev && prev.id !== c.id) discardable(prev, go); else go();
+      if (prev && prev.id !== c.id) discardable(prev, go, s => this.reopenComposer(s)); else go();
     }
 
     onThreadClick(e) {
@@ -2176,7 +2360,7 @@
           row.innerHTML = `<div class="cb-cm-head"><span class="cb-cm-where">was ${escHtml(R.lineLabel(c.start, c.end))}${R.commentSide(c.side) === 'old' ? ' · base' : ''}</span>` +
             (by ? `<span class="cb-cm-author">${escHtml(by)}</span>` : '') +
             `<span class="cb-rv-od-line"></span>` +
-            (!c.round ? '<button class="cb-cm-act" data-c="delete">Delete</button>' : '') + '<button class="cb-cm-act" data-c="resolve">Resolve</button></div>';
+            (!c.round ? '<button class="cb-cm-act" data-c="discard">Discard</button>' : '') + '<button class="cb-cm-act" data-c="resolve">Resolve</button></div>';
           // titled as its row in Comments is (commentsutil.tagOf, summaryOf): its tag a small chip, then what it says
           const title = typeof commentsutil !== 'undefined' ? { label: commentsutil.tagOf(c), text: commentsutil.summaryOf(c) } : { label: '', text: String(c.body || '').trim().split('\n')[0] };
           const line = row.querySelector('.cb-rv-od-line');
@@ -2503,7 +2687,7 @@
         const el = CB.files.conflictBanner(f, this.opts.onClose ? { onClose: () => this.opts.onClose() } : {});
         if (el) box.appendChild(el);
       }
-      const LABEL = { hide: 'Hide', close: 'Close', retry: 'Try again', review: 'Mark as reviewed', unreview: 'Mark as not reviewed', save: 'Save', discard: 'Discard…' };
+      const LABEL = { hide: 'Hide', close: 'Close', retry: 'Try again', review: 'Mark as reviewed', unreview: 'Mark as not reviewed', save: 'Save', discard: 'Discard' };
       for (const b of list) {
         const el = document.createElement('div');
         el.className = `cb-banner cb-rv-ban cb-banner-${b.tone}`;
@@ -2751,14 +2935,24 @@
     const t = editorTarget(ed);
     if (!t) { notify('Put the caret on a changed line, or select lines of a change, to comment on them'); return; }
     if (composing()) { notify('Save or cancel the comment being written first', 2500); focusSoon(floating.state.el.querySelector('textarea')); return; }
+    floatComposer(ed, t, { seq: ++composeSeq, ...t, text: '' });
+  }
+
+  // floatComposer floats the box of a comment on lines t of an editor, its state as typed so far; a
+  // Cancel with text typed closes it at once, its Undo floating it again as it was.
+  function floatComposer(ed, t, state) {
     const box = document.createElement('div');
     box.setAttribute('role', 'dialog');
     box.setAttribute('aria-label', 'Review comment');
-    const state = { seq: ++composeSeq, ...t, text: '' };
     const close = () => { if (floating && floating.state === state) closeFloating(); ed.focus(); };
+    const reopen = () => {
+      if (!ed.getModel() || ed.getModel().isDisposed()) { notify('The editor it was on is closed: the comment cannot come back', 4000); return; }
+      if (composing()) { notify('Save or cancel the comment being written first, then undo', 4000); return; }
+      floatComposer(ed, t, state);
+    };
     box.appendChild(composerEl(state, {
       save: async () => { if (await saveComposed(t.ws, state)) { close(); notify(`Saved a draft comment on ${fileName(t.path)}:${R.lineLabel(state.start, state.end).slice(1)}`, 2500); } },
-      cancel: () => discardable(state, close),
+      cancel: () => discardable(state, close, reopen),
     }));
     floatAt(ed, t, box, { state, keep: () => !!String(state.text || '').trim() });
     focusSoon(box.querySelector('textarea'));
@@ -2921,6 +3115,7 @@
     add: addComment,
     update: updateComment,
     remove: deleteComment,
+    discard: discardDraft,
     submit: submitReview,
     sendNow: sendQueued,
     // sending is the round of ws on its way to the agent right now ({round}), null with none
@@ -2949,6 +3144,7 @@
     // write one in (composer); cardOf(c) a comment's card as its thread shows it (cardEl), and act(ws,
     // c, action, edit) runs one of its buttons (commentAction)
     composer,
+    discardedComment,
     cardOf: cardEl,
     act: commentAction,
     // the editors' menu items (editoractions.js)

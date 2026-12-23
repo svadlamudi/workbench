@@ -618,42 +618,6 @@ test('keyText rewrites every shortcut a sentence or a Help key cell names, where
   for (const [text, mac, other] of cases) assert.deepStrictEqual([w.keyText(text, true), w.keyText(text, false)], [mac, other], text);
 });
 
-test('toastDrops: three toasts at most, the oldest leaving first, and the same words renew their toast', () => {
-  assert.strictEqual(w.TOAST_MAX, 3);
-  assert.deepStrictEqual(w.toastDrops([], 'a'), []);
-  assert.deepStrictEqual(w.toastDrops(['a', 'b'], 'c'), []);
-  assert.deepStrictEqual(w.toastDrops(['a', 'b', 'c'], 'd'), [0], 'a fourth drops the oldest');
-  assert.deepStrictEqual(w.toastDrops(['a', 'b', 'c'], 'b'), [1], 'said again: its toast is replaced, the others stay');
-  assert.deepStrictEqual(w.toastDrops(['a', 'b', 'c', 'd'], 'e'), [0, 1]);
-});
-
-test('toastDrops: a failure stays past the plain ones; only three failures make the oldest go', () => {
-  for (const [live, tag, want] of [
-    [[{ tag: 'a', sticky: true }, { tag: 'b' }, { tag: 'c' }], 'd', [1]],
-    [[{ tag: 'a', sticky: true }, { tag: 'b', sticky: true }, { tag: 'c', sticky: true }], 'd', [0]],
-    [[{ tag: 'a', sticky: true }, { tag: 'b' }], 'a', [0]],
-    [['a', 'b'], 'a', [0]],
-  ]) assert.deepStrictEqual(w.toastDrops(live, tag), want, JSON.stringify([live, tag]));
-});
-
-test('toastTone: a toast whose caller says it failed is a failure; one whose words say so is, unless it offers an action', () => {
-  for (const [msg, tone, action, want] of [
-    ['Cannot open the file: path must be absolute', '', false, 'error'],
-    ['Could not reach the server', '', false, 'error'],
-    ["Couldn't save KEY-1", '', false, 'error'],
-    ['Failed to pull main', '', false, 'error'],
-    ['Invalid branch name', '', false, 'error'],
-    ['Error: no such session', '', false, 'error'],
-    ['Round 2 failed to send', '', false, 'error'],
-    ['Saved', 'error', false, 'error'],
-    ['Parked KEY-1 · Undo moves it back to To Do', '', true, ''],
-    ['Could not park KEY-1', 'error', true, 'error'],
-    ['Could not park KEY-1', '', true, ''],
-    ['Pane sizes reset', '', false, ''],
-    ['', '', false, ''],
-  ]) assert.strictEqual(w.toastTone(msg, tone, action), want, msg);
-});
-
 test('signInPath: an expired session goes to the sign-in page, which is told why and keeps the deep link', () => {
   assert.strictEqual(w.signInPath('#p=api&f=main.go'), '/login.html?signedout=1#p=api&f=main.go');
   assert.strictEqual(w.signInPath(''), '/login.html?signedout=1');

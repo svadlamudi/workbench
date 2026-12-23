@@ -1,0 +1,132 @@
+<!doctype html>
+<html><head><meta charset="utf-8"><title>Workbench: the space and task dialogs as jobs, in a browser</title>
+<!-- The browser tests of the PR, main and review space dialogs (askspace.js, the kind space.open) and
+     the Work on task dialog (taskwork.js, the kind task.start) as jobs (design/bg-work/SPEC.md 3.1;
+     run.mjs runs it in headless Chrome): the dialogs and their helpers as they are, CB.activity and
+     CB.jobs over jobsrvstub.js's stand-in store, with stubs of what app.js gives them. POST
+     /api/askspaces and /api/taskspaces start a job as openjob.go and taskjob.go do (202 {job}, the same
+     space or task joining, a refusal when JOBSRV.refuse says so, a task with work 409 {work}); the
+     cases move each job on (JOBSRV.step, .end). spaceopencases.js writes its findings as JSON into #out. -->
+<link rel="stylesheet" href="../../web/app.css">
+<link rel="stylesheet" href="../../web/shell.css">
+<link rel="stylesheet" href="../../web/modal.css">
+<link rel="stylesheet" href="../../web/askspace.css">
+<link rel="stylesheet" href="../../web/taskwork.css">
+<style>.hidden { display: none !important; }</style>
+</head><body>
+<div id="menu" class="hidden"></div><div id="toast" class="hidden"></div><div id="modalBack" class="modal-back hidden"></div>
+<button id="opener">opener</button>
+<pre id="out">pending</pre>
+<script>
+'use strict';
+window.ERRORS = [];
+addEventListener('error', e => ERRORS.push(String(e.error && e.error.stack || e.message)));
+addEventListener('unhandledrejection', e => ERRORS.push(String(e.reason && e.reason.stack || e.reason)));
+window.requestAnimationFrame = cb => setTimeout(() => cb(performance.now()), 16);
+window.cancelAnimationFrame = id => clearTimeout(id);
+window.ResizeObserver = class { observe() {} unobserve() {} disconnect() {} };
+
+const $ = (s, el = document) => el.querySelector(s);
+const esc = s => String(s).replace(/[&<>"]/g, c => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;' }[c]));
+const mem = new Map();
+const store = { get(k, d) { return mem.has(k) ? mem.get(k) : d; }, set(k, v) { mem.set(k, JSON.parse(JSON.stringify(v))); } };
+const S = { projects: [], pid: '', base: '' };
+window.TOASTS = [];
+function toast(m) { TOASTS.push(m); }
+function showMenu() {}
+function hideMenu() {}
+async function loadProjects() { S.projects = SPACES.map((p, i) => ({ id: 'p' + i, path: p })); }
+function defaultBase() {}
+// OPENED: what a press opened: a workspace, a terminal, a ticket's workspace, a chat
+window.OPENED = [];
+window.SPACES = [];
+window.TODAY_CHANGED = 0;
+window.CB = {
+  emit(n, d) { document.dispatchEvent(new CustomEvent('cb:' + n, { detail: d })); },
+  on(n, fn) { const h = e => fn(e.detail); document.addEventListener('cb:' + n, h); return () => document.removeEventListener('cb:' + n, h); },
+  chords: [], help: [],
+  ws: { open: path => { OPENED.push(['workspace', path]); }, openTicket: (key, ws) => OPENED.push(['ticket', key, ws || '']), markAsk() {}, markTask() {}, askSpace: () => null },
+  term: { show: (name, o = {}) => OPENED.push(['terminal', name, o.workspace || '']), size: () => ({ cols: 120, rows: 32 }) },
+  agent: { newChat: o => OPENED.push(['chat', o.scope, o.ask]) },
+  panes: { maximized: () => false, maximize() {}, show() {} },
+  dash: { data: () => window.DASH_DATA || null },
+  today: { day: () => '2026-12-22' },
+};
+document.addEventListener('cb:today-changed', () => TODAY_CHANGED++);
+
+// the server's answers the dialogs read before a start
+const ROUTES = {
+  'GET askspaces/repos': () => ({ repos: ['api', 'web'] }),
+  'GET askspaces': () => [],
+  'GET askspaces/pr': () => ({ url: 'https://github.com/acme/web/pull/67', ref: 'web#67', repo: 'web', clone: '/home/you/code/web', number: 67, title: 'Page the export', state: 'OPEN',
+    base: 'origin/main', worktree: '/home/you/ws/web-pr-67', exists: false }),
+  'GET taskspaces/repos': () => ({ repos: ['api', 'web'] }),
+};
+const json = (v, status = 200) => new Response(JSON.stringify(v), { status, headers: { 'Content-Type': 'application/json' } });
+// TASK_WORK, when set, is the work the task has already: a start answers 409 {error, work}
+window.TASK_WORK = null;
+// TODAY_ADDS are the tasks added to today's list; TODAY_REFUSE, when set, is why an add is refused
+window.TODAY_ADDS = [];
+window.TODAY_REFUSE = '';
+window.fetch = async (url, opts = {}) => {
+  const method = opts.method || 'GET', path = String(url).replace(/^\/api\//, '').replace(/\?.*$/, '');
+  if (method === 'POST' && path === 'askspaces') {
+    const b = JSON.parse(opts.body), name = b.kind === 'main' ? 'main' : b.kind === 'review' ? 'review-' + b.key.toLowerCase() : 'web-pr-67';
+    return JOBSRV.start(b, { name: 'space.open', key: name, text: b.kind === 'main' ? 'Making the main workspace' : 'Making ' + name, place: { view: 'workspace', ref: name }, join: name });
+  }
+  if (method === 'POST' && path === 'taskspaces') {
+    const b = JSON.parse(opts.body);
+    if (TASK_WORK) { JOBSRV.posts.push(b); return json({ error: 'the task has work already', work: TASK_WORK }, 409); }
+    const claim = b.day + ' ' + b.id;
+    return JOBSRV.start(b, { name: 'task.start', text: (b.kind === 'code' ? 'Making a no-ticket item for ' : 'Making the task space for ') + b.title, place: { view: 'today', ref: 'task:' + claim }, join: claim });
+  }
+  if (method === 'POST' && path === 'today/tasks') {
+    const b = JSON.parse(opts.body);
+    TODAY_ADDS.push(b);
+    if (TODAY_REFUSE) return json({ error: TODAY_REFUSE }, 409);
+    return json({ day: b.day, items: [{ id: 't0scr001', text: b.text, kind: '' }] });
+  }
+  const route = ROUTES[`${method} ${path}`];
+  if (route) return json(route());
+  if (path === 'settings') return json({ settings: [] });
+  if (String(url) === 'translit.json') return json({});
+  return json({ error: 'no route ' + method + ' ' + path }, 404);
+};
+</script>
+<script src="../../web/profile.js"></script>
+<script>
+function read(rel) {
+  const x = new XMLHttpRequest();
+  x.open('GET', new URL(rel, location.href).href, false);
+  x.send();
+  return x.responseText;
+}
+wbprofile.set(JSON.parse(read('../fixtures/profile.json')));
+document.documentElement.dataset.profile = 'fixture';
+</script>
+<script src="../../web/modalutil.js"></script>
+<script src="../../web/modal.js"></script>
+<script src="../../web/confirm.js"></script>
+<script src="../../web/wbutil.js"></script>
+<script src="../../web/motionutil.js"></script>
+<script src="../../web/motion.js"></script>
+<script src="../../web/paneutil.js"></script>
+<script src="../../web/load.js"></script>
+<script src="../../web/dashutil.js"></script>
+<script src="jobsrvstub.js"></script>
+<script src="jobsshim.js"></script>
+<script src="../../web/activityutil.js"></script>
+<script src="../../web/activity.js"></script>
+<script src="../../web/jobsutil.js"></script>
+<script src="../../web/jobs.js"></script>
+<!-- CB.notify draws a done job's pill (its Open is CB.jobs.land); toast() still lands in TOASTS -->
+<script src="../../web/notifyutil.js"></script>
+<script src="../../web/notify.js"></script>
+<script>{ const say = window.toast; window.toast = m => { TOASTS.push(m); say(m); }; }</script>
+<script src="../../web/wtutil.js"></script>
+<script src="../../web/taskworkutil.js"></script>
+<script src="../../web/taskwork.js"></script>
+<script src="../../web/askspaceutil.js"></script>
+<script src="../../web/askspace.js"></script>
+<script src="spaceopencases.js"></script>
+</body></html>

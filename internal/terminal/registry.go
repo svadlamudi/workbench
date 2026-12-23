@@ -43,12 +43,20 @@ type procInfo struct {
 // LstartLayout parses a normalized `LC_ALL=C TZ=UTC ps -o lstart=`, e.g. "Thu Oct 15 20:50:12 2026".
 const LstartLayout = "Mon Jan 2 15:04:05 2006"
 
-// ProcStarted is when a registered claude's process started (its startedAt), zero when unknown.
+// ProcStarted is when a registered claude's process started: its startedAt, else, for a session that
+// is not interactive (bg), its procStart, which a resumed background session's entry may carry alone
+// (W116); zero when unknown.
 func ProcStarted(p *ledger.ClaudeProc) time.Time {
-	if p == nil || p.StartedAt <= 0 {
+	switch {
+	case p == nil:
 		return time.Time{}
+	case p.StartedAt > 0:
+		return time.UnixMilli(p.StartedAt)
+	case p.Kind != "interactive" && p.ProcStart != "":
+		t, _ := time.Parse(LstartLayout, journal.NormalizeSpace(p.ProcStart))
+		return t
 	}
-	return time.UnixMilli(p.StartedAt)
+	return time.Time{}
 }
 
 // ClaudeRegistry reads the registry, keeping parsed files and ps results between polls: those of

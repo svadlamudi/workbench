@@ -278,19 +278,9 @@
 .rb-addwhy { font-size: var(--fs-sm, 12px); line-height: 1.4; color: var(--fail-text); overflow-wrap: anywhere; }
 .rb-addacts { display: flex; gap: 6px; }
 .rb-addslack .rb-prs { display: block; }
-/* the add's dialog (reviewboard.js watchAdd): its job line (app.css .ld-job), that it keeps going,
-   its cards each landing as it ends; ended, how, a stop alone in red */
-.rb-job { display: flex; flex-direction: column; gap: 8px; min-width: 0; }
-.rb-jkeep { display: flex; align-items: center; justify-content: space-between; gap: 8px; }
-.rb-jparts { display: flex; flex-direction: column; gap: 4px; }
-.rb-jparts:empty { display: none; }
-.rb-jpart { display: flex; align-items: baseline; gap: 8px; min-width: 0; font-size: var(--fs-sm, 12px); }
-.rb-jpart > .ld-spin, .rb-jpart > .rb-jg { flex: none; align-self: center; margin: 0; }
-.rb-jname { flex: none; font-weight: 600; }
-.rb-jtitle { flex: 1 1 0; min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; color: var(--text-dim); }
-.rb-jwords { flex: 0 1 auto; min-width: 0; margin-left: auto; color: var(--text-dim); overflow-wrap: anywhere; text-align: right; }
-.rb-jg { display: inline-flex; width: 12px; justify-content: center; color: var(--text-dim); }
-.rb-jpart[data-state="failed"] .rb-jg, .rb-jpart[data-state="failed"] .rb-jwords, .rb-jend[data-end="failed"] .rb-jg { color: var(--fail-text); }
-.rb-jend { display: flex; align-items: baseline; gap: 8px; min-width: 0; padding: 6px 10px; border: 1px solid var(--g-2c); border-radius: 6px; background: var(--g-1b); font-size: var(--fs-sm, 12px); line-height: 1.4; }
-.rb-jt { flex: 1; min-width: 0; overflow-wrap: anywhere; }
-.rb-jtook { flex: none; color: var(--text-dim); font-variant-numeric: tabular-nums; }
+/* Add PRs' top line while an add runs (reviewboard.js runLine): its words, Show */
+.rb-addrun { display: flex; align-items: center; gap: 8px; min-width: 0; margin-bottom: 8px; padding: 3px 6px 3px 10px; border: 1px solid var(--g-2c); border-radius: 6px; background: var(--g-1b); font-size: var(--fs-sm, 12px); }
+.rb-addrun > .ld-spin { flex: none; margin: 0; }
+.rb-addrun-t { flex: 0 1 auto; min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.rb-addrun-dot { flex: none; color: var(--text-dim); }
+.rb-addrun-show { flex: none; }

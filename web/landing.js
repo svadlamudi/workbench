@@ -82,7 +82,7 @@
         keep();
         close();
         focusTerminal();
-        if (typeof toast === 'function') toast('Could not send it: the terminal has the keyboard now, and your words are kept for when you open the box again', 7000);
+        if (typeof toast === 'function') CB.notify.fail({ text: 'Could not send it: the terminal has the keyboard now, and your words are kept for when you open the box again' });
       }
     };
     input.addEventListener('input', () => { ready(); keep(); input.style.height = 'auto'; input.style.height = Math.min(120, input.scrollHeight + 2) + 'px'; });

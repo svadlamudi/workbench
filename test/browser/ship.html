@@ -196,6 +196,17 @@ function advanceRun() {
   RUN.done = RUN.steps.every(s => s.state === 'merged');
   return RUN;
 }
+// ACT is the activity store's list (GET /api/activity); endPush ends the push job id as a push does,
+// its repos pushed (done) or not (failed), and has the page read the list again
+window.ACT = { rev: 1, records: [] };
+window.endPush = (id, state) => {
+  const r = ACT.records.find(x => x.id === id);
+  if (state === 'done') AHEAD = AHEAD.map(a => ({ ...a, ahead: 0 }));
+  Object.assign(r, { state, ended: Date.now(), changed: Date.now(), text: state === 'done' ? `Pushed ${r.repos.join(', ')}: CI runs again` : `Not pushed: ${r.repos[0]}: rejected`,
+    can: { undo: false, stop: false, retry: state === 'failed' } });
+  ACT.rev++;
+  return CB.activity.refresh();
+};
 const answer = (body, status = 200) => new Response(JSON.stringify(body), { status, headers: { 'Content-Type': 'application/json' } });
 // STALE.prs set: GET /api/prs with stale=1 answers each row as kept ({stale: true}, its title 'kept
 // title'); STALE.ahead (the repos) set: GET /api/workspace/ahead with stale=1 answers those, stale
@@ -216,6 +227,11 @@ window.fetch = async (url, opts = {}) => {
     case '/api/workspace/ahead': return answer(STALE.ahead && u.searchParams.get('stale') === '1' ? { key: u.searchParams.get('key'), repos: STALE.ahead, stale: true } : { key: KEY, repos: AHEAD });
     case '/api/prs/ready': ROWS[`https://github.com/${body.repo}/pull/${body.number}`] = { ...ROWS[`https://github.com/${body.repo}/pull/${body.number}`], draft: false };
       return answer({ url: '', repo: body.repo, number: body.number });
+    case '/api/prs/ready-all': return answer({ prs: body.prs.map(p => {
+      const at = `https://github.com/${p.repo}/pull/${p.number}`;
+      ROWS[at] = { ...ROWS[at], draft: false };
+      return { url: at, repo: p.repo, number: p.number };
+    }) });
     case '/api/github/pr/merge': {
       const at = `https://github.com/${body.repo}/pull/${body.number}`;
       if (MERGE_FAIL[at]) return answer({ error: MERGE_FAIL[at] }, 502);
@@ -224,6 +240,8 @@ window.fetch = async (url, opts = {}) => {
     }
     case '/api/tickets/merge': {
       const other = u.searchParams.get('key') !== KEY && RUNS[u.searchParams.get('key')];
+      // RUNS[key] = null: that ticket has no run (else another ticket's key reads this ticket's)
+      if (opts.method !== 'POST' && RUNS[u.searchParams.get('key')] === null) return answer({ error: 'no merge run' }, 404);
       if (opts.method !== 'POST') return other ? answer(other) : RUN ? answer(RUN) : answer({ error: 'no merge run' }, 404);
       RUN = { key: body.key, method: body.method, steps: body.order.map(url => ({ url, state: 'pending' })), paused: false, done: false, started: '2026-12-17T14:02:00Z' };
       return answer(advanceRun());
@@ -231,11 +249,26 @@ window.fetch = async (url, opts = {}) => {
     case '/api/tickets/merge/pause': RUN.paused = body.on; return answer(body.on ? RUN : advanceRun());
     case '/api/tickets/merge/retry': delete RUN.failed; RUN.steps.forEach(s => { if (s.state === 'failed') { s.state = 'pending'; delete s.detail; } }); return answer(advanceRun());
     case '/api/tickets/merge/send': return answer(RUN);
-    case '/api/tickets/push': AHEAD = AHEAD.map(a => ({ ...a, ahead: 0 })); return answer({ ok: true, repos: body.repos.map(name => ({ name, done: true })) });
+    // Push is a job (tickets.push): 202 with its record, which the case ends (endPush); PUSH_GATE set,
+    // the answer waits for it; PUSH_REFUSE set, it is refused (409) with those words
+    case '/api/tickets/push': {
+      if (window.PUSH_GATE) await PUSH_GATE;
+      if (window.PUSH_REFUSE) return answer({ error: PUSH_REFUSE }, 409);
+      const running = ACT.records.find(r => r.job.name === 'tickets.push' && r.key === body.key && r.state === 'running');
+      if (running) return answer({ job: running, joined: true });
+      const job = { id: 'push-' + (ACT.records.length + 1), kind: 'job', state: 'running', key: body.key, text: `Pushing ${body.repos.join(', ')}`, place: { view: 'prs' },
+        at: Date.now(), changed: Date.now(), until: 0, seen: false, can: { undo: false, stop: false, retry: false }, job: { name: 'tickets.push', usually: 10000 }, repos: body.repos };
+      ACT.records.unshift(job);
+      ACT.rev++;
+      return answer({ job, joined: false }, 202);
+    }
+    case '/api/activity': return answer({ rev: ACT.rev, now: Date.now(), records: ACT.records.map(({ repos, ...r }) => r) });
+    case '/api/activity/seen': return answer({ rev: ACT.rev, seen: body.ids || [] });
     default: return answer('', 200);
   }
 };
 </script>
+<script src="notifystub.js"></script>
 <!-- The profile the util scripts read (web/profile.js): the example's, as GET /api/profile answers it -->
 <script src="../../web/motionutil.js"></script>
 <script src="../../web/motion.js"></script>
@@ -250,6 +283,11 @@ window.fetch = async (url, opts = {}) => {
 <script src="../../web/connutil.js"></script>
 <script src="../../web/paneutil.js"></script>
 <script src="../../web/load.js"></script>
+<!-- jobs on the activity store (CB.activity, CB.jobs): Push's job view -->
+<script src="../../web/activityutil.js"></script>
+<script src="../../web/activity.js"></script>
+<script src="../../web/jobsutil.js"></script>
+<script src="../../web/jobs.js"></script>
 <script src="../../web/pane.js"></script>
 <script src="../../web/artifactsutil.js"></script>
 <script src="../../web/doccommentsutil.js"></script>

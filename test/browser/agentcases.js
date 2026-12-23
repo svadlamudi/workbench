@@ -316,6 +316,16 @@
     check('Apply runs the board\'s flow with the review effort the card names', STARTS.map(([flow, a, b]) => (flow === 'createItem' ? [flow, a.title, a.review] : [flow, a, b.review])),
       [['startSession', 'PROJ-1036', 'light'], ['createItem', 'Fix the copy', 'medium'], ['newTicketSession', 'PROJ-1040', 'max']]);
     check('and each card says it went', cards().map(c => c.dataset.state), ['done', 'done', 'done']);
+
+    // Archive is the Board's own hold (CONTRACT section 9: the same request is the same kind wherever
+    // it is pressed): one click, its 5 s Undo the Board's, no request of the card's own
+    CONVS.c0ffee05 = { id: 'c0ffee05', title: 'Archive the export', created: at, updated: at, agent: 'claude', model: '', effort: '', scope: 'board', root: '', kind: '', messages: [
+      { id: 'aaaa0005', role: 'user', text: 'Archive the export', at }, { id: 'bbbb0005', role: 'assistant', text: block({ action: 'archive', key: 'PROJ-1036' }), at }], running: false };
+    CB.agent.open('c0ffee05');
+    await waitFor(() => cards().length === 1 && state(0) === 'ready');
+    await apply(0);
+    check('Archive runs the Board\'s Archive, a hold, and sends no request of its own', [STARTS.filter(([flow]) => flow === 'archive'), posts('tickets/archive').length, state(0), text(card(0).querySelector('.ag-out'))],
+      [[['archive', 'PROJ-1036']], 0, 'done', 'Archived PROJ-1036']);
   }
 
   // ---- beside a workspace: its agent's writes are cards too, applied through the same routes, its

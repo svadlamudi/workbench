@@ -20,7 +20,9 @@ import (
 	"sync"
 	"syscall"
 	"time"
+	"weak"
 
+	"github.com/svadlamudi/workbench/internal/activity"
 	"github.com/svadlamudi/workbench/internal/agentrun"
 	"github.com/svadlamudi/workbench/internal/config"
 	"github.com/svadlamudi/workbench/internal/fsx"
@@ -114,6 +116,7 @@ func registerStackCheck(s *serverpkg.Server, mux *http.ServeMux) {
 		return
 	}
 	sc := stackChecksOf(s)
+	publishStackChecks(s, sc)
 	s.OnStop(sc.stop)
 	mux.HandleFunc("POST /api/stacks/check", stackCheckOrigin(sc.handleStart))
 	mux.HandleFunc("GET /api/stacks/check/events", stackCheckOrigin(sc.handleEvents))
@@ -176,6 +179,8 @@ type stackChecks struct {
 	// to SIGKILL
 	timeout, runMax, grace time.Duration
 	within                 func(context.Context, time.Duration) (context.Context, context.CancelFunc) // a command's deadline; nil: the clock's
+	// publish says each check's record to the activity store (stackcheckjob.go); nil says nothing
+	publish func(ref string, r activity.Record)
 
 	mu       sync.Mutex
 	jobs     map[string]*stackCheckJob
@@ -190,7 +195,7 @@ type stackCheckJob struct {
 	done chan struct{}
 }
 
-var stackChecksBySrv sync.Map // *server -> *stackChecks
+var stackChecksBySrv serverpkg.PerServer // *server -> *stackChecks
 
 func stackChecksOf(s *serverpkg.Server) *stackChecks {
 	if v, ok := stackChecksBySrv.Load(s); ok {
@@ -346,6 +351,7 @@ func (sc *stackChecks) start(key string, dirs []ledger.StackGroupDir, mode strin
 	}
 	j := &stackCheckJob{WalkJob: &agentrun.WalkJob{ID: textx.RandomHex(8), Kind: "check", Cancel: cancel, Changed: make(chan struct{})}, done: make(chan struct{})}
 	sc.jobs[j.ID], sc.running[root] = j, j
+	sc.follow(j, key, after, prev != nil)
 	go func() {
 		defer close(j.done)
 		defer cancel()
@@ -362,10 +368,14 @@ func (sc *stackChecks) start(key string, dirs []ledger.StackGroupDir, mode strin
 		}
 		sc.mu.Unlock()
 		j.Emit(done)
+		// the keep holds sc weakly: a test's server goes with its test, not a keep later
+		id, owner := j.ID, weak.Make(sc)
 		time.AfterFunc(stackCheckKeep, func() {
-			sc.mu.Lock()
-			delete(sc.jobs, j.ID)
-			sc.mu.Unlock()
+			if sc := owner.Value(); sc != nil {
+				sc.mu.Lock()
+				delete(sc.jobs, id)
+				sc.mu.Unlock()
+			}
 		})
 	}()
 	return j, nil
@@ -480,7 +490,8 @@ func (sc *stackChecks) run(ctx context.Context, j *stackCheckJob, key string, di
 	}
 	slog.Info("stack checked", "key", key, "groups", len(groups), "failing", n, "mode", mode, "ms", time.Since(t0).Milliseconds())
 	ok := true
-	data := mustRaw(map[string]any{"groups": len(groups), "failing": n, "ms": time.Since(t0).Milliseconds(), "stopped": ctx.Err() != nil})
+	data := mustRaw(map[string]any{"groups": len(groups), "failing": n, "ms": time.Since(t0).Milliseconds(), "stopped": ctx.Err() != nil,
+		"outOfTime": errors.Is(context.Cause(ctx), context.DeadlineExceeded)})
 	return agentrun.WalkEvent{Type: "done", OK: &ok, Data: &data}
 }
 

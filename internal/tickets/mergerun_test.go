@@ -468,13 +468,18 @@ func TestMergeRunRoutes(t *testing.T) {
 	}
 }
 
-// On a server, the runs start with the ticket routes, refuse PRs the ledger does not record, and a
-// failed run kept beside the ledger shows in GET /api/asks.
+// On a server, the runs start with the ticket routes, read PRs through their PR reads, refuse PRs the
+// ledger does not record, and a failed run kept beside the ledger shows in GET /api/asks.
 func TestMergeRunOnServer(t *testing.T) {
 	t.Parallel()
 	e, _ := github.NewGitHubWriteEnv(t)
 	if mergeRunsOf(e.Srv) == nil {
 		t.Fatal("no merge runs on the server")
+	}
+	// its reads of each PR land in the cache the board's rows read (prRead), so a merge shows there
+	// before the ledger's next refresh
+	if g, ok := mergeRunsOf(e.Srv).gh.(prsMergeGitHub); !ok || g.p != TicketOpsOf(e.Srv).PRState() {
+		t.Errorf("the merge runs read GitHub through %T, not the ticket routes' PR reads", mergeRunsOf(e.Srv).gh)
 	}
 	rec := testkit.Call(t, e.Mux, "POST", "/api/tickets/merge", map[string]any{"key": "T-9", "order": []string{webPR}})
 	if rec.Code != http.StatusBadRequest {

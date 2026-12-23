@@ -349,6 +349,7 @@ test('a comment row leads with its first paragraph; a table reads as its cells, 
 test('threadCounts and threadsTip: the open comments, the outdated among them, the resolved', () => {
   const rows = [{ st: 'draft' }, { st: 'open' }, { st: 'old' }, { st: 'old' }, { st: 'ok' }];
   assert.deepStrictEqual(u.threadCounts(rows), { open: 4, outdated: 2, resolved: 1 });
-  const cases = [[rows, '4 open comments on this plan · 2 outdated'], [[{ st: 'open' }], '1 open comment on this plan'], [[], 'No open comments on this plan']];
+  // the outdated are among the open, and the words say so (Z6-30: "· 1 outdated" read as one more)
+  const cases = [[rows, '4 comments on this plan · 2 of them outdated'], [[{ st: 'open' }], '1 comment on this plan'], [[], 'No open comments on this plan']];
   for (const [r, want] of cases) assert.strictEqual(u.threadsTip(r), want);
 });

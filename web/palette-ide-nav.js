@@ -455,8 +455,8 @@
     run: ctx => CB.term.clear(ctx.terminal),
   });
   command({
-    id: 'term.kill', title: ctx => `Kill ${ctx.terminal}…`, subtitle: 'End the session and the programs running in it (asks first)', icon: 'terminal', keywords: ['terminal', 'session', 'end', 'stop'],
-    effect: 'dialog', when: ctx => !!ctx.terminal && has(CB.term, 'kill'), origins: ['terminal'], suggest: { terminal: 64 },
+    id: 'term.kill', title: ctx => `Kill ${ctx.terminal}`, subtitle: 'End the session and the programs running in it (5 s to undo)', icon: 'terminal', keywords: ['terminal', 'session', 'end', 'stop'],
+    effect: 'write', writes: ['terminal'], when: ctx => !!ctx.terminal && has(CB.term, 'kill'), origins: ['terminal'], suggest: { terminal: 64 },
     run: ctx => quiet(CB.term.kill(ctx.terminal)),
   });
 
@@ -959,7 +959,7 @@
       rows.push({ id: 'ta:resume', kind: 'action', title: 'Resume Claude', subtitle: 'Claude again in this session, on its conversation', effect: 'write', writes: ['terminal'], run: () => quiet(CB.term.resume(s.name)) });
       rows.push({ id: 'ta:restart', kind: 'action', title: 'Restart Claude', subtitle: 'Claude again in this session, in a new conversation', effect: 'write', writes: ['terminal'], run: () => quiet(CB.term.restart(s.name)) });
     }
-    if (has(CB.term, 'kill')) rows.push({ id: 'ta:kill', kind: 'action', title: 'Kill session…', subtitle: 'Ends it and the programs running in it (asks first)', effect: 'dialog', run: () => quiet(CB.term.kill(s.name)) });
+    if (has(CB.term, 'kill')) rows.push({ id: 'ta:kill', kind: 'action', title: 'Kill session', subtitle: 'Ends it and the programs running in it (5 s to undo)', effect: 'write', writes: ['terminal'], run: () => quiet(CB.term.kill(s.name)) });
     rows.push({ id: 'ta:copy', kind: 'action', title: 'Copy name', subtitle: s.name, run: () => copy(s.name, 'session name') });
     return rows;
   }

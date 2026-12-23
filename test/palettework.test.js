@@ -210,11 +210,11 @@ test('a ticket\'s actions: its card\'s menu with the Board\'s writes, Move to\'s
   prs[0].alt.run();
   assert.deepStrictEqual(calls, [['window.open', PR, '_blank', 'noopener'], ['askSpace.openPR', PR]]);
   const prActs = prs[0].actions(EDITOR);
-  assert.deepStrictEqual(prActs.map(r => r.title), ['Open PR workspace…', 'Open on GitHub', 'Copy link', 'Get PR feedback', 'Ready for review…', 'Send PR feedback to the agent…', 'Ask the agent about acme/api#12…', 'Comment on the PR…'],
+  assert.deepStrictEqual(prActs.map(r => r.title), ['Open PR workspace…', 'Open on GitHub', 'Copy link', 'Get PR feedback', 'Ready for review', 'Send PR feedback to the agent…', 'Ask the agent about acme/api#12…', 'Comment on the PR…'],
     'in its workspace, the PRs tab\'s own');
   assert.deepStrictEqual(prs[0].actions(BOARD).map(r => r.title), ['Open PR workspace…', 'Open on GitHub', 'Copy link', 'Ask the agent about acme/api#12…', 'Comment on the PR…'], 'over the Board, not');
   calls.length = 0;
-  byTitle(prActs, 'Ready for review…').run();
+  byTitle(prActs, 'Ready for review').run();
   byTitle(prActs, 'Send PR feedback to the agent…').run();
   assert.deepStrictEqual(calls, [['rp.show', 'prs', 'api'], ['prs.ready', PR], ['prs.send']]);
 });
@@ -454,10 +454,10 @@ test('the recents come back as rows: a ticket while the Board has it, an issue a
   assert.strictEqual(recall({ kind: 'ticket', ref: 'PROJ-123' }), undefined);
 });
 
-test('the workspace\'s PR commands: Send PR Feedback and Ready for review… beside a workspace with PRs, the drafts its choices', () => {
+test('the workspace\'s PR commands: Send PR Feedback and Ready for review beside a workspace with PRs, the drafts its choices', () => {
   assert.ok(command('prs.send').when(EDITOR) && !command('prs.send').when(BOARD));
   const drafts = pal.row('prs.ready', EDITOR).choices(EDITOR);
-  assert.deepStrictEqual(drafts.map(r => [r.title, r.effect, r.subtitle]), [['api#12…', 'dialog', 'A draft']]);
+  assert.deepStrictEqual(drafts.map(r => [r.title, r.effect, r.subtitle]), [['api#12', 'write', 'A draft']]);
   drafts[0].run();
   assert.deepStrictEqual(calls, [['rp.show', 'prs', 'api'], ['prs.ready', PR]]);
   P.set(OFF);

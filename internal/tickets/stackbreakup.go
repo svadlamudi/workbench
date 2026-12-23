@@ -18,9 +18,11 @@ import (
 	"slices"
 	"strconv"
 	"strings"
+	"sync"
 	"time"
 	"unicode/utf8"
 
+	"github.com/svadlamudi/workbench/internal/activity"
 	"github.com/svadlamudi/workbench/internal/agentrun"
 	"github.com/svadlamudi/workbench/internal/askspace"
 	"github.com/svadlamudi/workbench/internal/fsx"
@@ -51,18 +53,20 @@ import (
 // removed and added lines (a change that can be cut all of them, others cut short, more counting the
 // rest); 404 {error, stale} for a file that cannot be split.
 //
-// POST /api/stacks/breakup/propose {ws, mode, count?, instructions?} starts a job that asks Claude
-// once, with read-only tools over a scratch folder of per-file patches and the workspace's repos, how
-// the changes split into pieces, and answers 202 {job}; 409 {error, job} names the one running for
-// the workspace already. GET /api/stacks/breakup/events?job= streams the job's events as the
+// POST /api/stacks/breakup/propose {ws, mode, count?, instructions?} starts a job of the activity
+// store (breakup.propose, stackbreakupjob.go) that asks Claude once, with read-only tools over a
+// scratch folder of per-file patches and the workspace's repos, how the changes split into pieces,
+// and answers 202 {job}: 200 {job, joined: true} is the one running for the workspace already, 400 a
+// bad request or a ws that is no workspace that breaks up, 409 one while its workspace is being made
+// into groups. GET /api/stacks/breakup/events?job=<its record's id> streams the job's events as the
 // walkthrough's do (agentrun.ServeEvents): a step event {name, text} as each step starts or learns more
 // (read: the changes read; fit: what the prompt shows; ask: Claude at work, its reads, status and text
 // as it writes; check: the answer checked), then done, {ok, data: {pieces: [{title, files, hunks?,
 // why}], note, warnings?}} or {ok: false, error}. Claude names changes by number, "2" or lines of one,
 // "3:1-8"; the check (breakupProposal.check) turns them into ids and parts as a request names them,
 // keeps every file and change in one piece, and puts the files the answer left out into a last piece;
-// warnings are those the proposal's dry run meets. POST /api/stacks/breakup/cancel {job} stops it. A
-// proposal only: nothing changes.
+// warnings are those the proposal's dry run meets. Stop is the store's (POST /api/activity/{id}/stop).
+// A proposal only: nothing changes.
 //
 // POST /api/stacks/breakup {ws, mode, dry?, pieces: [{title, slug?, files, hunks?: {path: [ref]}}]}
 // makes the pieces: each the next group of <spaces_dir>/<KEY>-stack, a worktree for each repo it
@@ -80,10 +84,13 @@ import (
 // piece takes, stay in the workspace alone; the workspace itself is never touched. It is refused before
 // anything changes: 400 for a bad request, a file the changes lack, a change named twice or a cut that
 // does not fit; 404 for a workspace with no changes; 409 {stale} for a file whose changes are no
-// longer those named, 409 for a branch a repo has already or while a break-up of the workspace runs. A
-// step that fails undoes the pieces made so far (their worktrees and branches) and answers 502 {error,
-// notes}. Done, it answers {key, root, mode, groups: [{id, path, project, branch, repos, bases, files}],
-// notes, warnings: [{kind, path, groups, hunks, text}]}, discovery having made each group a workspace;
+// longer those named, 409 for a branch a repo has already or while a break-up of the workspace runs;
+// 502 {error, notes} for pieces whose trees cannot be built. Then it answers 202 {job}: the making is
+// a job of the activity store (breakup.create), a part and a count for each group. A step that fails
+// undoes the pieces made so far (their worktrees and branches): the job fails with its words and
+// notes. Stop is taken between groups: the groups made stay. Its result is {key, root, mode, groups:
+// [{id, path, project, branch, repos, bases, files}], notes, warnings: [{kind, path, groups, hunks,
+// text}], check}, discovery having made each group a workspace;
 // a warning names two separate groups that change a file at the same spot, so whichever merges second
 // conflicts. With dry, nothing is made: it answers the groups it would make and their warnings, dry.
 
@@ -120,23 +127,25 @@ func registerStackBreakup(s *serverpkg.Server, mux *http.ServeMux) {
 	if !s.TerminalsAllowed() {
 		return
 	}
-	b := &breakups{s: s, spaces: askspace.NewAskspaces(s), timeout: breakupProposeTimeout, jobs: newBreakupJobs(breakupJobKeep)}
-	s.OnStop(b.jobs.stop)
+	b := &breakups{s: s, spaces: askspace.NewAskspaces(s), timeout: breakupProposeTimeout, walks: newBreakupWalks(breakupJobKeep), runner: activity.JobsOf(s)}
+	b.runner.Kind(breakupProposeJob, activity.JobKind{Stop: true, Again: b.proposeAgain, Holds: breakupHolds(true), Ended: b.walks.ended})
+	b.runner.Kind(breakupCreateJob, activity.JobKind{Stop: true, Again: b.createAgain, NoRetry: createNoRetry, Holds: breakupHolds(false)})
 	mux.HandleFunc("GET /api/stacks/breakup", b.handleChanges)
 	mux.HandleFunc("GET /api/stacks/breakup/patch", b.handlePatch)
 	mux.HandleFunc("POST /api/stacks/breakup/propose", b.spaces.Handle(b.handlePropose))
 	mux.HandleFunc("GET /api/stacks/breakup/events", b.spaces.Handle(b.handleEvents))
-	mux.HandleFunc("POST /api/stacks/breakup/cancel", b.spaces.Handle(b.handleCancel))
 	mux.HandleFunc("POST /api/stacks/breakup", b.spaces.Handle(b.handleBreakup))
 }
 
 // breakups breaks a server's workspaces up; spaces runs their git and claims a workspace for one
-// break-up at a time, jobs runs a workspace's proposal, one at a time.
+// break-up at a time; runner runs the proposals and the makings as jobs, walks keeps a proposal's
+// events.
 type breakups struct {
 	s       *serverpkg.Server
 	spaces  *askspace.Askspaces
 	timeout time.Duration // of a proposal
-	jobs    *breakupJobs
+	walks   *breakupWalks
+	runner  *activity.Jobs
 }
 
 // breakupFile is a changed file: <repo>/<path in the repo>, its repo, its status (A, M, D or T, a
@@ -246,7 +255,7 @@ type breakupWarning struct {
 type breakupRefused struct {
 	Error      string   `json:"error"`
 	Collisions []string `json:"collisions,omitempty"`
-	Job        string   `json:"job,omitempty"`   // the proposal running already
+	Job        string   `json:"job,omitempty"`   // the build check running already (stackcheck.go)
 	Stale      []string `json:"stale,omitempty"` // files whose changes are not the ones named any more
 }
 
@@ -377,14 +386,27 @@ func (b *breakups) handlePropose(w http.ResponseWriter, r *http.Request) {
 		httpx.WriteJSONCode(w, http.StatusServiceUnavailable, breakupRefused{Error: "the agent routes are off: no Claude to propose pieces with"})
 		return
 	}
-	j, running := b.jobs.start(filepath.Clean(in.WS), func(ctx context.Context, j *agentrun.WalkJob) agentrun.WalkEvent {
-		return b.propose(ctx, j, a, in.WS, mode, in.Count, instructions)
-	})
-	if running != nil {
-		httpx.WriteJSONCode(w, http.StatusConflict, breakupRefused{Error: "pieces are being proposed for this workspace already", Job: running.ID})
+	ws := filepath.Clean(in.WS)
+	_, key, code, err := b.where(ws)
+	if err != nil {
+		httpx.WriteJSONCode(w, code, breakupRefused{Error: err.Error()})
 		return
 	}
-	httpx.WriteJSONCode(w, http.StatusAccepted, map[string]string{"job": j.ID})
+	rec, joined, err := b.runner.Start(proposeSpec(ws, key, breakupAsk{Mode: mode, Count: in.Count, Instructions: instructions}), b.proposeRun(a, ws, breakupAsk{Mode: mode, Count: in.Count, Instructions: instructions}))
+	writeStarted(w, rec, joined, err)
+}
+
+// writeStarted answers a job's start: 202 {job}, 200 {job, joined: true} for the one it joined, 409
+// {error} for one the runner refuses.
+func writeStarted(w http.ResponseWriter, rec activity.Record, joined bool, err error) {
+	switch {
+	case err != nil:
+		httpx.WriteJSONCode(w, http.StatusConflict, breakupRefused{Error: err.Error()})
+	case joined:
+		httpx.WriteJSONCode(w, http.StatusOK, map[string]any{"job": rec, "joined": true})
+	default:
+		httpx.WriteJSONCode(w, http.StatusAccepted, map[string]any{"job": rec})
+	}
 }
 
 func (b *breakups) handleBreakup(w http.ResponseWriter, r *http.Request) {
@@ -393,55 +415,15 @@ func (b *breakups) handleBreakup(w http.ResponseWriter, r *http.Request) {
 		httpx.WriteJSONCode(w, http.StatusBadRequest, breakupRefused{Error: err.Error()})
 		return
 	}
-	mode, err := breakupMode(in.Mode)
-	if err != nil {
-		httpx.WriteJSONCode(w, http.StatusBadRequest, breakupRefused{Error: err.Error()})
+	m, no := b.ready(context.WithoutCancel(r.Context()), in)
+	if no != nil {
+		httpx.WriteJSONCode(w, no.code, no.body)
 		return
 	}
-	ctx := context.WithoutCancel(r.Context())
-	ws := filepath.Clean(in.WS)
-	if !in.Dry {
-		if !b.spaces.Claim("stack-breakup\x00" + ws) {
-			httpx.WriteJSONCode(w, http.StatusConflict, breakupRefused{Error: "this workspace is being broken up already"})
-			return
-		}
-		defer b.spaces.Release("stack-breakup\x00" + ws)
-	}
-	sp, code, err := b.read(ctx, in.WS)
-	if err != nil {
-		httpx.WriteJSONCode(w, code, breakupRefused{Error: err.Error()})
-		return
-	}
-	plan, err := sp.plan(mode, in.Pieces)
-	var stale *breakupStale
-	switch {
-	case errors.As(err, &stale):
-		httpx.WriteJSONCode(w, http.StatusConflict, breakupRefused{Error: err.Error(), Stale: stale.paths})
-		return
-	case err != nil:
-		httpx.WriteJSONCode(w, http.StatusBadRequest, breakupRefused{Error: err.Error()})
-		return
-	}
-	if collisions := b.collisions(ctx, plan); len(collisions) > 0 {
-		httpx.WriteJSONCode(w, http.StatusConflict, breakupRefused{Error: "a branch the pieces would make is there already: " + strings.Join(collisions, ", "), Collisions: collisions})
-		return
-	}
-	ans := breakupAnswer{Key: sp.key, Root: sp.root, Mode: mode, Groups: []breakupGroup{}, Notes: append([]string{}, sp.notes...)}
-	if left := plan.left; left > 0 {
-		ans.Notes = append(ans.Notes, fmt.Sprintf("%d changed %s in no piece %s in the workspace alone", left, textx.Plural(left, "file", "files"), textx.Plural(left, "stays", "stay")))
-	}
-	if kept := plan.kept; kept > 0 {
-		ans.Notes = append(ans.Notes, fmt.Sprintf("%d %s of files split in no piece %s in the workspace alone", kept, textx.Plural(kept, "change", "changes"), textx.Plural(kept, "stays", "stay")))
-	}
-	if err := b.build(ctx, plan); err != nil {
-		ans.Error = err.Error()
-		httpx.WriteJSONCode(w, http.StatusBadGateway, ans)
-		return
-	}
-	ans.Warnings = b.warnings(ctx, sp, plan)
 	if in.Dry {
+		ans := m.ans
 		ans.Dry = true
-		for _, piece := range plan.pieces {
+		for _, piece := range m.plan.pieces {
 			g := breakupGroup{ID: piece.id, Path: piece.path, Branch: piece.branch, Bases: map[string]string{}, Files: piece.count}
 			for _, src := range piece.repos {
 				g.Repos = append(g.Repos, src.repo)
@@ -452,38 +434,138 @@ func (b *breakups) handleBreakup(w http.ResponseWriter, r *http.Request) {
 		httpx.WriteJSON(w, ans)
 		return
 	}
-	if err := b.make(ctx, sp, plan, &ans); err != nil {
+	rec, _, err := b.runner.Start(createSpec(m, in), b.createRun(m))
+	if err != nil {
+		m.release()
+	}
+	writeStarted(w, rec, false, err)
+}
+
+// breakupNo is a create refused before anything is made: its status and answer.
+type breakupNo struct {
+	code int
+	body any
+}
+
+func (no *breakupNo) Error() string {
+	switch b := no.body.(type) {
+	case breakupRefused:
+		return b.Error
+	case breakupAnswer:
+		return b.Error
+	}
+	return http.StatusText(no.code)
+}
+
+// breakupMaking is a create checked and ready to make: the workspace read, its plan, its trees built,
+// the answer it starts from, and release, which lets the workspace's claim go once it ends.
+type breakupMaking struct {
+	sp      *breakupSpace
+	plan    *breakupPlan
+	ans     breakupAnswer
+	release func()
+}
+
+// ready runs a create's checks in the order they refuse it, claiming the workspace for it unless it is
+// dry: the mode, the workspace and its changes, the pieces, the branches they would make, their trees.
+func (b *breakups) ready(ctx context.Context, in breakupRequest) (*breakupMaking, *breakupNo) {
+	refuse := func(code int, err error) *breakupNo {
+		return &breakupNo{code: code, body: breakupRefused{Error: err.Error()}}
+	}
+	mode, err := breakupMode(in.Mode)
+	if err != nil {
+		return nil, refuse(http.StatusBadRequest, err)
+	}
+	release := func() {}
+	if !in.Dry {
+		var ok bool
+		if release, ok = b.claim(in.WS); !ok {
+			return nil, refuse(http.StatusConflict, errBreakupClaimed)
+		}
+	}
+	m, no := b.check(ctx, in.WS, mode, in.Pieces)
+	if no != nil {
+		release()
+		return nil, no
+	}
+	m.release = release
+	return m, nil
+}
+
+var errBreakupClaimed = errors.New("this workspace is being broken up already")
+
+// claim claims ws for a making, false while another making has it; release lets it go, once.
+func (b *breakups) claim(ws string) (release func(), ok bool) {
+	claim := "stack-breakup\x00" + filepath.Clean(ws)
+	if !b.spaces.Claim(claim) {
+		return nil, false
+	}
+	return sync.OnceFunc(func() { b.spaces.Release(claim) }), true
+}
+
+func (b *breakups) check(ctx context.Context, ws, mode string, pieces []breakupPieceIn) (*breakupMaking, *breakupNo) {
+	sp, code, err := b.read(ctx, ws)
+	if err != nil {
+		return nil, &breakupNo{code: code, body: breakupRefused{Error: err.Error()}}
+	}
+	plan, err := sp.plan(mode, pieces)
+	var stale *breakupStale
+	switch {
+	case errors.As(err, &stale):
+		return nil, &breakupNo{code: http.StatusConflict, body: breakupRefused{Error: err.Error(), Stale: stale.paths}}
+	case err != nil:
+		return nil, &breakupNo{code: http.StatusBadRequest, body: breakupRefused{Error: err.Error()}}
+	}
+	if collisions := b.collisions(ctx, plan); len(collisions) > 0 {
+		return nil, &breakupNo{code: http.StatusConflict, body: breakupRefused{Error: "a branch the pieces would make is there already: " + strings.Join(collisions, ", "), Collisions: collisions}}
+	}
+	ans := breakupAnswer{Key: sp.key, Root: sp.root, Mode: mode, Groups: []breakupGroup{}, Notes: append([]string{}, sp.notes...)}
+	if left := plan.left; left > 0 {
+		ans.Notes = append(ans.Notes, fmt.Sprintf("%d changed %s in no piece %s in the workspace alone", left, textx.Plural(left, "file", "files"), textx.Plural(left, "stays", "stay")))
+	}
+	if kept := plan.kept; kept > 0 {
+		ans.Notes = append(ans.Notes, fmt.Sprintf("%d %s of files split in no piece %s in the workspace alone", kept, textx.Plural(kept, "change", "changes"), textx.Plural(kept, "stays", "stay")))
+	}
+	if err := b.build(ctx, plan); err != nil {
 		ans.Error = err.Error()
-		httpx.WriteJSONCode(w, http.StatusBadGateway, ans)
-		return
+		return nil, &breakupNo{code: http.StatusBadGateway, body: ans}
 	}
-	b.s.Discover()
-	for i := range ans.Groups {
-		ans.Groups[i].Project = b.spaces.ProjectOf(ans.Groups[i].Path)
-	}
-	httpx.WriteJSON(w, stackCheckAfterBreakup(b.s, ans))
+	ans.Warnings = b.warnings(ctx, sp, plan)
+	return &breakupMaking{sp: sp, plan: plan, ans: ans}, nil
 }
 
 // ---- reading the workspace ----
 
+// where checks that ws is a workspace that breaks up, a folder of spaces_dir holding worktrees and
+// no stack's group, without reading it: its spaces_dir and key; 400 for one that is not, 502 for a
+// spaces_dir that is no folder.
+func (b *breakups) where(ws string) (spaces, key string, code int, err error) {
+	spaces = filepath.Clean(b.s.Cfg.EffectiveSpacesDir())
+	if !filepath.IsAbs(spaces) || !fsx.IsDir(spaces) {
+		return "", "", http.StatusBadGateway, fmt.Errorf("spaces_dir %s is not a directory", spaces)
+	}
+	if !filepath.IsAbs(ws) || len(ws) > github.ReviewMaxPath || textx.HasControlChar(ws) {
+		return "", "", http.StatusBadRequest, errors.New("ws must be a workspace's absolute path")
+	}
+	ws = filepath.Clean(ws)
+	key = filepath.Base(ws)
+	if _, ok := ledger.StackOf(spaces, ws); ok {
+		return "", "", http.StatusBadRequest, errors.New("a group of a stack is broken up no further: break up the ticket's own space, or split the group off first")
+	}
+	if filepath.Dir(ws) != spaces || !fsx.IsDir(ws) || !ledger.StackKeyName(key) || strings.HasSuffix(key, ledger.StackSuffix) || !git.AskspaceBranchRe.MatchString(key) {
+		return "", "", http.StatusBadRequest, fmt.Errorf("%s is no workspace in %s", ws, spaces)
+	}
+	return spaces, key, 0, nil
+}
+
 // read checks ws and reads its repos' changes: 400 for a path that is no folder of spaces_dir, a
 // stack's or a group's; 404 for a workspace without changes.
 func (b *breakups) read(ctx context.Context, ws string) (*breakupSpace, int, error) {
-	spaces := filepath.Clean(b.s.Cfg.EffectiveSpacesDir())
-	if !filepath.IsAbs(spaces) || !fsx.IsDir(spaces) {
-		return nil, http.StatusBadGateway, fmt.Errorf("spaces_dir %s is not a directory", spaces)
-	}
-	if !filepath.IsAbs(ws) || len(ws) > github.ReviewMaxPath || textx.HasControlChar(ws) {
-		return nil, http.StatusBadRequest, errors.New("ws must be a workspace's absolute path")
+	spaces, key, code, err := b.where(ws)
+	if err != nil {
+		return nil, code, err
 	}
 	ws = filepath.Clean(ws)
-	key := filepath.Base(ws)
-	if _, ok := ledger.StackOf(spaces, ws); ok {
-		return nil, http.StatusBadRequest, errors.New("a group of a stack is broken up no further: break up the ticket's own space, or split the group off first")
-	}
-	if filepath.Dir(ws) != spaces || !fsx.IsDir(ws) || !ledger.StackKeyName(key) || strings.HasSuffix(key, ledger.StackSuffix) || !git.AskspaceBranchRe.MatchString(key) {
-		return nil, http.StatusBadRequest, fmt.Errorf("%s is no workspace in %s", ws, spaces)
-	}
 	sp := &breakupSpace{spaces: spaces, ws: ws, key: key, root: filepath.Join(spaces, key+ledger.StackSuffix)}
 	repos := ledger.StackRepos(ws)
 	if len(repos) == 0 {
@@ -1075,14 +1157,15 @@ func (b *breakups) collisions(ctx context.Context, plan *breakupPlan) []string {
 // breakupMade is a worktree a break-up made, which it undoes when a later step fails.
 type breakupMade struct{ dir, worktree, branch string }
 
-// make makes the plan's pieces in order, filling ans in; the first step that fails undoes every
-// worktree and branch made, and the folders, and is the error.
-func (b *breakups) make(ctx context.Context, sp *breakupSpace, plan *breakupPlan, ans *breakupAnswer) (err error) {
+// make makes the plan's pieces in order, filling ans in, telling steps as each starts and is made; the
+// first step that fails undoes every worktree and branch made, and the folders, and is the error. A
+// piece that steps does not let start stops it there, errBreakupStopped: what it made stays.
+func (b *breakups) make(ctx context.Context, sp *breakupSpace, plan *breakupPlan, ans *breakupAnswer, steps breakupSteps) (err error) {
 	rootMade := !fsx.IsDir(sp.root)
 	var made []breakupMade
 	var folders []string
 	defer func() {
-		if err == nil {
+		if err == nil || errors.Is(err, errBreakupStopped) {
 			return
 		}
 		ans.Groups = []breakupGroup{}
@@ -1093,7 +1176,10 @@ func (b *breakups) make(ctx context.Context, sp *breakupSpace, plan *breakupPlan
 		work = nil
 	}
 	sum, _ := os.ReadFile(filepath.Join(sp.ws, "go.work.sum"))
-	for _, piece := range plan.pieces {
+	for i, piece := range plan.pieces {
+		if !steps.next(i) {
+			return errBreakupStopped
+		}
 		if err := os.MkdirAll(piece.path, 0o755); err != nil {
 			return fmt.Errorf("cannot make %s: %w", piece.path, err)
 		}
@@ -1123,6 +1209,7 @@ func (b *breakups) make(ctx context.Context, sp *breakupSpace, plan *breakupPlan
 			}
 		}
 		ans.Groups = append(ans.Groups, g)
+		steps.made(i)
 	}
 	return nil
 }

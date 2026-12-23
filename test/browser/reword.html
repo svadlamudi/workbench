@@ -1,11 +1,14 @@
 <!doctype html>
 <html><head><meta charset="utf-8"><title>Workbench: Reword… of review comments, in a browser</title>
-<!-- The browser tests of Reword… (run.mjs runs it in headless Chrome): web/review.js and
-     reviewutil.js as they are, with what app.js and editor.js give them (window.CB, S, toast,
+<!-- The browser tests of Reword… and of a draft's Delete (run.mjs runs it in headless Chrome):
+     web/review.js, reviewutil.js and commentsutil.js (with icons.js, as the app draws a draft's card) as they are, with what app.js and editor.js give them (window.CB, S, toast,
      #modalBack), a review tab's thread drawn as the tab draws it (#thread: the cards of CB.reviews.cardOf
      with the workspace, drawn again on cb:reviews and cb:reword, their buttons running CB.reviews.act),
-     and the review routes answered by fetch from REVIEW, the reword route as each case says
-     (REWORDS). rewordcases.js writes its findings as JSON into #out. -->
+     and the review routes answered by fetch from REVIEW, the reword route starting a job of the
+     activity store's stand-in (jobsrvstub.js, read by web/activity.js as the app reads the store)
+     that ends as each case says (REWORDS), the accept route saving the proposals of the records, and
+     CB.notify's hold kept in HOLDS for each case to send or take back. rewordcases.js writes its
+     findings as JSON into #out. -->
 <link rel="stylesheet" href="../../web/app.css">
 <link rel="stylesheet" href="../../web/shell.css">
 <link rel="stylesheet" href="../../web/review.css">
@@ -15,6 +18,7 @@
 <div id="thread" class="cb-rv-thread" style="position: static"></div>
 <div id="menu" class="hidden"></div><div id="modalBack" class="modal-back hidden"></div>
 <pre id="out">pending</pre>
+<script src="jobsrvstub.js"></script>
 <script>
 'use strict';
 // ERRORS are the page's uncaught errors, which rewordcases.js reports as a failure
@@ -29,10 +33,9 @@ window.CB = {
   emit(n, d) { document.dispatchEvent(new CustomEvent('cb:' + n, { detail: d })); },
   on(n, fn) { const h = e => fn(e.detail); document.addEventListener('cb:' + n, h); return () => document.removeEventListener('cb:' + n, h); },
   chords: [], help: [],
-  confirm: () => Promise.resolve(true),
-  toast: (m, o = {}) => { let done; const t = { m, ...o, closed: new Promise(r => { done = r; }) }; t.close = () => done('closed'); FAILS.push(t); return t; },
+  confirm: o => { CONFIRMS.push(o); return Promise.resolve(true); },
 };
-window.FAILS = []; // CB.toast's toasts: {m, tone, actions, close}
+window.CONFIRMS = []; // what CB.confirm asked
 const WS = '/ws/review-abc-12';
 window.S = { pid: 'p1', projects: [{ id: 'p1', path: WS, name: 'review-abc-12' }] };
 window.TOASTS = [];
@@ -48,33 +51,86 @@ window.REVIEW = { workspace: WS, key: 'ABC-12', round: 1, rounds: [], edited: []
   draft('s1', 50, 'Sent already.', { status: 'submitted', round: 1 }),
 ] };
 window.CALLS = [];
-// REWORDS answers the reword route: each call takes the next answer, {text}, {status, error}, or
-// 'wait' to answer only once RELEASE(text) is called (or the call is cancelled)
+// REWORDS says how each rewording's job ends, the next answer for each start or Retry: {text} done
+// with those words proposed, {fail} failed with that reason, 'wait' only once RELEASE(text) is called
+// (or it is stopped); {status, error} refuses the start itself; early ends it before its start is
+// answered. STOPS are the jobs stopped.
 window.REWORDS = [];
 window.WAITING = [];
+window.STOPS = [];
+window.REWORD_IDS = []; // the rewordings' job ids, oldest first
+// FROM is the draft's words each rewording read as its run began, by job (rewordjob.go's From)
+const FROM = new Map();
+const readDraft = (id, b) => FROM.set(id, (REVIEW.comments.find(c => c.id === b.id) || {}).body || '');
 window.RELEASE = text => { const w = WAITING.shift(); if (w) w(text); };
 const json = (status, body) => new Response(JSON.stringify(body), { status, headers: { 'Content-Type': 'application/json' } });
+// a job's end is read at once, as a change in the app is (no wait on the poll)
+const reread = () => { if (CB.activity) CB.activity.refresh(); };
+function rewordEnd(id, b, a) {
+  const label = b.label || '';
+  if (a === 'wait') { WAITING.push(text => { if (JOBSRV.rec(id) && JOBSRV.rec(id).state === 'running') rewordEnd(id, b, { text }); }); return; }
+  if (a.fail) JOBSRV.end(id, { state: 'failed', text: 'Not reworded: ' + a.fail, also: label });
+  else JOBSRV.end(id, { text: 'Reworded a draft on x.go:12', also: label, result: { workspace: b.workspace, id: b.id, label, from: FROM.get(id), text: a.text } });
+  reread();
+}
+// accept saves each draft's newest proposal that still fits it, and forgets its record
+function rewordAccept(b) {
+  const out = { workspace: b.workspace, saved: [], stale: [], none: [] };
+  for (const id of b.ids) {
+    const r = REWORD_IDS.map(JOBSRV.rec).filter(x => x && x.state === 'done' && x.job.result && x.job.result.id === id).at(-1), c = REVIEW.comments.find(x => x.id === id);
+    if (!r) { out.none.push(id); continue; }
+    if (!c || c.body !== r.job.result.from) { out.stale.push(id); continue; }
+    REVIEW = { ...REVIEW, comments: REVIEW.comments.map(x => (x.id === id ? { ...x, body: r.job.result.text, updated: new Date().toISOString() } : x)) };
+    JOBSRV.activity('/api/activity/forget', { method: 'POST', body: JSON.stringify({ ids: [r.id] }) });
+    out.saved.push(id);
+  }
+  return out;
+}
 window.fetch = async (url, opts = {}) => {
   const path = String(url).replace(/^\/api\//, '').replace(/\?.*$/, ''), body = opts.body ? JSON.parse(opts.body) : null;
+  if (path.startsWith('activity')) {
+    const res = await JOBSRV.activity(String(url), opts), m = /^activity\/([^/]+)\/(retry|stop)$/.exec(path);
+    if (m && res.ok && m[2] === 'stop') { STOPS.push(m[1]); JOBSRV.end(m[1], { state: 'stopped', text: 'Stopped' }); }
+    if (m && res.ok && m[2] === 'retry') { const r = JOBSRV.rec(m[1]), b = JOBSRV.posts.findLast(x => x.id === r.place.ref.split('#')[1]); CALLS.push({ path: 'retry', body: { id: m[1] } }); readDraft(m[1], b); rewordEnd(m[1], b, REWORDS.shift() || { text: 'Reworded.' }); }
+    return res;
+  }
   CALLS.push({ path, body, signal: opts.signal || null });
   if (path === 'reviews') return json(200, REVIEW);
   if (path === 'reviews/comments/update') {
     REVIEW = { ...REVIEW, comments: REVIEW.comments.map(c => (c.id === body.id ? { ...c, body: body.body ?? c.body, updated: new Date().toISOString() } : c)) };
     return json(200, REVIEW.comments.find(c => c.id === body.id));
   }
+  // a draft deleted, and written again by its Undo (a new draft with its fields)
+  if (path === 'reviews/comments/delete') { REVIEW = { ...REVIEW, comments: REVIEW.comments.filter(c => c.id !== body.id) }; return json(200, { ok: true }); }
+  if (path === 'reviews/comments') {
+    const c = { id: 'n' + (REVIEW.comments.length + 1), status: 'draft', round: 0, created: at, updated: at, ...body };
+    delete c.workspace;
+    REVIEW = { ...REVIEW, comments: [...REVIEW.comments, c] };
+    return json(200, c);
+  }
   if (path === 'reviews/comments/reword') {
     const a = REWORDS.shift() || { text: 'Reworded.' };
-    if (a === 'wait') {
-      const text = await new Promise((resolve, reject) => {
-        WAITING.push(resolve);
-        if (opts.signal) opts.signal.addEventListener('abort', () => reject(new DOMException('The operation was aborted.', 'AbortError')));
-      });
-      return json(200, { text });
-    }
-    return a.status ? json(a.status, { error: a.error }) : json(200, a);
+    if (a.status) return json(a.status, { error: a.error });
+    const ref = `${body.workspace}#${body.id}`;
+    const res = JOBSRV.start(body, { name: 'review.reword', key: 'ABC-12', text: 'Rewording a draft on x.go:12', place: { view: 'comment', ref }, join: ref, stop: true });
+    const d = await res.clone().json();
+    if (res.status === 202) REWORD_IDS.push(d.job.id), readDraft(d.job.id, body);
+    // early: the job ends, and the page reads that, before its start is answered
+    if (res.status === 202 && a.early) { rewordEnd(d.job.id, body, a); await CB.activity.refresh(); } else if (res.status === 202) setTimeout(() => rewordEnd(d.job.id, body, a), 0);
+    return res;
   }
+  if (path === 'reviews/comments/reword/accept') return json(200, rewordAccept(body));
   return json(404, { error: 'no route ' + path });
 };
+</script>
+<script src="notifystub.js"></script>
+<script>
+// CB.notify.hold as the reword cases drive it (Accept all, bg-work round 8): a hold waits in HOLDS
+// until go() sends its commit (the server running it at once) or undo() takes it back
+window.HOLDS = [];
+CB.notify.hold = o => new Promise(resolve => HOLDS.push({ ...o,
+  go: async () => { const res = await fetch(o.commit.url, { method: o.commit.method, body: JSON.stringify(o.commit.body) }); const body = await res.json(); resolve({ state: res.ok ? 'done' : 'failed', answer: { status: res.status, body } }); },
+  undo: () => resolve({ state: 'undone', answer: null }) }));
 </script>
 <!-- The profile, as every page of the browser tests sets it (web/profile.js and the example's) -->
 <script src="../../web/motionutil.js"></script>
@@ -90,9 +146,14 @@ function read(rel) {
 wbprofile.set(JSON.parse(read('../fixtures/profile.json')));
 document.documentElement.dataset.profile = 'fixture';
 </script>
+<!-- the activity store's client, as the app runs it (CB.activity), over jobsrvstub.js -->
+<script src="../../web/activityutil.js"></script>
+<script src="../../web/activity.js"></script>
 <script src="../../web/editorutil.js"></script>
 <script src="../../web/reviewutil.js"></script>
 <script src="../../web/paneutil.js"></script>
+<script src="../../web/icons.js"></script>
+<script src="../../web/commentsutil.js"></script>
 <script src="../../web/review.js"></script>
 <!-- the modal system, as the app runs it: it adopts the Reword dialog as it lands (modal.js KINDS) -->
 <script src="../../web/modalutil.js"></script>

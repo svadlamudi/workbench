@@ -763,9 +763,8 @@ const reviewboardutil = (() => {
   const addHolding = answer => new Set(addsOf(answer).flatMap(a => liveCards(a).flatMap(({ c }) => list(c.prs).map(p => normURL(p && p.url)))));
 
   // addRuns reports whether an add still has a step to run: its worker, its Slack read, a card read
-  // or started. addBusy is whether any does, so that the board reads them again soon.
+  // or started.
   const addRuns = a => !!a && (!!a.busy || (!!a.slack && a.slack.state === 'reading') || list(a.cards).some(c => c && (c.state === 'reading' || c.state === 'starting')));
-  const addBusy = answer => addsOf(answer).some(addRuns);
 
   const plural = (n, word) => `${n} ${n === 1 ? word : word + 's'}`;
   const cardName = c => upper(c.key) || str(c.title) || prNameOf(list(c.prs)[0] && c.prs[0].url);
@@ -815,18 +814,6 @@ const reviewboardutil = (() => {
     return { key, id: a.id, kind: failed.length ? 'failed' : 'done', text, start: !!a.start, started, failed };
   }
 
-  // addNews are what the page has not said yet of the adds (said, the keys it said): each add that
-  // ended (addEnd, kind end), and each Slack thread whose looking reaction could not go on (react).
-  function addNews(answer, said) {
-    const out = [], had = new Set(said || []);
-    for (const a of addsOf(answer)) {
-      const sl = a.slack, end = addEnd(a);
-      if (sl && sl.react && sl.react !== 'added') out.push({ key: `${a.id}:react`, kind: 'react', id: a.id, text: `The cards are on the board, but ${sl.react}` });
-      if (end) out.push({ ...end, end: end.kind, kind: 'end' });
-    }
-    return out.filter(n => !had.has(n.key));
-  }
-
   // addError words why an add's card stopped, plainly: a start's failure as startError says it.
   function addError(c) {
     const e = str(c && c.error);
@@ -864,7 +851,7 @@ const reviewboardutil = (() => {
     trackedOf, track, untrack, trackState, removal, restore, pruneTracked, mergedText, openRequest, spaceTip, linksText,
     reviewed, pasteOf, pastesOf, pastedOf, addPaste, unpaste, prunePasted, pasteMark, slackLinkOf,
     MERGED_REFUSAL, dropRule, place, unplace, placedOf, placedLane, prunePlaced, startRequest, startError, slackFailure, prFacts, ntKeyOf,
-    addRows, addStubs, addOf, addSlacks, addFolds, addHolding, addRuns, addBusy, addParts, addLine, addEnd, addNews, addError, addAsk, prNameOf,
+    addRows, addStubs, addOf, addSlacks, addFolds, addHolding, addRuns, addParts, addLine, addEnd, addError, addAsk, prNameOf,
     doneWhy, cleanupCandidates, cleanupLabel, CLEANUP_WHAT, CLEANUP_GOES, CLEANUP_KEEPS, cleanupWhy, cleanupPlan, cleanupOutcome, CLEANUP_LOST, cleanupSummary,
   };
 })();

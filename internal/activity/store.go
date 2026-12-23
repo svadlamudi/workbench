@@ -204,6 +204,8 @@ type Activity struct {
 	onLoad  map[string]LoadHook
 	onRetry map[string]Hook
 	onStop  map[string]Hook
+	sources map[string]*Publisher // by job.name (publish.go)
+	owners  map[string]string     // job.name -> who makes its records: a source or the runner (claimJobName)
 	recs    []*entry
 	rev     int64
 	ceil    int64 // the rev the file says the next start begins at, at least
@@ -213,6 +215,7 @@ type Activity struct {
 type entry struct {
 	R    Record   `json:"record"`
 	Kept *Request `json:"kept,omitempty"`
+	Src  string   `json:"src,omitempty"` // a published job's source and ref (publish.go)
 }
 
 // saved is activity.json: the records, and the rev the next start begins at, at least (revAhead
@@ -228,7 +231,7 @@ const revAhead = 1000
 
 // New makes a store; Start loads it.
 func New(o Options) *Activity {
-	return &Activity{o: o, onLoad: map[string]LoadHook{}, onRetry: map[string]Hook{}, onStop: map[string]Hook{}}
+	return &Activity{o: o, onLoad: map[string]LoadHook{}, onRetry: map[string]Hook{}, onStop: map[string]Hook{}, sources: map[string]*Publisher{}, owners: map[string]string{}}
 }
 
 // Now is the store's clock.
@@ -286,6 +289,9 @@ func (a *Activity) Start() error {
 	now := a.Now().UnixMilli()
 	a.recs = slices.DeleteFunc(kept.List, func(e *entry) bool {
 		f := a.onLoad[e.R.Kind]
+		if e.Src != "" {
+			f = a.restartedLocked
+		}
 		if e.R.ID == "" {
 			return true
 		}
@@ -390,9 +396,17 @@ func (a *Activity) findLocked(id string) *entry {
 }
 
 // Add keeps a new record, with its kept request if it has one, and gives it its id and times.
-func (a *Activity) Add(r Record, kept *Request) Record {
+func (a *Activity) Add(r Record, kept *Request) Record { return a.add(r, kept, "") }
+
+// add is Add, of a published job's record when src names its source and ref.
+func (a *Activity) add(r Record, kept *Request, src string) Record {
 	a.mu.Lock()
 	defer a.mu.Unlock()
+	return a.addLocked(r, kept, src)
+}
+
+// addLocked is add, under the store's lock.
+func (a *Activity) addLocked(r Record, kept *Request, src string) Record {
 	now := a.Now()
 	a.seq++
 	r.ID = "a" + strconv.FormatInt(now.UnixNano(), 36) + strconv.FormatInt(a.seq, 36)
@@ -400,7 +414,7 @@ func (a *Activity) Add(r Record, kept *Request) Record {
 	if ended(r.State) && r.Ended == 0 {
 		r.Ended = r.At
 	}
-	e := &entry{R: r.clone(), Kept: kept.clone()}
+	e := &entry{R: r.clone(), Kept: kept.clone(), Src: src}
 	dropUnused(e)
 	a.recs = append(a.recs, e)
 	a.rev++
@@ -441,6 +455,37 @@ func (a *Activity) Update(id string, f func(r *Record, kept **Request) (write bo
 		a.saveLocked()
 	}
 	return e.R.clone(), true
+}
+
+// updateIf changes a record under the store's lock when f says it changed it; otherwise nothing
+// moves, the rev and the record's times included. The file is written when its state or seen
+// changed; reaching an ended state sets Ended.
+func (a *Activity) updateIf(id string, f func(r *Record) (changed bool)) (Record, bool) {
+	a.mu.Lock()
+	defer a.mu.Unlock()
+	e := a.findLocked(id)
+	if e == nil {
+		return Record{}, false
+	}
+	return a.updateIfLocked(e, f), true
+}
+
+// updateIfLocked is updateIf of entry e, under the store's lock.
+func (a *Activity) updateIfLocked(e *entry, f func(r *Record) (changed bool)) Record {
+	state, seen := e.R.State, e.R.Seen
+	if !f(&e.R) {
+		return e.R.clone()
+	}
+	now := a.Now().UnixMilli()
+	e.R.Changed = now
+	if ended(e.R.State) && !ended(state) && e.R.Ended == 0 {
+		e.R.Ended = now
+	}
+	a.rev++
+	if dropUnused(e) || e.R.State != state || e.R.Seen != seen || a.rev >= a.ceil {
+		a.saveLocked()
+	}
+	return e.R.clone()
 }
 
 // Get is a record and its kept request.

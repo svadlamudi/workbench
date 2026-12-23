@@ -13,4 +13,5 @@
 /* ---- the task mark beside a task space's name on its workspace tab */
 .ws-tab .tw-mark { flex: none; padding: 0 4px; border: 1px solid color-mix(in srgb, var(--accent) 45%, transparent); border-radius: 3px; color: var(--accent); font: 500 var(--fs-2xs, 11px)/calc(14px * var(--k, 1)) var(--ui-font); }
 .ws-tab:not(.active):not(:hover) .tw-mark { color: var(--text-dim); border-color: var(--border-strong); }
-
+/* the task space's path in the plan's line: its words, breaking after a slash (<wbr>) or a slug's hyphen, never inside a word */
+.tw-plan .tw-path { overflow-wrap: normal; word-break: normal; }

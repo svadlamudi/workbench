@@ -376,6 +376,15 @@
       while (fit < 3 && cut()) { fit += 1; row.dataset.fit = String(fit); if (fit === 1) words(true); }
       tabs.forEach((t, i) => { if (fit && spans.length) t.setAttribute('aria-label', names[i]); else t.removeAttribute('aria-label'); });
     }
+    // a pane head's key with a compact form (paneutil.head keyShort) takes it rather than be cut, its
+    // whole words kept as its tooltip
+    for (const k of host.querySelectorAll('.tp-head .pa-keyt[data-s]')) {
+      if (!k.getClientRects().length) continue;
+      if (k.dataset.l == null) k.dataset.l = k.textContent;
+      if (k.textContent !== k.dataset.l) k.textContent = k.dataset.l;
+      k.removeAttribute('title');
+      if (k.scrollWidth > k.clientWidth + 1) { k.textContent = k.dataset.s; k.title = k.dataset.l; }
+    }
   }
   // counts eases the counts of host's tabs and section heads (MO-panes-1): a pane draws them anew,
   // so each is known by its place (the tab's id, the head's label) and, where its number changed, it
@@ -526,10 +535,12 @@
   function tabsFit(host) {
     if (!host) return;
     counts(host);
-    let mo = null;
-    // the words fitTabs puts back are its own changes, not a new drawing to read again
-    const run = () => { if (host.isConnected) fitTabs(host); if (mo) mo.takeRecords(); };
+    let mo = null, keys = null;
+    // the words fitTabs puts back are its own changes, not a new drawing to read again; a head's key is
+    // watched itself, as what squeezes it (the head's state word, its age) leaves the pane's width as it was
+    const run = () => { if (host.isConnected) fitTabs(host); if (mo) mo.takeRecords(); if (keys) for (const k of host.querySelectorAll('.tp-head .pa-keyt[data-s]')) keys.observe(k); };
     const read = framed(run);
+    if (typeof ResizeObserver === 'function') keys = new ResizeObserver(read);
     if (typeof MutationObserver === 'function') { mo = new MutationObserver(read); mo.observe(host, { childList: true, subtree: true }); }
     if (typeof ResizeObserver === 'function') new ResizeObserver(read).observe(host);
     addEventListener('resize', read);
@@ -594,15 +605,18 @@
   // starts it and repaints at each stage of paneutil.WAIT (the skeleton, "Still loading…", Try
   // again), and at the skeleton asks whether the server is there at all (CB.reach.check); a later
   // call answers the same record, so a repaint may call it freely. answered(key) stops it, on any
-  // answer (ok, error or out of reach). A view sets no timer of its own for this.
+  // answer (ok, error or out of reach). A view sets no timer of its own for this. waited never reads
+  // less than the stage whose timer fired: Chrome may fire a 300 ms timer with Date.now 299 ms on,
+  // which would paint the skeleton's stage as the quiet one and show nothing until "Still loading…".
   const waits = new Map();
   function waiting(key, repaint) {
     let w = waits.get(key);
     if (w) { w.repaint = repaint || w.repaint; return w; }
     const since = Date.now();
-    w = { since, waited: () => Date.now() - since, repaint, timers: [] };
+    w = { since, reached: 0, waited: () => Math.max(Date.now() - since, w.reached), repaint, timers: [] };
     w.timers = Object.values(U.WAIT).map(ms => setTimeout(() => {
       if (waits.get(key) !== w) return;
+      w.reached = ms;
       if (ms === U.WAIT.skeleton && CB.reach && CB.reach.check) CB.reach.check();
       if (typeof w.repaint === 'function') w.repaint();
     }, ms));

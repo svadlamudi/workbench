@@ -3,13 +3,18 @@
 // changes into groups of its stack (the code says pieces for the groups being planned) (<spaces>/<KEY>-stack/G<n>, stacks.js): the changed files (GET /api/stacks/breakup, all of
 // them against the default base, committed or not), a choice of Stacked (each piece branched off the
 // one before it) or Separate (each off its repo's base), and Suggest groups, which asks Claude how to
-// split them, the user's words and a number of pieces passed along (POST /api/stacks/breakup/propose, a
-// job whose steps stream as the walkthrough's do: GET /api/stacks/breakup/events, read with wtutil's
+// split them, the user's words and a number of pieces passed along (POST /api/stacks/breakup/propose: a
+// job of the activity store, breakup.propose, bg-work round 2, whose steps stream as the walkthrough's
+// do while the dialog shows it: GET /api/stacks/breakup/events?job=<its record>, read with wtutil's
 // SSE helpers), its progress a one-line strip under the row that opens on its steps and the tail of
-// what Claude writes, with Stop (POST /api/stacks/breakup/cancel).
+// what Claude writes, with Stop (the job's, POST /api/activity/{id}/stop). Closing the dialog leaves it
+// going; opened again, from the same menu, its line in the Changes pane or the bell, the dialog follows
+// it, or takes its proposal while the record keeps it (24 h).
 // The pieces it proposes, or the ones made by hand, are edited in place: titles (each piece's commit
 // subject and branch), files and the changes of a file moved by selection (click, Shift+click for a
-// range, the keyboard) or by dragging, pieces added, removed and reordered: the list is breakuplist's. Create makes them (POST /api/stacks/breakup); the workspace itself stays
+// range, the keyboard) or by dragging, pieces added, removed and reordered: the list is breakuplist's. Create makes them (POST /api/stacks/breakup: a job,
+// breakup.create, the same dialog then showing its line, a part per group, as bg-work 3.1 has it: Run in
+// background, Stop, then Done or Open stack; nothing moves you by itself); the workspace itself stays
 // as it is, and once made the Stacks tab shows the new groups. CB.breakup opens it for the palette,
 // the Changes view's More menu, the stack chip's menu and the Stacks tab. The pure helpers are
 // breakuputil's.
@@ -26,6 +31,11 @@
   // the steps of a suggestion, as the job's step events name them, and their words before it says more
   const STEPS = [['read', 'Reading the changes'], ['fit', 'What Claude gets'], ['ask', 'Asking Claude'], ['check', 'Checking the answer']];
   const TAIL_LINES = 8, ANSWER_KEEP = 256 << 10, GIVE_UP = 5;
+  const PROPOSE_JOB = 'breakup.propose', CREATE_JOB = 'breakup.create';
+  const A = () => (window.CB && CB.activity) || null;
+  const runs = r => !!r && ['queued', 'running', 'waiting'].includes(r.state);
+  // proposalOf is the newest suggestion of the workspace at ws, as the activity store keeps it
+  const proposalOf = ws => (A() ? A().of({ name: PROPOSE_JOB }).filter(r => r.place && r.place.ref === ws).sort((x, y) => (y.at || 0) - (x.at || 0))[0] || null : null);
 
   const has = (o, f) => !!o && typeof o[f] === 'function';
   const h = v => esc(String(v == null ? '' : v));
@@ -53,6 +63,10 @@
     return w && w.path && !w.stack && takes(w.path) ? w.path : '';
   }
 
+  // subs are the changes' lines (the dialog's context line) of the makings started in this tab, by job
+  // id, for the making's dialog brought back
+  const subs = new Map();
+
   async function request(path, body) {
     try {
       const res = await fetch('/api/' + path, body === undefined ? undefined : { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify(body) });
@@ -69,10 +83,17 @@
   // open shows the dialog for the workspace at ws (the current one by default).
   async function open(ws = here()) {
     if (!ws) { const w = CB.ws && CB.ws.active(); toast(`Break up changes: ${(w && w.stack ? U.whyNot(w.path, spaces(), true) : whyNot(w ? w.path : '')) || 'not here'}`); return; }
-    document.querySelector('.modal.bk-dialog')?.remove();
+    // the same action on the same workspace brings back what it has going: its making's dialog, or
+    // its dialog already open, as it stands
+    const making = A() ? A().of({ key: ws.split('/').pop(), name: CREATE_JOB, kind: 'job' }).find(runs) : null;
+    if (making) { showMake(making); return; }
+    const was = document.querySelector('.modal.bk-dialog');
+    if (was && was.dataset.ws === ws && !was.dataset.job) { was.querySelector('.bk-words, .row-btns .btn.ok, button')?.focus({ preventScroll: true }); return; }
+    was?.remove();
     const back = $('#modalBack'), opener = document.activeElement;
     const m = document.createElement('div');
     m.className = 'modal dash-new bk-dialog';
+    m.dataset.ws = ws;
     m.setAttribute('data-own-keys', '');
     m.setAttribute('role', 'dialog');
     m.setAttribute('aria-modal', 'true');
@@ -90,8 +111,17 @@
     // prog is the last suggestion: its job, its steps so far, Claude's text, how it ended, and whether
     // the strip shows its steps; null before the first
     let prog = null;
+    // a suggestion that ends while the dialog shows it, in sight, was watched: seen, so no pill
+    const onActivity = e => {
+      if (!m.isConnected) { document.removeEventListener('cb:activity', onActivity); return; }
+      const id = prog && prog.job, end = id && ((e.detail && e.detail.ended) || []).some(r => r && r.id === id);
+      if (end && !document.hidden && A()) A().seen([id]);
+    };
+    document.addEventListener('cb:activity', onActivity);
+    // closing leaves a suggestion going: it is the server's job, opened again here
     const close = () => {
-      drop(true);
+      drop(false);
+      document.removeEventListener('cb:activity', onActivity);
       m.remove();
       if (!document.querySelector('.modal')) back.classList.add('hidden');
       back.onclick = null;
@@ -118,6 +148,35 @@
     plan = U.fresh(changes);
     build();
 
+    // resume takes up the workspace's last suggestion as the store keeps it: one running is followed
+    // (its events from the start); one done gives its pieces, as asked (its mode, count and words); one
+    // failed says why. Seen, as the dialog shows it.
+    function resume() {
+      const r = proposalOf(ws);
+      if (!r || r.state === 'stopped') return;
+      const t0 = Date.now() - Math.max(0, (A() ? A().now() : Date.now()) - (r.at || 0)), res = r.job && r.job.result, ask = (res && res.ask) || {};
+      if (res && ask.mode) { mode = ask.mode; count = Number(ask.count) || 0; instructions = String(ask.instructions || ''); $('.bk-words', m).value = instructions; }
+      if (runs(r)) {
+        busy = 'propose';
+        prog = newProg(t0);
+        prog.job = r.id;
+        prog.timer = setInterval(() => drawProg(), 1000);
+        draw();
+        drawProg();
+        follow(prog);
+        return;
+      }
+      const t1 = t0 + Math.max(0, (r.ended || r.at || 0) - (r.at || 0));
+      if (r.state === 'done' && res && Array.isArray(res.pieces)) {
+        plan = U.fromProposal(changes, { pieces: res.pieces });
+        note = typeof res.note === 'string' ? res.note : '';
+        prog = { ...newProg(t0), job: r.id, state: 'done', groups: plan.pieces.length, t1 };
+      } else if (r.state === 'failed') prog = { ...newProg(t0), job: r.id, state: 'failed', error: String(r.text || '').replace(/^No groups suggested: /, '') || 'no answer', t1 };
+      else return;
+      if (A() && !document.hidden) A().seen([r.id]);
+      draw();
+      drawProg();
+    }
     // build draws the dialog's frame once the changes are read; draw fills its parts.
     function build() {
       const form = $('.bk-form', m);
@@ -362,19 +421,22 @@
       busy = 'propose';
       fail('');
       note = '';
-      prog = { job: '', steps: [], status: '', reads: [], read: 0, text: '', state: 'running', error: '', open: false, seen: 0, t0: Date.now(), t1: 0, ctrl: null, timer: 0, dropped: false };
+      prog = newProg(Date.now());
       const p = prog;
       p.timer = setInterval(() => drawProg(), 1000);
       draw();
       drawProg();
       const r = await request('stacks/breakup/propose', { ws, mode, count, instructions: instructions.trim() });
-      if (p.dropped || !m.isConnected) {
-        if (r.status === 202 && r.json && r.json.job) request('stacks/breakup/cancel', { job: r.json.job });
-        return;
-      }
-      p.job = r.json && r.json.job || '';
-      if (!p.job) { settle(p, { type: 'done', ok: false, error: U.outcome(r).error }); return; }
+      const rec = r.json && r.json.job && typeof r.json.job === 'object' ? r.json.job : null;
+      if (rec && rec.id && CB.jobs && CB.jobs.started) CB.jobs.started(rec);
+      // the dialog closed meanwhile: the job goes on, its line in the Changes pane
+      if (p.dropped || !m.isConnected) return;
+      if (!rec || !rec.id) { settle(p, { type: 'done', ok: false, error: U.outcome(r).error }); return; }
+      p.job = rec.id;
       follow(p);
+    }
+    function newProg(t0) {
+      return { job: '', steps: [], status: '', reads: [], read: 0, text: '', state: 'running', error: '', open: false, seen: 0, t0, t1: 0, ctrl: null, timer: 0, dropped: false };
     }
 
     // follow reads a suggestion's events into it until done, as the walkthrough's reader does: the
@@ -449,8 +511,7 @@
       unfold(true);
     }
 
-    // stop stops the suggestion running: at once here, the plan as it was; the server is told to
-    // cancel the job.
+    // stop stops the suggestion running: at once here, the plan as it was; the server stops the job.
     function stop() {
       const p = prog;
       if (!p || p.state !== 'running') return;
@@ -463,7 +524,7 @@
       $('.bk-propose', m).focus({ preventScroll: true });
     }
 
-    // drop stops following the last suggestion; cancel asks the server to stop its job too.
+    // drop stops following the last suggestion; cancel stops its job too (Stop), else it goes on.
     function drop(cancel) {
       const p = prog;
       if (!p || p.dropped) return;
@@ -471,7 +532,7 @@
       if (p.state !== 'running') return;
       p.dropped = true;
       if (p.ctrl) p.ctrl.abort();
-      if (cancel && p.job) request('stacks/breakup/cancel', { job: p.job });
+      if (cancel && p.job && A()) A().stop(p.job);
       busy = '';
     }
 
@@ -546,32 +607,121 @@
       tail.scrollTop = tail.scrollHeight;
     }
 
-    // make makes the pieces, then shows them in the Stacks tab.
+    // make makes the pieces: a job (breakup.create) the same dialog then follows (watchMake). A
+    // refusal (a file changed under the plan, names taken, a suggestion running) stays in the form.
     async function make() {
-      if (busy) return;
+      if (busy || m.dataset.job) return;
       if (U.check(plan)) { focusBlocker(); return; }
       busy = 'make';
       fail('');
       say(`Creating ${plan.pieces.length === 1 ? 'the group' : `${plan.pieces.length} groups`}: a worktree, a branch and a commit each…`);
       draw();
-      const made = plan.pieces.map(p => String(p.title).trim());
-      const o = U.outcome(await request('stacks/breakup', U.body(ws, mode, plan, changes)));
+      const res = await request('stacks/breakup', U.body(ws, mode, plan, changes)), o = U.outcome(res);
       busy = '';
       say('');
       // a file changed under the plan: nothing was made; the plan stays, over the changes read again
       if (o.status === 409 && o.stale.length && await L.reread(o.stale)) return;
-      if (!o.ok) {
-        fail(o.error + (o.notes.length ? ` (${o.notes.join('; ')})` : ''));
+      const rec = res.status === 202 && res.json && res.json.job && typeof res.json.job === 'object' ? res.json.job : null;
+      if (!rec) {
+        fail(o.ok ? 'Workbench did not start making the groups' : o.error + (o.notes.length ? ` (${o.notes.join('; ')})` : ''));
         draw();
         return;
       }
-      close();
-      const n = o.groups.length || made.length;
-      toast(`Created ${n === 1 ? `the group “${made[0]}”` : `${n} groups: ${made.join(', ')}`}${o.notes.length ? '. ' + o.notes[0] : ''}`, o.notes.length ? 6000 : 3500);
-      if (typeof loadProjects === 'function') await loadProjects().catch(() => {});
-      const w = CB.ws && CB.ws.active();
-      if (w && w.path === ws && CB.rp && CB.rpTabs && CB.rpTabs.stacks) setTimeout(() => { if (!CB.rpTabs.stacks.offered || CB.rpTabs.stacks.offered()) CB.rp.show('stacks', 'api'); }, 0);
+      if (CB.jobs && CB.jobs.started) CB.jobs.started(rec);
+      subs.set(rec.id, sub);
+      drop(false);
+      // the form gives way to the job's line: its title, then the parts, then its buttons
+      const form = $('.bk-form', m);
+      for (const el of [...form.children]) if (!el.matches('h2, .row-btns') && !el.querySelector('h2, .row-btns')) el.remove();
+      watchMake(m, rec, close, dressed);
     }
+
+    // last, once every helper above is set: the suggestion the store has for the workspace
+    resume();
+  }
+
+  // watchMake follows a making in its dialog (bg-work 3.1): its line counting the groups, a part per
+  // group, Run in background and Stop while it runs; done or stopped, Open stack (the workspace's
+  // Stacks tab) and Done; failed, why, what it took back, Try again. A group it ended before reads
+  // "not made". It never closes or moves by itself.
+  function watchMake(m, record, close, dressed = null) {
+    m.dataset.job = record.id;
+    return CB.jobs.watch(m, record, { close, dressed, base: 'Break up changes', open: openStack, left: 'not made' });
+  }
+
+  // openStack is a making's Open: its workspace, and there the Stacks tab
+  function openStack(r) {
+    const path = String((r && r.go && r.go.args && r.go.args.path) || '');
+    const show = () => { if (CB.rp && CB.rpTabs && CB.rpTabs.stacks && (!CB.rpTabs.stacks.offered || CB.rpTabs.stacks.offered())) CB.rp.show('stacks', 'api'); };
+    const w = CB.ws && CB.ws.active();
+    if (path && CB.ws && CB.ws.open && (!w || w.path !== path)) Promise.resolve(CB.ws.open(path)).then(show, () => {}); else show();
+  }
+
+  // showMake brings a making back from the bell or the Changes pane's line: a dialog of its own, as it
+  // stands, under the changes' line the form had (the workspace stays as it is while it is made, so
+  // read again in another tab)
+  function showMake(r) {
+    const was = document.querySelector(`.modal.bk-dialog[data-job="${CSS.escape(r.id)}"]`);
+    if (was) { was.querySelector('.row-btns .btn.ok, .row-btns button')?.focus({ preventScroll: true }); return; }
+    document.querySelector('.modal.bk-dialog')?.remove();
+    const back = $('#modalBack'), opener = document.activeElement, m = document.createElement('div');
+    m.className = 'modal dash-new bk-dialog bk-made';
+    m.setAttribute('data-own-keys', '');
+    m.setAttribute('role', 'dialog');
+    m.setAttribute('aria-modal', 'true');
+    m.innerHTML = '<div class="form bk-form"><h2>Break up changes</h2><div class="row-btns"></div></div>';
+    document.body.appendChild(m);
+    back.classList.remove('hidden');
+    const close = () => {
+      m.remove();
+      if (!document.querySelector('.modal')) back.classList.add('hidden');
+      back.onclick = null;
+      if (opener && opener.isConnected) opener.focus({ preventScroll: true });
+    };
+    back.onclick = close;
+    m.addEventListener('keydown', e => { if (e.key === 'Escape') { e.preventDefault(); e.stopPropagation(); close(); } });
+    let sub = subs.get(r.id) || '';
+    const dressed = CB.modal && CB.modal.adopt ? CB.modal.adopt(m, { size: 'm', icon: 'layers', close, sub: () => sub }) : null;
+    watchMake(m, r, close, dressed);
+    const ws = String((r.go && r.go.args && r.go.args.path) || '');
+    if (sub || !ws) return;
+    request('stacks/breakup?' + new URLSearchParams({ ws })).then(res => {
+      if (!m.isConnected || !res.ok || !res.json) return;
+      sub = `${res.json.key} · ${U.summary(res.json)}`;
+      subs.set(r.id, sub);
+      if (dressed && dressed.refresh) dressed.refresh();
+    });
+  }
+
+  // A making that ended, in any tab: the workspaces are read again for its groups; done, the
+  // suggestion it was made from has served (forgotten). A suggestion's Open brings its dialog back.
+  document.addEventListener('cb:activity', e => {
+    for (const r of (e.detail && e.detail.ended) || []) {
+      if (!r || !r.job || r.job.name !== CREATE_JOB) continue;
+      if (typeof loadProjects === 'function') loadProjects().catch(() => {});
+      const ws = String((r.go && r.go.args && r.go.args.path) || ''), p = ws && r.state === 'done' ? proposalOf(ws) : null;
+      if (p && !runs(p) && A()) A().forget([p.id]).catch(() => {});
+    }
+  });
+  if (CB.jobs && CB.jobs.kind) {
+    CB.jobs.kind(PROPOSE_JOB, { dialog: r => { open(String((r.place && r.place.ref) || '')); } });
+    CB.jobs.kind(CREATE_JOB, { dialog: r => { showMake(r); } });
+  }
+
+  // line binds el, in the Changes pane, to the break-up of the workspace at ws while it runs: a
+  // suggestion's line, else a making's; a click brings its dialog back. It answers { stop() }.
+  function line(el, ws) {
+    const key = String(ws || '').split('/').pop();
+    el.innerHTML = '<div class="bk-line" data-job="propose"></div><div class="bk-line" data-job="create"></div>';
+    const bound = CB.jobs && CB.jobs.line && key ? [CB.jobs.line(el.children[0], { key, name: PROPOSE_JOB }), CB.jobs.line(el.children[1], { key, name: CREATE_JOB })] : [];
+    const onClick = e => {
+      const b = e.target.closest('.bk-line');
+      if (!b || e.target.closest('button')) return;
+      const r = A() && A().of({ key, name: b.dataset.job === 'propose' ? PROPOSE_JOB : CREATE_JOB, kind: 'job' }).find(runs);
+      if (r && CB.jobs) CB.jobs.open(r.id);
+    };
+    el.addEventListener('click', onClick);
+    return { stop: () => { bound.forEach(b => b.stop()); el.removeEventListener('click', onClick); el.innerHTML = ''; } };
   }
 
   CB.breakup = {
@@ -585,5 +735,7 @@
     // whyNot says why it does not take the current workspace, '' when it does (the palette's greyed row)
     whyNot: () => { const w = CB.ws && CB.ws.active(); return !w || !w.path ? 'Open a workspace first' : w.stack ? U.whyNot(w.path, spaces(), true) : whyNot(w.path); },
     open: ws => open(ws || here()),
+    // line(el, ws) is the Changes pane's line of the workspace's break-up while it runs
+    line,
   };
 })();

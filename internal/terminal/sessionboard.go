@@ -69,7 +69,7 @@ type SessionBoard struct {
 }
 
 // SessionBoards holds each server's board, which its dashboard and its route share.
-var SessionBoards sync.Map // *server -> *SessionBoard
+var SessionBoards serverpkg.PerServer // *server -> *SessionBoard
 
 func init() {
 	serverpkg.RouteRegistrars = append(serverpkg.RouteRegistrars, RegisterSessionBoard)

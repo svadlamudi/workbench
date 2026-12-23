@@ -411,7 +411,8 @@ test('the side slots fit the window: the editor keeps its width and nothing pass
   const narrow = u.fitWidths({ room: 600, left: 340, right: 486 });
   assert.deepStrictEqual(narrow, { left: u.SIDE_MIN, right: u.RIGHT_MIN }, 'a window too narrow for all keeps the slots at their minimums');
   // a window too narrow for both minimums side by side (412px: 260 between the strips, 380px: 228)
-  assert.deepStrictEqual(u.fitWidths({ room: 260, left: 340, right: 486 }), { left: u.SIDE_MIN, right: 0, fold: 'right' }, 'the slot not kept folds, the other at its minimum');
+  assert.deepStrictEqual(u.fitWidths({ room: 260, left: 340, right: 486 }), { left: 0, right: 260, fold: 'left' }, 'with none kept the left folds: the right pane was opened for the work, and takes the room');
+  assert.deepStrictEqual(u.fitWidths({ room: 260, left: 340, right: 486, keep: 'left' }), { left: u.SIDE_MIN, right: 0, fold: 'right' }, 'the left kept (its strip button), the right folds, the left at its minimum');
   assert.deepStrictEqual(u.fitWidths({ room: 260, left: 340, right: 486, keep: 'right' }), { left: 0, right: 260, fold: 'left' }, 'the slot just opened stays, under its minimum to fit the room; the other folds');
   assert.deepStrictEqual(u.fitWidths({ room: 228, left: 0, right: 486 }), { left: 0, right: 228 }, 'a slot alone takes the room, under its minimum, and folds nothing');
   for (const room of [228, 260, 300, 439]) {

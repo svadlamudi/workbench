@@ -4,7 +4,7 @@
 // parts in changesutil.js): the pane head names the branch against its base (its menu picks the
 // base, or a diff of two review rounds) with the review's progress and its bar; the tabs All | Not
 // committed; the filter chips Every file | To review | Commented beside the change arrows (a workspace
-// behind origin/main is the top bar's Pull, not a notice here); then the changed files under a label per repo,
+// behind origin/main is the head's Pull, not a notice here); then the changed files under a label per repo,
 // each one row: the glyph of its review, its status letter, its name, its comments' count and its
 // size. The pane is a list (D44): a click, Enter or O opens a row's diff in the editor's preview tab
 // (a double click takes the keyboard there), J / K move with the diff following, Space ticks reviewed, Esc goes back
@@ -32,7 +32,7 @@
   let shared = '';                        // the branch all repos shown are on, named once in the bar
   let busy = 0, rootBranch = '';
   let watched = { pid: null, states: new Map() }; // session states of the current workspace
-  const lags = new Map();        // workspace path → {at, repos, queued, none, pending}: its repos against origin/main as of the last fetch, its queued pull, none once the server says it is no ticket's
+  const lags = new Map();        // workspace path → {at, repos, queued, title, none, pending}: its repos against origin/main as of the last fetch, its queued pull, its ticket's title, none once the server says it is no ticket's
   let pullOff = false;           // the server has no Pull in latest main: no route, or its ticket routes are off
   let lagTimer = 0;              // reads the shown workspace's status again while its pull is queued
   const collapsedBy = new Map(); // pid → keys of collapsed headers
@@ -61,13 +61,29 @@
       <div class="pa-body"><div class="pa-scale">
         <div class="pa-vis cvp-vis"></div>
         <div class="pa-list cvp-lcol">
+          <div class="cvp-job"></div>
           <div class="cvp-notes"></div>
           <div class="tp-body cv-list" id="cvList" tabindex="-1"></div>
         </div>
       </div></div>
       <div class="cvp-foot"></div>
     </div>`;
-  const list = $('#cvList'), paneEl = $('#cvPane'), topEl = $('.cvp-top', cv), barEl = $('.cvp-bar', cv), notesEl = $('.cvp-notes', cv);
+  const list = $('#cvList'), paneEl = $('#cvPane'), topEl = $('.cvp-top', cv), barEl = $('.cvp-bar', cv), notesEl = $('.cvp-notes', cv), jobEl = $('.cvp-job', cv);
+  // pullBtn is Pull in latest main's one button, in the Changes head after the branch and its base
+  // (placePull): kept here, as the head's redraws take it out of the page and put it back. pulling
+  // counts by workspace path the pull requests this tab has in flight (the dialog's fetch of origin
+  // main, its send), which it says ("Pulling…") also once the dialog is closed.
+  const pullBtn = $('#tbPull'), pulling = new Map();
+  // jobLine is the line of the workspace's break-up while it runs (breakup.js, bg-work round 2): where
+  // its work lands, a click bringing its dialog back; bound again as the workspace changes (a group
+  // of a stack shows none: its ticket's space is the one broken up)
+  let jobLine = { ws: null, b: null };
+  function bindJobLine() {
+    const w = CB.ws && CB.ws.active ? CB.ws.active() : null, ws = (w && !w.stack && w.path) || '';
+    if (jobLine.ws === ws) return;
+    if (jobLine.b) jobLine.b.stop();
+    jobLine = { ws, b: ws && CB.breakup && CB.breakup.line ? CB.breakup.line(jobEl, ws) : null };
+  }
   const visEl = $('.cvp-vis', cv), tabsEl = $('.cvp-tabs', cv), footEl = $('.cvp-foot', cv);
   // pa-scale (D43) and D44: the pane is a list at every tier, its detail the diff viewer in the editor.
   // Its tier, from its own size, only gives the list more room: short (docked bottom) a column per
@@ -330,7 +346,8 @@
     if (o.answer) copyAnswer(o.answer, R.answerCopied(o.rounds, (r.json.conflict && r.json.conflict.name) || `${st.key}'s Claude session`));
     else if (o.ok) await sentToast(root, o, r.json);
     // a round that stays queued is waiting, not failed: said plainly (Z7-09)
-    else toast(o.text, 8000, { tone: o.queued ? 'info' : 'error' });
+    else if (o.queued) toast(o.text);
+    else CB.notify.fail({ key: (st && st.key) || '', place: { view: 'rounds' }, text: o.text });
     return o;
   }
 
@@ -338,10 +355,20 @@
   // starts) and Undo, which takes it back with its summary (Z7-04).
   function queuedToast(root, text, round) {
     const why = R.sendNowWhy(((CB.reviews.state(root) || {}).rounds || []).find(x => x.n === round));
-    CB.toast(text, { tag: 'round-queued', ms: QUEUED_UNDO_MS, actions: [
-      ...(why ? [] : [{ label: 'Send now', run: () => sendNow(root, round) }]),
-      { label: 'Undo', run: () => unqueueRound(root, round) },
-    ] });
+    queuedUndo(root, text, round, why ? null : { label: 'Send now', run: () => sendNow(root, round) });
+  }
+
+  // queuedUndo offers Undo for a round on the queue (CB.notify.undo): Workbench takes it back
+  // (POST /api/reviews/rounds/unqueue) while it is not delivered, its comments drafts again and its
+  // summary kept for the next Send round (Z7-02).
+  function queuedUndo(root, text, round, go = null) {
+    const key = (CB.reviews.state(root) || {}).key || '';
+    CB.notify.undo({ key, place: { view: 'rounds', ref: String(round) }, text, undone: R.undoneText(round), go, undo: { method: 'POST', url: '/api/reviews/rounds/unqueue', body: { workspace: root, round } } })
+      .then(o => {
+        if (o.state !== 'undone') return;
+        tookBack(root, round);
+        CB.reviews.load(root).catch(() => {}).then(readBoard);
+      });
   }
 
   // keptSummary is the summary of a round taken back off the queue (Edit, Undo), by workspace: the next
@@ -358,7 +385,7 @@
     const repos = scope && scope.repo ? 1 : S.changes && Array.isArray(S.changes.repos) ? S.changes.repos.filter(r => r.base).length : 0;
     const prs = !!ticket && (ticket.repos || []).some(r => r && r.pr && r.pr.url);
     const show = o.session && CB.term && typeof CB.term.show === 'function' ? [{ label: 'Show agent', run: () => CB.term.show(o.session) }] : [];
-    CB.toast(R.approvedToast(repos, prs), { tone: 'success', ms: 8000, tag: 'approved', actions: show });
+    CB.notify.result({ key: (ticket && ticket.key) || '', text: R.approvedToast(repos, prs), go: show[0] || null });
   }
 
   // wsName names a workspace as the rail does: its ticket key, else its name, else its folder.
@@ -369,19 +396,11 @@
   async function sentToast(root, o, json, shown = 0) {
     const RV = CB.reviews, st = await RV.load(root).catch(() => RV.state(root)), round = ((st && st.rounds) || []).find(x => json && x.n === json.round);
     const t = R.sentToast(o, json, round ? (round.comments || []).length : 0, shown);
-    if (t.undo && typeof toastAction === 'function') toastAction(t.text, 'Undo', () => unqueueRound(root, t.undo), 8000);
+    if (t.undo) queuedUndo(root, t.text, t.undo);
     else if (json && json.delivered === 'started' && o.session && CB.term && typeof CB.term.show === 'function') {
-      CB.toast(`${t.text} · ${R.startedFor(wsName(root))}`, { tone: 'success', ms: 8000, actions: [{ label: 'Show agent', run: () => CB.term.show(o.session) }] });
+      CB.notify.result({ key: (st && st.key) || '', text: `${t.text} · ${R.startedFor(wsName(root))}`, go: { label: 'Show agent', run: () => CB.term.show(o.session) } });
     }
     else toast(t.text, o.ok && !o.warn ? 4000 : 8000);
-  }
-  async function unqueueRound(root, n) {
-    try {
-      const res = await fetch('/api/reviews/rounds/unqueue', { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ workspace: root, round: n }) });
-      if (!res.ok) throw new Error(res.status === 409 ? 'it already went to the agent' : `the server answered ${res.status}`);
-      toast(`Round ${n} taken back: its comments are drafts again`, 4000);
-    } catch (err) { toast(`Cannot take round ${n} back: ${err.message || err}`, 6000); }
-    CB.reviews.load(root).catch(() => {});
   }
 
   // copyAnswer puts the answer that hands a round to a session waiting at its gate on the clipboard,
@@ -475,21 +494,43 @@
       // too narrow for its name, Uncommitted is its icon and count, its name in its tooltip (Z6-28)
       .replace(/(data-cv-tab="local"[^>]*><span class="cvp-tl">[^<]*<\/span>)/, `$1<span class="cvp-ti" aria-hidden="true">${P.ic('commit', 12)}</span>`);
     setHTML(topEl, head);
+    placePull();
     setHTML(visEl, meta);
     setHTML(tabsEl, tabs);
     fitBranch();
   }
 
+  // placePull keeps Pull (#tbPull, one element with its listener) in the head, after the branch and
+  // its base, as the head is drawn again.
+  function placePull() {
+    const hd = topEl.querySelector('.tp-head'), k = hd && hd.querySelector('.tp-key');
+    if (k && pullBtn.previousElementSibling !== k) k.after(pullBtn);
+  }
+
   // fitBranch cuts the head's branch to its room keeping the ticket key, its last part
   // (changesutil.cutBranch), measured in its own font; " vs <base>" is never cut, and the whole
-  // branch stays in the head's tooltip. It runs as the head is drawn and as its width changes.
+  // branch stays in the head's tooltip. Where Pull beside it cuts the branch's last part (its key) or
+  // leaves it no room at all, Pull is its count alone and the branch gives up its icon (data-tight).
+  // It runs as the head is drawn and as its width changes.
   function fitBranch() {
+    const tight = on => { pullBtn.toggleAttribute('data-tight', on); topEl.toggleAttribute('data-tight', on); };
+    tight(false);
+    cutBn();
+    const bn = topEl.querySelector('.cvp-bn');
+    if (!bn || !pullBtn.isConnected || pullBtn.classList.contains('hidden')) return;
+    const whole = bn.dataset.whole, key = whole.slice(whole.lastIndexOf('/') + 1);
+    if (!bn.clientWidth || bn.scrollWidth > bn.clientWidth + 0.5 || !bn.textContent.endsWith(key)) {
+      tight(true);
+      cutBn();
+    }
+  }
+  function cutBn() {
     const bn = topEl.querySelector('.cvp-bn');
     if (!bn) return;
     const whole = bn.dataset.whole || bn.textContent;
     bn.dataset.whole = whole;
     if (bn.textContent !== whole) bn.textContent = whole;
-    if (!bn.clientWidth || bn.scrollWidth <= bn.clientWidth) return;
+    if (!bn.getClientRects().length || bn.scrollWidth <= bn.clientWidth) return;
     const cs = getComputedStyle(bn), ink = measureIn(`${cs.fontStyle} ${cs.fontWeight} ${cs.fontSize} ${cs.fontFamily}`);
     for (let i = 0, room = bn.clientWidth; i < FIT_TRIES; i++) {
       bn.textContent = U.cutBranch(whole, room, ink);
@@ -545,7 +586,7 @@
 
   // renderNotes draws what stands between the toolbar and the list: the diff of rounds shown with the
   // way back and what could not be read (the list under it stays). A workspace behind origin/main is
-  // the top bar's Pull (#tbPull), its one place.
+  // the head's Pull (#tbPull), its one place.
   function renderNotes(rd, rdata, state) {
     let html = '';
     // the head names the diff of rounds once; this line is only the way back
@@ -577,6 +618,7 @@
 
   function render() {
     if (!changesOn()) return;
+    bindJobLine();
     paintFoot();
     const { rd, rdata, state, all, found, files } = listed();
     shared = wbutil.sharedBranch(all);
@@ -819,7 +861,7 @@
   });
 
   // setScope switches between All (against the base branch) and Not committed (against HEAD). Both
-  // live in the base the top bar's menu picks; All returns to the base picked before.
+  // live in the base the head's menu picks; All returns to the base picked before.
   function setScope(local) {
     if (!S.pid || (S.base === 'HEAD') === local) return;
     if (local) { allBase.set(S.pid, S.base); S.base = 'HEAD'; }
@@ -891,9 +933,10 @@
     const label = R.helpersLabel(hs);
     return `<button type="button" class="cm-helpers" data-act="cv-helpers" data-spins aria-haspopup="dialog" aria-expanded="false" aria-label="${esc(label)}" title="${esc(label)}"><span class="ld-spin" aria-hidden="true"></span></button>`;
   };
-  // sendNowBtn is the foot's Send now while a round waits for the session's helpers: it goes now, the
+  // sendNowBtn is the foot's Send now while a round waits for the session's helpers, or, approved
+  // anyway, for its turn (its tooltip, tip, says which): it goes now, the
   // way out when a helper hangs
-  const sendNowBtn = n => `<button type="button" class="cm-sendnow" data-act="cv-sendnow" data-round="${n}" title="Sends round ${n} to the agent now, without waiting for its helpers">Send now</button>`;
+  const sendNowBtn = (n, tip) => `<button type="button" class="cm-sendnow" data-act="cv-sendnow" data-round="${n}" title="${esc(tip)}">Send now</button>`;
   // ASK_BTN is the foot's Ask for hand-off, by why Approve is off while the agent, idle, has handed
   // nothing off for review yet (askHandoff)
   const ASK_BTN = '<button type="button" class="cm-ask" data-act="cv-ask-handoff" title="Sends the agent one line asking it to hand off for review (5 s to undo)">Ask for hand-off</button>';
@@ -905,7 +948,7 @@
     footHelpers = hs;
     footAnyway = (f && f.anyway) || '';
     const html = f ? `<div class="cm-submit" title="${esc(f.tip)}"><button class="cm-submit-btn" data-act="cv-submit" data-verdict="${esc(f.verdict)}"${f.act === 'start' ? ` data-start="${f.round}"` : ''}${f.why ? ' disabled' : ''} title="${esc(f.tip)}">${esc(f.label)}</button>`
-      + `${hs.length ? helpersBtn(hs) : ''}${f.sendNow ? sendNowBtn(f.sendNow) : ''}${f.why ? `<span class="cm-submit-why">${esc(f.why)}</span>` : ''}${f.ask ? ASK_BTN : ''}</div>` : '';
+      + `${hs.length ? helpersBtn(hs) : ''}${f.sendNow ? sendNowBtn(f.sendNow, f.sendNowTip) : ''}${f.why ? `<span class="cm-submit-why">${esc(f.why)}</span>` : ''}${f.ask ? ASK_BTN : ''}</div>` : '';
     if (html === footShown) return;
     footShown = html;
     const M = CB.motion, btn = footEl.querySelector('.cm-submit-btn');
@@ -931,8 +974,8 @@
     else if (hs.length) M.enter(btn.insertAdjacentElement('afterend', Object.assign(document.createElement('template'), { innerHTML: helpersBtn(hs) }).content.firstElementChild), { axis: 'x', dy: 0 });
     else if (hb) M.leave(hb, null, { axis: 'x', dy: 0 });
     const sn = wrap.querySelector('.cm-sendnow:not(.mo-ghost)');
-    if (f.sendNow && sn) Object.assign(sn, { title: `Sends round ${f.sendNow} to the agent now, without waiting for its helpers` }).dataset.round = f.sendNow;
-    else if (f.sendNow) M.enter((wrap.querySelector('.cm-helpers:not(.mo-ghost)') || btn).insertAdjacentElement('afterend', Object.assign(document.createElement('template'), { innerHTML: sendNowBtn(f.sendNow) }).content.firstElementChild), { axis: 'x', dy: 0 });
+    if (f.sendNow && sn) Object.assign(sn, { title: f.sendNowTip }).dataset.round = f.sendNow;
+    else if (f.sendNow) M.enter((wrap.querySelector('.cm-helpers:not(.mo-ghost)') || btn).insertAdjacentElement('afterend', Object.assign(document.createElement('template'), { innerHTML: sendNowBtn(f.sendNow, f.sendNowTip) }).content.firstElementChild), { axis: 'x', dy: 0 });
     else if (sn) M.leave(sn, null, { axis: 'x', dy: 0 });
     const why = wrap.querySelector('.cm-submit-why:not(.mo-ghost)');
     if (f.why && why) M.text(why, f.why, { box: null, was: why.textContent });
@@ -1237,7 +1280,7 @@
     if (!RV || !RV.available() || !root) { toast('Reviews are not available here'); return; }
     if (reviewSpace(root)) { await openPublish(root); return; }
     let st = RV.state(root);
-    try { st = await RV.load(root, { maxAge: 3000 }); } catch (err) { if (!st) { toast('Cannot load the review: ' + err.message, 5000); return; } }
+    try { st = await RV.load(root, { maxAge: 3000 }); } catch (err) { if (!st) { CB.notify.fail({ text: 'Cannot load the review: ' + err.message }); return; } }
     // a comment still being written on the ticket's documents or captures would not go with the round:
     // it is saved or cancelled first, as a review tab asks of its own
     const writing = st && st.key && CB.docComments ? CB.docComments.writing(st.key) : [];
@@ -1444,6 +1487,10 @@
         planEl.innerHTML = '';
         ok.disabled = !sent;
         ok.title = sent ? '' : 'Check what this round sends';
+        // the primary and the title follow the verdict here too, with no count: nothing is checked (CX-01)
+        if (!sent && ok.textContent !== 'Try again') ok.textContent = R.sendTitle(p.round);
+        const head = m.querySelector('h2');
+        if (head && !sent) head.textContent = R.sendTitle(p.round);
         paintHint();
         paintDetails();
         dressed?.refresh();
@@ -1453,7 +1500,7 @@
       const row = (name, f) => `<li><span>${esc(name)}</span><span>${esc(R.planText(f))}</span></li>`;
       if (changes && p.open && !again) {
         const docs = roles => p.docs.filter(d => roles.includes(d.role)).map(d => row(d.name, d)).join('');
-        parts.push(`<div>${esc(R.goesText(p.open, p.drafts))}</div>`
+        parts.push(`<div>${esc(R.goesText(p.open, p.drafts, p.left))}</div>`
           + `<ul>${docs(['plan', 'brief'])}${p.files.map(f => row(f.file, f)).join('')}${p.media.map(m => row(m.name, m)).join('')}${docs(['qa', 'handoff'])}</ul>`);
       } else if (changes && !again) parts.push(`<div>No comments are open${scope ? ' in what this round covers' : ''}${p.outdated ? ', and outdated ones ask for nothing alone' : ''}: the summary goes alone.</div>`);
       const drafted = typeof commentsutil !== 'undefined' ? commentsutil.counts(st.comments).in : 0;
@@ -1557,23 +1604,16 @@
       if (o.ok) { close(); await sentToast(root, o, r.json); }
     }
 
-    // a click outside or Esc asks before throwing away a summary typed and not sent
-    let asking = false;
-    const dismiss = async () => {
-      if (busy || asking) return;
-      if (!sent && summary.value.trim()) {
-        asking = true;
-        const drafts = +plan.drafts || 0;
-        const yes = await CB.confirm({ title: 'Discard this review?', context: title.textContent, text: `The summary you typed is lost.${drafts ? ` Your ${drafts} draft comment${drafts === 1 ? '' : 's'} stay${drafts === 1 ? 's' : ''}.` : ''}`, ok: 'Discard summary', danger: true });
-        asking = false;
-        if (!yes) { summary.focus(); return; }
-        keptSummary.delete(root);
-        if (busy || !m.isConnected) return;
-      }
+    // a click outside, Esc or Cancel closes with no question: a summary typed and not sent is kept as
+    // the round's draft, which the dialog opens with next time (CX-03; modals are for merge, approve,
+    // push and clean up again)
+    const dismiss = () => {
+      if (busy) return;
+      if (!sent && summary.value.trim()) keptSummary.set(root, summary.value);
       close();
     };
     back.onclick = dismiss;
-    cancel.onclick = () => { if (!busy) close(); };
+    cancel.onclick = dismiss;
     ok.onclick = () => send();
     for (const r of radios) r.addEventListener('change', () => { Object.assign(choice, R.scopeOnVerdict(choice, verdict())); renderScopes(); renderPlan(); });
     kindsEl.addEventListener('change', e => {
@@ -1681,10 +1721,17 @@
     return !pullOff && wbprofile.feature('ticketTool') && !!ticketSpace(path) && !(lags.get(path) || {}).none;
   }
 
-  // pullButtons are Pull in latest main's buttons: the Changes view's, beside its branch and base, and
-  // the top bar's, beside its base, which shows whatever the sidebar does.
-  function pullButtons() {
-    return [$('#tbPull')].filter(Boolean);
+  function pullButtons() { return [pullBtn]; }
+
+  // inFlight counts a pull request of the workspace at path in pulling while it runs
+  async function inFlight(path, run) {
+    pulling.set(path, (pulling.get(path) || 0) + 1);
+    renderPull();
+    try { return await run(); } finally {
+      const n = pulling.get(path) - 1;
+      if (n > 0) pulling.set(path, n); else pulling.delete(path);
+      renderPull();
+    }
   }
 
   // request calls the API, a body as JSON: {ok, status, json, error}, also when the network fails; a
@@ -1704,7 +1751,7 @@
   }
 
   // readLag reads how far the shown ticket workspace's repos are behind origin/main as of the last
-  // fetch, for the badge, and its queued pull: GET /api/workspace/main-status with fetch=0, which
+  // fetch, for Pull's count, and its queued pull: GET /api/workspace/main-status with fetch=0, which
   // fetches nothing, once a minute at most, and every QUEUED_EVERY while a pull is queued, which a
   // toast tells of once it leaves the queue: typed into the ticket's session, or dropped and why. A
   // 400 says the workspace is no ticket's: it has no button then. Without a ticket tool it reads
@@ -1716,10 +1763,10 @@
     const r = await request('workspace/main-status', { workspace: ws.path, fetch: '0' });
     if (r.ok) {
       const queued = wbutil.mainQueued(r.json), left = wbutil.queueLeft(l && l.queued, queued, wbutil.mainLast(r.json));
-      lags.set(ws.path, { at: Date.now(), repos: wbutil.mainRepos(r.json), queued, none: false, pending: false });
+      lags.set(ws.path, { at: Date.now(), repos: wbutil.mainRepos(r.json), queued, title: String((r.json && r.json.title) || ''), none: false, pending: false });
       if (left) toast(wbutil.leftText(left, ws.key), 8000, { title: left.prompt ? `Typed ${wbutil.pullText(ws.key, left.prompt)}` : '' });
     } else {
-      lags.set(ws.path, { at: Date.now(), repos: (l && l.repos) || [], queued: (l && l.queued) || null, none: r.status === 400, pending: false });
+      lags.set(ws.path, { at: Date.now(), repos: (l && l.repos) || [], queued: (l && l.queued) || null, title: (l && l.title) || '', none: r.status === 400, pending: false });
     }
     pullOff = r.status === 404 || r.status === 503;
     renderPull();
@@ -1733,24 +1780,33 @@
     if (!lagTimer) lagTimer = setTimeout(() => { lagTimer = 0; readLag().finally(watchQueue); }, QUEUED_EVERY);
   }
 
-  // renderPull shows Pull in latest main in a ticket's workspace, badged with the commits its repos
-  // are behind origin/main as of the last fetch, but those whose PR is merged (wbutil.behindBadge),
-  // and Pull queued while its pull waits for the ticket's claude, whose status it then reads again
-  // (watchQueue); a server without it, or a workspace it says is no ticket's, shows none.
+  // renderPull shows the head's Pull in a ticket's workspace only while there is something to say: its
+  // repos behind origin/main as of the last fetch, but those whose PR is merged (wbutil.behindBadge),
+  // a neutral count of their commits; Pull queued while its pull waits for the ticket's claude, whose
+  // status it then reads again (watchQueue); Pulling… with the spinner while this tab has its pull in
+  // flight. Up to date, a server without it, or a workspace it says is no ticket's, shows none: Pull in
+  // latest main… stays in the slot head's ⋯.
   function renderPull() {
     const ws = pullSpace(), on = !!ws && pullable(ws.path), l = on && lags.get(ws.path);
-    const badge = wbutil.behindBadge(l ? l.repos : []), q = l && l.queued;
+    const badge = wbutil.behindBadge(l ? l.repos : []), q = l && l.queued, running = on && pulling.has(ws.path);
     for (const b of pullButtons()) {
-      b.classList.toggle('hidden', !on);
+      b.classList.toggle('hidden', !(on && (badge.n || q || running)));
       if (!on) continue;
       const n = $('.cv-pull-n', b);
-      n.textContent = badge.commits ? badge.commits.toLocaleString() : '';
-      n.classList.toggle('hidden', !badge.n);
-      $('.cv-pull-label', b).textContent = changesutil.pullLabel(!!q);
+      n.textContent = badge.commits && !running ? badge.commits.toLocaleString() : '';
+      n.classList.toggle('hidden', !badge.n || running);
+      b.toggleAttribute('data-n', !!badge.n && !running);
+      $('.cv-pull-label', b).textContent = changesutil.pullLabel(!!q, running);
+      const spin = $('.ld-spin', b);
+      if (running && !spin) b.insertAdjacentHTML('afterbegin', '<span class="ld-spin" aria-hidden="true"></span>');
+      else if (!running && spin) spin.remove();
       b.classList.toggle('queued', !!q);
-      b.title = (q ? wbutil.queuedText(q, ws.key) + '\n' : '') + (badge.tip ? badge.tip + '\n' : '')
+      b.toggleAttribute('data-pulling', running);
+      if (b.isConnected) fitBranch();
+      if (running) b.setAttribute('aria-busy', 'true'); else b.removeAttribute('aria-busy');
+      b.title = (running ? 'Pulling in latest main: open it to see how it goes\n' : '') + (q ? wbutil.queuedText(q, ws.key) + '\n' : '') + (badge.tip ? badge.tip + '\n' : '')
         + `Pull in latest main: fetch origin main in each repo, choose what to do with each, then have ${ws.key}'s Claude session do it (${wbprofile.opLabel('pullMain', ws.key)} …)`;
-      b.setAttribute('aria-label', `Pull in latest main${q ? ', queued' : ''}${badge.n ? `, ${badge.label}` : ''}`);
+      b.setAttribute('aria-label', `Pull in latest main${running ? ', pulling' : q ? ', queued' : ''}${badge.n ? `, ${badge.label}` : ''}`);
     }
     watchQueue();
     if (changesOn()) renderNotes(...noteArgs);
@@ -1903,8 +1959,10 @@
     }
 
     // look fetches origin main in each repo and shows a row for each, on its choice, and a pull
-    // already queued. While it fetches, the repos as the last look read them stand in its rows, held,
-    // so that the dialog opens at the height it keeps (Z8-05).
+    // already queued. While it fetches, the repos as the last fetch left them stand in its rows, held
+    // under the loading bar, so that the dialog opens at once at the height it keeps (Z8-05,
+    // design/bg-work round 7): the ones the page read last (lags), else the status read at once
+    // without a fetch (main-status fetch=0), which the fetch's answer replaces whenever it comes.
     async function look() {
       sent = false;
       ok.disabled = true;
@@ -1913,16 +1971,29 @@
       alt.classList.add('hidden');
       say('');
       noteEl.classList.add('hidden');
-      const last = lags.get(path);
-      if (last && last.repos && last.repos.length) {
+      let fetched = false;
+      const hold = l => {
         looking = true;
-        queued = last.queued || null;
-        drawRepos(last.repos);
+        queued = l.queued || null;
+        drawRepos(l.repos, { title: l.title });
         ok.disabled = true;
         // the rows kept while their fetch runs wear the loading bar (CB.load.bar): nothing resizes
         if (CB.load) CB.load.bar(reposEl, true);
-      } else reposEl.innerHTML = '<span class="ld-spin"></span>Fetching origin main in each repo…';
-      const r = await request('workspace/main-status', { workspace: path });
+      };
+      const last = lags.get(path);
+      if (last && last.repos && last.repos.length) hold(last);
+      else {
+        reposEl.innerHTML = '<span class="ld-spin"></span>Fetching origin main in each repo…';
+        request('workspace/main-status', { workspace: path, fetch: '0' }).then(k => {
+          if (fetched || closed || !k.ok) return;
+          const l = { at: Date.now(), repos: wbutil.mainRepos(k.json), queued: wbutil.mainQueued(k.json), title: String((k.json && k.json.title) || ''), none: false, pending: false };
+          if (!l.repos.length) return;
+          lags.set(path, l);
+          hold(l);
+        });
+      }
+      const r = await inFlight(path, () => request('workspace/main-status', { workspace: path }));
+      fetched = true;
       looking = false;
       if (CB.load) CB.load.bar(reposEl, false);
       if (closed) return;
@@ -1940,7 +2011,7 @@
       queued = wbutil.mainQueued(j);
       session = String(j.session || '');
       drawRepos(wbutil.mainRepos(j), j);
-      lags.set(path, { at: Date.now(), repos, queued, pending: false });
+      lags.set(path, { at: Date.now(), repos, queued, title: String(j.title || ''), pending: false });
       renderPull();
       if (queued) showTerminal(queued.session);
       (ok.disabled ? cancel : ok).focus({ preventScroll: true });
@@ -1957,7 +2028,7 @@
       out.innerHTML = `<span class="ld-spin"></span>${now ? 'Sending now…' : 'Sending…'}`;
       const { cols, rows } = CB.term && typeof CB.term.size === 'function' ? CB.term.size() : { cols: 120, rows: 32 };
       const picked = wbutil.pullRepos(repos, choices);
-      const r = await request('workspace/pull-main', null, { workspace: path, repos: picked, cols, rows, ...(now ? { now: true } : {}) });
+      const r = await inFlight(path, () => request('workspace/pull-main', null, { workspace: path, repos: picked, cols, rows, ...(now ? { now: true } : {}) }));
       sending = false;
       ok.disabled = alt.disabled = false;
       const o = wbutil.pullOutcome(r.json, r.status, { key, error: r.error, picked }), l = lags.get(path);
@@ -2008,33 +2079,26 @@
   const tildePath = p => String(p).replace(/^\/(Users|home)\/[^/]+/, '~');
 
   // sendRound sends the drafts of a workspace (the current one by default) as one round asking for
-  // changes, as Submit Review… does with no summary and every file, and a toast says how it went.
-  // It holds the send for an Undo window first (sendHold.ms): the toast's Undo sends nothing and the
-  // drafts stay drafts. A round the agent cannot take now is queued, and its toast's Undo takes it
-  // back (unqueueRound) for as long as it is not delivered. A second send while one is held is the
-  // same send. From the click until the agent's tab shows, a Terminals pane with no tab says so
-  // (CB.term.starting): "Sending round N…" with its own Undo, then "Starting the agent…", never the
-  // first-run "No terminal" in between; while that note is in sight, the toast says nothing (Z7-22).
-  const sendHold = { ms: 5000 }, QUEUED_UNDO_MS = 12000, held = new Map();
+  // changes, as Submit Review… does with no summary and every file, and says how it went. It is a
+  // hold (CB.notify.hold): Workbench sends it at 0, and its Undo sends nothing and the drafts stay
+  // drafts. A round the agent cannot take now is queued, and its Undo takes it back for as long as it
+  // is not delivered. A second send while one is held is the same send. From the click until the
+  // agent's tab shows, a Terminals pane with no tab says so (CB.term.starting): "Sending round N…"
+  // with an Undo of the same hold, then "Starting the agent…", never the first-run "No terminal" in
+  // between (Z7-22).
+  const held = new Map();
   // askHandoff types one line into the ticket's idle session asking it to hand its work off for
-  // review (POST /api/tickets/message), after a 5 s hold whose Undo sends nothing. A second click
-  // while one is held is the same ask.
+  // review (POST /api/tickets/message), as a hold (CB.notify.hold) whose Undo sends nothing. A second
+  // click while one is held is the same ask. It answers whether the line went.
   const asking = new Map();
   function askHandoff(root) {
     const st = root && CB.reviews ? CB.reviews.state(root) || {} : {}, key = st.key || '';
     if (!key) return Promise.resolve(false);
     if (asking.has(root)) return asking.get(root);
-    const p = new Promise(resolve => {
-      const timer = setTimeout(() => resolve(true), sendHold.ms);
-      toastAction(`Asking ${key}'s agent to hand off for review…`, 'Undo', () => { clearTimeout(timer); resolve(false); }, sendHold.ms);
-    }).then(async go => {
-      asking.delete(root);
-      if (!go) { toast('Not asked: nothing was sent', 4000); return false; }
-      const r = await fetch('/api/tickets/message', { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ key, text: R.handoffAsk(key) }) }).catch(() => null);
-      if (r && r.ok) { toast(`Asked ${key}'s agent to hand off for review`, 4000); return true; }
-      toast(`Could not ask ${key}'s agent: ${r ? (await r.text().catch(() => '')).trim() || r.status : 'the server did not answer'}`, 6000, { tone: 'error' });
-      return false;
-    });
+    const p = CB.notify.hold({ key, text: `Asking ${key}'s agent to hand off for review`, done: `Asked ${key}'s agent to hand off for review`, failed: 'Not asked',
+      undone: `${key}'s agent was not asked`, commit: { method: 'POST', url: '/api/tickets/message', body: { key, text: R.handoffAsk(key) } } })
+      .then(o => o.state === 'done')
+      .finally(() => asking.delete(root));
     asking.set(root, p);
     return p;
   }
@@ -2046,28 +2110,31 @@
     const st = RV.state(root) || {}, n = R.nextRound(st).n, hold = typeof RV.hold === 'function' ? RV.hold : () => {};
     // every surface reads the round as sending from the click on, Undo taking the mark back
     hold(root, n);
-    const sending = new Promise(resolve => {
-      const timer = setTimeout(() => resolve(true), sendHold.ms);
-      const undo = () => { clearTimeout(timer); resolve(false); };
-      let said = null;
-      const inSight = term() ? term().starting(root, R.sendingText(n), { undo: () => { if (said && said.close) said.close(); undo(); } }) : false;
-      if (!inSight) said = toastAction(R.holdText(n, st.key || ''), 'Undo', undo, sendHold.ms);
-    }).then(go => {
+    const size = CB.term && typeof CB.term.size === 'function' ? CB.term.size() : {};
+    const out = CB.notify.hold({
+      key: st.key || '', place: { view: 'rounds', ref: String(n) }, text: R.holdText(n, st.key || ''), done: `Sent round ${n}`, undone: 'its comments are drafts again',
+      commit: { method: 'POST', url: '/api/reviews/submit', body: { workspace: root, ...R.submitBody({ verdict: R.VERDICT_CHANGES }), cols: size.cols || 120, rows: size.rows || 32 } },
+    });
+    if (term()) term().starting(root, R.sendingText(n), { undo: () => out.cancel() });
+    const sending = out.then(o => {
       held.delete(root);
-      if (go) return deliverRound(root);
+      if (o.state !== 'undone') return deliverRound(root, o);
       if (term()) term().starting(root, '');
       hold(root, 0);
-      toast(R.undoneText(n), 4000);
       return null;
     });
     held.set(root, sending);
     return sending;
   }
 
-  async function deliverRound(root) {
+  // deliverRound reads what the round's send answered (the hold's answer) as Submit Review's does
+  async function deliverRound(root, sent) {
     const RV = CB.reviews, st = RV.state(root) || {}, waiting = CB.docComments ? CB.docComments.waiting(root) : '';
     CB.emit('round-sent', { workspace: root });
-    const r = await RV.submit(root, R.submitBody({ verdict: R.VERDICT_CHANGES }));
+    const a = sent.answer || {}, body = a.body && typeof a.body === 'object' ? a.body : null;
+    const r = { status: a.status || 0, json: body, error: sent.state === 'done' ? '' : (body && body.error) || 'Not sent' };
+    await RV.load(root).catch(() => {});
+    if (typeof RV.hold === 'function') RV.hold(root, 0);
     const o = R.submitOutcome(r.json, r.status, { key: st.key || '', error: r.error, verdict: R.VERDICT_CHANGES, repoName: repoLabel, waiting, queued: R.queuedRounds(st) });
     const round = +(r.json && r.json.round) || 0;
     // no agent is on its way when the round only queued, was copied as an answer or failed
@@ -2076,20 +2143,9 @@
     else if (o.queued && round && o.start) return (await sendNow(root, round)) || o; // no session: start one with the round, one action (Z7-03)
     else if (o.queued && round) queuedToast(root, `${o.text}${R.renumbered(+st.round || 0, round)}`, round);
     else if (o.ok) await sentToast(root, o, r.json, +st.round || 0);
-    else toast(o.text, 8000);
+    else if (sent.state === 'done') CB.notify.fail({ key: st.key || '', place: { view: 'rounds' }, text: o.text }); // a send that failed is said by its hold
     readBoard();
     return o;
-  }
-
-  // unqueueRound takes a queued round back, its comments drafts again; a round delivered meanwhile
-  // says so.
-  async function unqueueRound(root, round) {
-    const res = await fetch('/api/reviews/rounds/unqueue', { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ workspace: root, round }) }).catch(() => null);
-    const data = res ? await res.json().catch(() => ({})) : {};
-    if (res && res.ok) tookBack(root, round); // Z7-02: its summary waits in Send round
-    toast(res && res.ok ? R.undoneText(round) : data.error === 'not-queued' ? `Round ${round} already reached the agent` : `Round ${round} could not be taken back: ${data.error || 'no answer'}`, 5000);
-    await CB.reviews.load(root).catch(() => {});
-    readBoard();
   }
 
   // readBoard reads the board again, so the header chip words the round as the queue has it.
@@ -2098,7 +2154,7 @@
   // CB.changes: the review's dialogs and sends, for the Comments and Rounds panes (comments.js,
   // rounds.js) and the reviewer's pages (reviewflow.js).
   CB.changes = {
-    submitDialog, sendRound, sendHold, sendNow, reviewSpace, tookBack,
+    submitDialog, sendRound, sendNow, reviewSpace, tookBack,
     // footOf is the Changes pane's foot for the workspace at path (reviewutil.reviewFoot), null with none
     footOf,
     githubDialog: (root = CB.reviews && CB.reviews.workspace()) => (reviewSpace(root) ? openPublish(root) : Promise.resolve()),
@@ -2106,7 +2162,8 @@
 
   // CB.pullMain opens Pull in latest main for a ticket's workspace (open(path)), as the workspace
   // tab's menu does.
-  CB.pullMain = { open: pullDialog, applies: pullable };
+  // behind is the head's count of commits behind origin/main ('' for none), for the workspace menu's hint
+  CB.pullMain = { open: pullDialog, applies: pullable, behind: () => (pullBtn.classList.contains('hidden') ? '' : $('.cv-pull-n', pullBtn).textContent) };
 
   // the badge is read once the changes landed: not beside a switch's read, nor on the kept list it
   // draws first; a workspace shown with no read to wait for (the first one, a project's own) reads it

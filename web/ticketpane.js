@@ -135,7 +135,8 @@
     const row = (CB.prs && CB.prs.row && CB.prs.row(p.url)) || U.readRow(pr) || ib;
     if (!P2 || !row || String(p.state || '').toLowerCase() === 'merged') return U.ciOf(p, P2 && P2.serverHeld ? P2.serverHeld(ib, typeof todayutil !== 'undefined' && todayutil.reasonChips ? todayutil.reasonChips : null) : null);
     const words = typeof todayutil !== 'undefined' && todayutil.reasonChips ? todayutil.reasonChips : null;
-    return U.standWords(P2.rowState(P2.prFacts(row), P2.shipRow(p.url, row, { inbox: ib, words })));
+    const at = ((CB.today && CB.today.inbox ? CB.today.inbox() : null) || {}).fetchedAt || '';
+    return U.standWords(P2.rowState(P2.prFacts(row), P2.shipRow(p.url, row, { inbox: ib, inboxAt: at, words })));
   }
 
   function prsHTML(ctx, m) {

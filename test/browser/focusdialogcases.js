@@ -22,6 +22,8 @@
       await until(() => !!document.querySelector('.modal.rv-submit .ok'));
       const ok = dlg().querySelector('.ok');
       check('Submit Review… is a dialog of the modal system, its Submit on', [dlg().classList.contains('wm'), ok.disabled], [true, false]);
+      const spans = m => { const form = m.querySelector(':scope > .form') || m, fw = form.getBoundingClientRect().width, ft = m.querySelector('.wm-ft').getBoundingClientRect().width; return Math.abs(ft - fw) < 1 ? true : `${Math.round(ft)} of ${Math.round(fw)}`; };
+      check('its footer spans the dialog', spans(dlg()), true);
       window.REFUSE = true;
       ok.focus();
       ok.click();

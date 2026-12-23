@@ -294,9 +294,9 @@
 .pa-cr .tp-ev[data-st="run"] { color: var(--work-text); }
 .pa-cr.out > .tp-cr .tp-tx { color: var(--text-dim); text-decoration: line-through; }
 .pa .pa-cr > .pa-more { position: absolute; right: 4px; top: 1px; display: none; background: var(--g-2a); }
-/* an open row keeps its ⋯, so its last cell (a tag, a state word) stops short of it */
-/* the ⋯ stays while the row is open or holds the keyboard: its last cell stops short of it then */
-.pa .pa-cr[data-open] > .tp-cr, .pa .pa-cr > .tp-cr:focus-visible { padding-right: 32px; }
+/* the ⋯ shows while the row is hovered, open or holds the keyboard: its last cell (a tag, a state
+   word) stops short of it then, never under it (Z6-21) */
+.pa .pa-cr:hover > .tp-cr, .pa .pa-cr[data-open] > .tp-cr, .pa .pa-cr > .tp-cr:focus-visible { padding-right: 32px; }
 .pa .pa-cr:hover > .pa-more, .pa .pa-cr[data-open] > .pa-more, .pa .pa-cr > .tp-cr:focus-visible + .pa-more, .pa .pa-cr > .pa-more[aria-expanded="true"] { display: inline-grid; }
 .pa-snb { display: flex; align-items: center; gap: 8px; height: var(--h-row-lg, 26px); margin-top: 4px; padding: 0 8px; border: 1px solid var(--g-2c); border-radius: 6px; background: var(--g-1b); min-width: 0; white-space: nowrap; }
 .pa-snb .ln { flex: none; color: var(--text-dimmer); font: 400 var(--fs-2xs, 11px) var(--code-font); }

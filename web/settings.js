@@ -235,8 +235,9 @@
   // dozens of ticket workspaces do not bury the rest of Settings.
   const FOUND_FOLD = 6;
   let foundOpen = false; // the fold stays as it was left across redraws (a Hide redraws)
+  const removing = new Set(); // the projects whose Remove (or Hide) is held: off the list meanwhile
   function projectsHTML() {
-    const list = (typeof S !== 'undefined' && S.projects) || [];
+    const list = ((typeof S !== 'undefined' && S.projects) || []).filter(p => !removing.has(p.id));
     const row = p => `<div class="set-row" data-project="${esc(p.id)}"><div class="set-lbl"><div class="set-name">${esc(p.name)}</div><div class="set-sub" title="${esc(p.path)}">${esc(setuputil.homePath(p.path))}</div></div>`
       + `<span class="set-chk">${toggleHTML({ label: `Show ignored files of ${p.name}` }, p.show_ignored).replace('class="set-toggle hit"', `class="set-toggle hit" data-ignored="${esc(p.id)}"`)}<span aria-hidden="true">show ignored files</span></span>`
       + (p.stack ? '' : `<button type="button" class="btn-ghost" data-remove="${esc(p.id)}" title="Takes it off the list; files on disk are not touched">${p.auto ? 'Hide' : 'Remove'}</button>`) + '</div>';
@@ -493,7 +494,7 @@
     const kept = CB.reorder.snapshot();
     if (!Object.keys(kept).length) { toast('Nothing to reset: every list is in its own order'); return; }
     CB.reorder.reset();
-    toastAction('Every list is back in its own order', 'Undo', () => { CB.reorder.putBack(kept); toast('Your order is back'); }, 8000);
+    CB.notify.undo({ text: 'Every list is back in its own order', undone: 'Your order is back', undo: () => CB.reorder.putBack(kept) });
   }
 
   function resetAll(key) {
@@ -501,13 +502,17 @@
     render();
   }
 
+  // removeProject takes a project off the list (DELETE /api/projects), a hold (CB.notify) with no
+  // question: its row leaves at once and comes back on Undo or a refusal; files on disk are not touched.
   async function removeProject(id) {
     const p = S.projects.find(x => x.id === id);
-    if (!p) return;
-    const verb = p.auto ? 'Hide' : 'Remove';
-    if (!(await CB.confirm({ title: `${verb} project "${p.name}" from the list?`, text: 'Files on disk are not touched.', ok: verb }))) return;
-    await api('projects', { project: p.id }, { method: 'DELETE' }).catch(err => toast(err.message));
-    await loadProjects().catch(() => {});
+    if (!p || removing.has(id)) return;
+    removing.add(id);
+    render();
+    const o = await CB.notify.hold({ text: `${p.auto ? 'Hiding' : 'Removing'} the project “${p.name}”`, failed: p.auto ? 'Not hidden' : 'Not removed', done: `${p.auto ? 'Hid' : 'Removed'} the project “${p.name}”`, also: 'files on disk are not touched', undone: 'it stays on the list',
+      commit: { method: 'DELETE', url: '/api/projects?project=' + encodeURIComponent(p.id) } });
+    if (o.state === 'done') await loadProjects().catch(() => {});
+    removing.delete(id);
     render();
   }
 

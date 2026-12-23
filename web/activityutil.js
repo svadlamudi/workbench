@@ -12,6 +12,11 @@ const activityutil = (() => {
   const FAST_MS = 2000, SLOW_MS = 5000, SLOW_AFTER_MS = 60000;
   // A tab showing a hold reads the list once, OUTCOME_MS after its until, for how it went (contract 3).
   const OUTCOME_MS = 300;
+  // The server's clock: an answer's now is stamped before it travels, so the time it spent on its way
+  // (a loaded machine's event loop holds it hundreds of ms) only ever makes the server look behind.
+  // The largest offset heard in the last CLOCK_MS is the closest, and every tab counts a hold's
+  // seconds alike. A server clock set back (a restart after a clock change) reads ahead until then.
+  const CLOCK_MS = 60000;
   const ENDED = ['done', 'failed', 'stopped', 'undone'];
   const BUSY = ['held', 'queued', 'running', 'waiting'];
 
@@ -88,12 +93,19 @@ const activityutil = (() => {
   // new rev) posts what it read, and the others take it without reading.
   function client(deps) {
     let records = [], rev = null, offset = 0, busySince = 0, timer = 0, inFlight = null, again = false, first = true, wanted = null;
+    let heard = [];
+    function hear(serverNow) {
+      const t = deps.now();
+      heard = heard.filter(h => t - h.at < CLOCK_MS);
+      heard.push({ at: t, offset: serverNow - t });
+      offset = Math.max(...heard.map(h => h.offset));
+    }
     let outcome = 0;
     const asked = new Set(), shown = deps.shown || (() => true);
 
     function apply(answer) {
       if (!answer || !Array.isArray(answer.records)) return;
-      if (answer.now) offset = answer.now - deps.now();
+      if (answer.now) hear(answer.now);
       // revs only rise (a restart starts above every earlier one): an older list, a slower read
       // another tab posted, would roll this tab back and tell its ends a second time
       if (rev !== null && !first && answer.rev <= rev) { schedule(); return; }
@@ -170,9 +182,16 @@ const activityutil = (() => {
       read();
     }
 
+    // put takes a record in at once (a start route's 202, a hold just made), unless the list holds a
+    // newer copy already: a job's end read before its start's answer is put stays, as the revision
+    // it came with answers every later read 304. The clock is in ms, so a run that ends at once can
+    // share its start's changed: then the ended copy is the newer. Kept out or not, the list is read
+    // (a 304 when nothing moved): a Retry in its end's ms is the server's word, not the copy here.
     function put(record, serverNow) {
       if (!record || !record.id) return;
-      if (serverNow) offset = serverNow - deps.now();
+      if (serverNow) hear(serverNow);
+      const have = records.find(r => r.id === record.id), a = (have && have.changed) || 0, b = record.changed || 0;
+      if (have && (a > b || (a === b && ended(have) && !ended(record)))) { read(); return; }
       const before = records;
       records = [record, ...records.filter(r => r.id !== record.id)].sort((a, b) => (b.at || 0) - (a.at || 0));
       const d = diff(before, records);
@@ -237,7 +256,7 @@ const activityutil = (() => {
     };
   }
 
-  return { FAST_MS, SLOW_MS, SLOW_AFTER_MS, OUTCOME_MS, ENDED, BUSY, busy, pollEvery, listed, sections, diff, matches, routeOf, client };
+  return { FAST_MS, SLOW_MS, SLOW_AFTER_MS, OUTCOME_MS, CLOCK_MS, ENDED, BUSY, busy, pollEvery, listed, sections, diff, matches, routeOf, client };
 })();
 
 if (typeof module !== 'undefined') module.exports = activityutil;

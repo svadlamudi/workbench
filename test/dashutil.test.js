@@ -1585,7 +1585,7 @@ test('leaves the To Do lane alone and puts no-ticket items in their status lanes
 // ---- what a session offers: Attach and Resume, Details, moving into a workspace, Create workspace
 
 const { rowAction, sessionActs, sessionBadge, sessionMenu, placeOf, attachTip, resumeTip, moveKind, moveOffer, createOffer, busyNote, cdCommand, moveProblem,
-  workspaceTitle, baseChoices, workspaceRequest, submitOutside, repoRow, REPO_ROW } = require('../web/dashutil.js');
+  workspaceTitle, createSub, baseChoices, workspaceRequest, submitOutside, repoRow, REPO_ROW } = require('../web/dashutil.js');
 
 const CONV = '33333333-3333-4333-8333-333333333333';
 // The kinds of sessions the board shows, of PROJ-1003 unless said: a claude in Workbench's
@@ -1696,6 +1696,14 @@ test('offers Create workspace for a conversation of no ticket', () => {
   assert.strictEqual(workspaceTitle({ transcript: { title: '  Fix   the flaky export test ' } }, 'ignored'), 'Fix the flaky export test');
   assert.strictEqual(workspaceTitle({}, '\n  why does the export\nflake?'), 'why does the export');
   assert.strictEqual([...workspaceTitle({}, 'x'.repeat(300))].length, 200);
+  for (const [s, prompt, where, want] of [
+    [{ id: CONV, transcript: { title: 'Fix the flaky export test' } }, '', '~/code/jobs', 'Fix the flaky export test'],
+    [{ id: CONV }, 'Make the export stream rows\nplease', '~/code/jobs', 'Make the export stream rows'],
+    [{ id: CONV, tmux: { session: 'jobs-claude' } }, 'Make the export stream rows', '', 'jobs-claude · Make the export stream rows'],
+    [{ id: CONV, tmux: { session: 'jobs-claude' } }, '', '', 'jobs-claude'],
+    [{ id: CONV }, '', '~/code/jobs', 'A claude session in ~/code/jobs'],
+    [{ id: CONV }, '', '', 'A claude session'],
+  ]) assert.strictEqual(createSub(s, prompt, where), want, JSON.stringify([s, prompt]));
   assert.deepStrictEqual(baseChoices('me/PROJ-9'), ['origin/main', 'me/PROJ-9']);
   assert.deepStrictEqual(baseChoices(''), ['origin/main']);
 
@@ -1912,7 +1920,7 @@ test('tells a bare ticket, with nothing to work in, and the one a track left in 
   withProfile(PROFILE_OFF, () => assert.ok(bareTicket(tracked) && !retrackable(tracked), 'no ticket tool to finish the track'));
 });
 
-const { JIRA_SEARCH_MIN, HIT_ACTS, jiraQuery, searchOutcome, hitActs, assigneeLabel, jiraFound, takeOver, assignOutcome } = require('../web/dashutil.js');
+const { JIRA_SEARCH_MIN, HIT_ACTS, jiraQuery, searchOutcome, hitActs, assigneeLabel, jiraFound, takeOverWords, assignOutcome } = require('../web/dashutil.js');
 
 test('searches Jira for a query of two characters or more, its white space collapsed, and for the key a key or a link names', () => {
   assert.strictEqual(JIRA_SEARCH_MIN, 2);
@@ -1973,7 +1981,8 @@ test('words whose an issue Jira found is, and what a search of Jira found', () =
 });
 
 test('says what Assign to me did, or why not, and asks before taking an issue over', () => {
-  assert.deepStrictEqual(takeOver('Grace Example'), { title: 'Take it over?', text: 'Assigned to Grace Example in Jira.' });
+  assert.deepStrictEqual(takeOverWords('PROJ-9', 'Grace Example'),
+    { text: 'Taking PROJ-9 from Grace Example', done: 'Took PROJ-9 from Grace Example: it is yours in Jira', failed: 'Not taken over', undone: 'Grace Example keeps PROJ-9' });
   const r = (status, json, text = '') => ({ ok: status >= 200 && status < 300, status, json, text });
   assert.deepStrictEqual(assignOutcome('DEMO-11', r(200, { key: 'DEMO-11', assigned: true })), { ok: true, theirs: '', text: 'Assigned DEMO-11 to you' });
   assert.strictEqual(assignOutcome('demo-11', r(200, { key: 'DEMO-11', assigned: true, team: '00000000-0000-4000-8000-000000000001' })).text,
@@ -1989,7 +1998,7 @@ test('says what Assign to me did, or why not, and asks before taking an issue ov
   assert.strictEqual(assignOutcome('DEMO-11', r(502, {})).text, 'Cannot assign DEMO-11 to you: the request failed');
 });
 
-const { statusBody, jiraFollows, moveTip, mergeFirst, cleanRun, jiraMerged, moveOutcome, mergeAnyway, moveOnItsWay } = require('../web/dashutil.js');
+const { statusBody, jiraFollows, moveTip, mergeFirst, cleanRun, jiraMerged, moveOutcome, moveOnItsWay } = require('../web/dashutil.js');
 
 test('moves a card leaving Jira as it is for good from the confirm, and until the next refresh beside Today', () => {
   assert.deepStrictEqual(statusBody('PROJ-1003', 'merged'), { key: 'PROJ-1003', status: 'merged' }, 'a drag: Jira first');
@@ -2101,10 +2110,8 @@ test('says how a move went, what Jira did first, and why Jira could not', () => 
   const refused = moveOutcome('PROJ-1003', 'merged', r(502, { key: 'PROJ-1003', error: `could not move PROJ-1003 to Ready to Ship: ${stuck}; the ticket was not moved`,
     jira: step(1, stuck, ['In Progress', 'In Review']) }));
   assert.deepStrictEqual(refused, { ok: false, refused: stuck, text: `Jira could not move PROJ-1003 to Ready to Ship: ${stuck}; the card stays where it was` });
-  assert.deepStrictEqual(mergeAnyway('PROJ-1003', refused.refused),
-    { title: 'Move the card to Ready to Ship anyway and leave Jira as it is?', text: `Jira could not move PROJ-1003 to Ready to Ship: ${stuck}.` });
   assert.strictEqual(moveOutcome('PROJ-1003', 'merged', r(502, { jira: step(1, 'twg jira workitem transition: The transition is not valid for the issue.\n', []) })).refused,
-    'twg jira workitem transition: The transition is not valid for the issue', 'its end left to the question');
+    'twg jira workitem transition: The transition is not valid for the issue', 'its end left to the failure');
 
   assert.deepStrictEqual(moveOutcome('PROJ-1003', 'merged', r(200, { ok: false, output: 'ticket: the ledger is locked\nmore',
     jira: step(0, 'PROJ-1003: In Review → Ready to Ship', ['In Review', 'Ready to Ship']) })),
@@ -2135,10 +2142,6 @@ test('moves Jira to In Review with a Jira ticket moved to in-review, and asks to
   const refused = moveOutcome('PROJ-1034', 'in-review', r(502, { key: 'PROJ-1034', error: `could not move PROJ-1034 to In Review: ${stuck}; the ticket was not moved`,
     jira: step(1, stuck, ['Blocked']) }));
   assert.deepStrictEqual(refused, { ok: false, refused: stuck, text: `Jira could not move PROJ-1034 to In Review: ${stuck}; the card stays where it was` });
-  assert.deepStrictEqual(mergeAnyway('PROJ-1034', refused.refused, 'in-review'),
-    { title: 'Move the card to In Review anyway and leave Jira as it is?', text: `Jira could not move PROJ-1034 to In Review: ${stuck}.` });
-  assert.deepStrictEqual(mergeAnyway('PROJ-1003', 'it failed', 'merged'),
-    { title: 'Move the card to Ready to Ship anyway and leave Jira as it is?', text: 'Jira could not move PROJ-1003 to Ready to Ship: it failed.' });
 });
 
 test('takes no other move of a ticket while one waits for the server, as a move to Merged does while Jira walks', () => {

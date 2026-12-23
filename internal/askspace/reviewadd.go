@@ -9,6 +9,7 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
+	"io"
 	"log/slog"
 	"net/http"
 	"path/filepath"
@@ -17,6 +18,7 @@ import (
 	"sync"
 	"time"
 
+	"github.com/svadlamudi/workbench/internal/activity"
 	"github.com/svadlamudi/workbench/internal/fsx"
 	"github.com/svadlamudi/workbench/internal/httpx"
 	"github.com/svadlamudi/workbench/internal/review"
@@ -48,7 +50,9 @@ import (
 //     card, or with folded only marks it taken onto the board.
 //
 // An add is kept addKeep after its last change, one with a card that failed addKeepFailed; Workbench
-// stopping cancels what runs, and a restart forgets them.
+// stopping cancels what runs, and a restart forgets them. Each add is a job of the activity store as
+// well (reviewaddjob.go): POST answers 202 with its record (job) beside it, and the record is what
+// the bell lists and what a restart leaves, failed with Retry.
 
 const (
 	addKeep       = time.Hour
@@ -135,9 +139,11 @@ type addJob struct {
 	Joined  []string   `json:"joined"` // the links left out: an add held them already
 	Busy    bool       `json:"busy"`
 	Folded  bool       `json:"folded"`
-	Changed time.Time  `json:"changed"` // when it last changed: a step, a retry, a card forgotten
-	Tries   int        `json:"tries"`   // the retries asked of it, so that each end it comes to is told once
+	Changed time.Time  `json:"changed"`          // when it last changed: a step, a retry, a card forgotten
+	Tries   int        `json:"tries"`            // the retries asked of it, so that each end it comes to is told once
+	Record  string     `json:"record,omitempty"` // its job's record in the activity store
 
+	body           []byte // the request that started it, kept with its record for Retry
 	guidance, card string
 	react          bool
 	cols, rows     int
@@ -146,6 +152,7 @@ type addJob struct {
 // reviewAdds are a server's adds.
 type reviewAdds struct {
 	a        *Askspaces
+	jobs     *activity.Jobs
 	mu       sync.Mutex
 	starting sync.Mutex // one review space made at a time, as the page made them one after another
 	adds     []*addJob
@@ -167,6 +174,14 @@ func newReviewAdds(a *Askspaces) *reviewAdds {
 	ctx, stop := context.WithCancel(context.Background())
 	ra := &reviewAdds{a: a, ctx: ctx, stop: stop, now: time.Now}
 	s := a.S
+	if s != nil {
+		ra.jobs = activity.JobsOf(s)
+	} else { // the tests' adds, with no server: a store of their own, kept nowhere
+		store := activity.New(activity.Options{})
+		ra.jobs = activity.NewJobs(store)
+		_ = store.Start()
+	}
+	ra.jobs.Kind(addJobName, ra.addKind())
 	ra.readSlack = func(ctx context.Context, link string) (review.SlackRead, error) {
 		return review.ReadSlack(ctx, s, link)
 	}
@@ -204,18 +219,33 @@ func (ra *reviewAdds) register(mux *http.ServeMux) {
 
 // ---- the routes
 
+// handleAdd answers 202 with the add and its job's record (job), or 200 with the add alone when
+// every link joined an add that holds it already and nothing was kept.
 func (ra *reviewAdds) handleAdd(w http.ResponseWriter, r *http.Request) {
 	var in addRequest
-	if err := httpx.AskspaceDecode(r, &in); err != nil {
-		askspaceFail(w, http.StatusBadRequest, err)
-		return
+	body, err := io.ReadAll(io.LimitReader(r.Body, httpx.MaxAskspaceBody))
+	if err == nil {
+		r.Body = io.NopCloser(bytes.NewReader(body))
+		err = httpx.AskspaceDecode(r, &in)
 	}
-	j, err := ra.add(in)
 	if err != nil {
 		askspaceFail(w, http.StatusBadRequest, err)
 		return
 	}
-	httpx.WriteJSON(w, j)
+	j, err := ra.add(in, body)
+	if err != nil {
+		askspaceFail(w, http.StatusBadRequest, err)
+		return
+	}
+	if j.Record == "" {
+		httpx.WriteJSON(w, j)
+		return
+	}
+	rec, _, _ := ra.jobs.Get(j.Record)
+	httpx.WriteJSONAs(w, http.StatusAccepted, struct {
+		*addJob
+		Job activity.Record `json:"job"`
+	}{j, rec})
 }
 
 func (ra *reviewAdds) handleList(w http.ResponseWriter, r *http.Request) {
@@ -259,7 +289,26 @@ func (ra *reviewAdds) handleForget(w http.ResponseWriter, r *http.Request) {
 // ---- the adds
 
 // add checks an add and starts it.
-func (ra *reviewAdds) add(in addRequest) (*addJob, error) {
+func (ra *reviewAdds) add(in addRequest, body []byte) (*addJob, error) {
+	ra.mu.Lock()
+	defer ra.mu.Unlock()
+	j, err := ra.makeLocked(in, body)
+	if err != nil {
+		return nil, err
+	}
+	if j.Slack == nil && len(j.Cards) == 0 {
+		return ra.copyLocked(j), nil // every link joined an add that holds it: nothing to keep
+	}
+	ra.keepLocked(j)
+	if j.Slack != nil && j.Slack.State == addRead {
+		ra.reactLocked(j)
+	}
+	ra.goLocked(j)
+	return ra.copyLocked(j), nil
+}
+
+// makeLocked checks an add and makes it, its cards placed, not kept or started. Under mu.
+func (ra *reviewAdds) makeLocked(in addRequest, body []byte) (*addJob, error) {
 	slack := strings.TrimSpace(in.Slack)
 	if slack == "" && len(in.Groups) == 0 {
 		return nil, errors.New("nothing to add: a Slack message's link, or the pull requests of a message")
@@ -278,11 +327,9 @@ func (ra *reviewAdds) add(in addRequest) (*addJob, error) {
 			}
 		}
 	}
-	ra.mu.Lock()
-	defer ra.mu.Unlock()
 	now := ra.now()
 	j := &addJob{ID: textx.RandomHex(8), At: timex.RFC3339(now), Start: in.Start, Run: in.Start && in.Run, Cards: []*addCard{}, Joined: []string{},
-		guidance: guidance, card: in.Card, react: in.React, cols: in.Cols, rows: in.Rows, Changed: now}
+		body: body, guidance: guidance, card: in.Card, react: in.React, cols: in.Cols, rows: in.Rows, Changed: now}
 	if slack != "" {
 		j.Slack = &addSlack{Link: slack, State: addReading}
 		if len(in.Groups) > 0 {
@@ -290,15 +337,7 @@ func (ra *reviewAdds) add(in addRequest) (*addJob, error) {
 		}
 	}
 	ra.place(j, in.Groups)
-	if j.Slack == nil && len(j.Cards) == 0 {
-		return ra.copyLocked(j), nil // every link joined an add that holds it: nothing to keep
-	}
-	ra.keepLocked(j)
-	if j.Slack != nil && j.Slack.State == addRead {
-		ra.reactLocked(j)
-	}
-	ra.goLocked(j)
-	return ra.copyLocked(j), nil
+	return j, nil
 }
 
 // place makes j's cards of groups, a link a live card of an add holds already joining it (Joined):
@@ -412,18 +451,7 @@ func (ra *reviewAdds) retry(id string, card *int) (*addJob, int, error) {
 		if c.State != addFailed {
 			return nil, http.StatusConflict, fmt.Errorf("%s did not fail", addCardName(c))
 		}
-		switch c.Step {
-		case addStepRead:
-			c.State = addReading
-			for _, p := range c.PRs {
-				if p.State != addRead {
-					p.State, p.Error = addReading, ""
-				}
-			}
-		default: // start, run: the space's step again, from where it stopped
-			c.State = addRead
-		}
-		c.Step, c.Error = "", ""
+		resetCard(c)
 	}
 	j.Tries++
 	j.Changed = ra.now()
@@ -459,25 +487,14 @@ func (ra *reviewAdds) forget(in addTarget) (int, error) {
 	return 0, nil
 }
 
-// goLocked has a worker run j's steps unless one does already, which picks up what changed. Under mu.
-func (ra *reviewAdds) goLocked(j *addJob) {
-	if j.Busy {
-		return
-	}
-	j.Busy = true
-	ra.wg.Add(1)
-	go func() {
-		defer ra.wg.Done()
-		ra.work(j)
-	}()
-}
-
-// work runs j's steps until none is left: the Slack read, then each card's read, start and run.
-func (ra *reviewAdds) work(j *addJob) {
+// work runs j's steps until none is left, or its job is stopped: the Slack read, then each card's
+// read, start and run, its record told how the add stands after each.
+func (ra *reviewAdds) work(ctx context.Context, j *addJob, run *activity.Run) {
 	for {
 		ra.mu.Lock()
-		step := ra.nextLocked(j)
-		if step == nil || ra.ctx.Err() != nil {
+		step := ra.nextLocked(ctx, j)
+		ra.publishLocked(j, run)
+		if step == nil || ctx.Err() != nil {
 			j.Busy = false
 			j.Changed = ra.now()
 			ra.mu.Unlock()
@@ -492,30 +509,33 @@ func (ra *reviewAdds) work(j *addJob) {
 }
 
 // nextLocked is j's next step, nil once none is left. Under mu.
-func (ra *reviewAdds) nextLocked(j *addJob) func() {
+func (ra *reviewAdds) nextLocked(ctx context.Context, j *addJob) func() {
 	if j.Slack != nil && j.Slack.State == addReading {
 		link := j.Slack.Link
-		return func() { ra.slackStep(j, link) }
+		return func() { ra.slackStep(ctx, j, link) }
 	}
 	for _, c := range j.Cards {
 		switch {
 		case c.State == addReading:
-			return func() { ra.readStep(j, c) }
+			return func() { ra.readStep(ctx, j, c) }
 		case c.State == addRead && j.Start:
 			c.State = addStarting
 			j.Changed = ra.now()
-			return func() { ra.startStep(j, c) }
+			return func() { ra.startStep(ctx, j, c) }
 		}
 	}
 	return nil
 }
 
 // slackStep reads the Slack message, its cards placed as the page reads a message (addPastesOf).
-func (ra *reviewAdds) slackStep(j *addJob, link string) {
-	got, err := ra.readSlack(ra.ctx, link)
+func (ra *reviewAdds) slackStep(ctx context.Context, j *addJob, link string) {
+	got, err := ra.readSlack(ctx, link)
 	ra.mu.Lock()
 	defer ra.mu.Unlock()
 	j.Changed = ra.now()
+	if ctx.Err() != nil {
+		return // stopped: the read is left to stopLocked to say
+	}
 	if j.Slack == nil || j.Slack.Link != link {
 		return // forgotten meanwhile
 	}
@@ -579,7 +599,7 @@ func (ra *reviewAdds) reactLocked(j *addJob) {
 // readStep reads a card's pull requests from GitHub one at a time, each filling in as it lands; a
 // card one of whose PRs GitHub could not read fails at its read. A PR GitHub has none at the link
 // (missing) is added as a link, as Add PRs… says, and its review start goes on.
-func (ra *reviewAdds) readStep(j *addJob, c *addCard) {
+func (ra *reviewAdds) readStep(ctx context.Context, j *addJob, c *addCard) {
 	for {
 		ra.mu.Lock()
 		i := slices.IndexFunc(c.PRs, func(p *addPR) bool { return p.State == addReading })
@@ -588,10 +608,13 @@ func (ra *reviewAdds) readStep(j *addJob, c *addCard) {
 			u = c.PRs[i].URL
 		}
 		ra.mu.Unlock()
-		if i < 0 || ra.ctx.Err() != nil {
+		if i < 0 || ctx.Err() != nil {
 			break
 		}
-		rows, failure, on := ra.readPRs(ra.ctx, []string{u})
+		rows, failure, on := ra.readPRs(ctx, []string{u})
+		if ctx.Err() != nil {
+			return // stopped: the card is left to stopLocked to say
+		}
 		ra.mu.Lock()
 		if c.State != addReading || i >= len(c.PRs) || c.PRs[i].URL != u {
 			ra.mu.Unlock()
@@ -616,8 +639,8 @@ func (ra *reviewAdds) readStep(j *addJob, c *addCard) {
 	}
 	ra.mu.Lock()
 	defer ra.mu.Unlock()
-	if c.State != addReading {
-		return // forgotten meanwhile
+	if c.State != addReading || ctx.Err() != nil {
+		return // forgotten meanwhile, or stopped
 	}
 	var failed []string
 	why := ""
@@ -636,7 +659,7 @@ func (ra *reviewAdds) readStep(j *addJob, c *addCard) {
 
 // startStep makes the card's review space and, with run, starts its reviewer; a space made already
 // (a retry of its run) is not made again.
-func (ra *reviewAdds) startStep(j *addJob, c *addCard) {
+func (ra *reviewAdds) startStep(ctx context.Context, j *addJob, c *addCard) {
 	ra.mu.Lock()
 	path, req := c.Path, ra.requestLocked(j, c)
 	ra.mu.Unlock()
@@ -644,7 +667,7 @@ func (ra *reviewAdds) startStep(j *addJob, c *addCard) {
 	step := addStepStart
 	if path == "" {
 		ra.starting.Lock()
-		path, err = ra.open(ra.ctx, req, j.guidance)
+		path, err = ra.open(ctx, req, j.guidance)
 		ra.starting.Unlock()
 	}
 	name := ""
@@ -659,6 +682,9 @@ func (ra *reviewAdds) startStep(j *addJob, c *addCard) {
 		return // forgotten meanwhile
 	}
 	c.Path = path
+	if err != nil && ctx.Err() != nil {
+		return // stopped: left to stopLocked to say, the space kept if it was made
+	}
 	if err != nil {
 		c.State, c.Step, c.Error = addFailed, step, err.Error()
 		if step == addStepRun {

@@ -131,7 +131,7 @@
     const go = () => openFile(r.path, { line: r.a, col: 0, center: true }).then(f => {
       if (typeof setMarks === 'function') setMarks(f, [[r.a, r.b]]);
       if (typeof revealRange === 'function') revealRange(f, r.a, r.b);
-    }).catch(() => toast(`Cannot open ${r.path}`));
+    }).catch(() => CB.notify.fail({ text: `Cannot open ${r.path}` }));
     if (CB.pane && CB.pane.reveal) CB.pane.reveal(go); else go();
   }
 

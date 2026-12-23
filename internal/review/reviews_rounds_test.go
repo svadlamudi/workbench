@@ -376,6 +376,14 @@ func TestReviewQueuesForAStartingClaude(t *testing.T) {
 	if res.OK || !res.Queued || res.Conflict == nil || res.Conflict.Reason != "busy" || res.Conflict.Detail != "claude in DEMO-7-claude has not registered yet" {
 		t.Fatalf("a claude starting: %+v", res)
 	}
+	// the round says why it waits, so Send now waits for the claude too (Z7-09), and the dispatcher's
+	// next try meanwhile keeps it so: a hold, not a failure
+	for _, when := range []string{"queued", "tried again"} {
+		if rd := RoundOf(t, e.Get(t, e.WS), res.Round); rd.LastError != "busy: claude in DEMO-7-claude has not registered yet" || rd.Attempts != 0 {
+			t.Errorf("%s, the round: lastError %q, attempts %d", when, rd.LastError, rd.Attempts)
+		}
+		e.Rv.dispatchOnce(context.Background())
+	}
 	e.Register(t, pid, terminal.ClaudeIdle)
 	e.Rv.dispatchOnce(context.Background())
 	if got := testkit.TypedLines(t, typed, 1); got[0] != res.Prompt {

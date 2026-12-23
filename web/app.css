@@ -234,8 +234,7 @@ kbd { font: var(--fs-sm, 12px) var(--ui-font); color: var(--text-dim); }
 .wh-tools .tb-widget { height: var(--h-row, 22px); font-size: var(--fs-sm, 12px); font-weight: 400; color: var(--text-dim); }
 .wh-tools .tb-icon { height: 22px; width: 24px; }
 .wh-tools .tb-changes { padding-right: 6px; margin-right: 2px; }
-@media (max-width: 1280px) { #chgCount, #chgReviewed, #tbPull .cv-pull-label, #tbClean .tb-clean-label { display: none; } }
-@media (max-width: 1080px) { #tbBranch { display: none; } }
+@media (max-width: 1280px) { #chgCount, #chgReviewed, #tbClean .tb-clean-label { display: none; } }
 .tb-left, .tb-right { display: flex; align-items: center; gap: 4px; min-width: 0; }
 .tb-right { flex-shrink: 0; }
 .logo { width: 22px; height: 22px; border-radius: 6px; background: var(--logo-bg); display: grid; place-items: center; margin: 0 6px 0 4px; flex: none; }
@@ -509,11 +508,32 @@ kbd { font: var(--fs-sm, 12px) var(--ui-font); color: var(--text-dim); }
 .ld-job .ld-meter { width: 96px; }
 .ld-job .ld-cancel { flex: none; }
 .ld-note { margin-top: 6px; color: var(--text-dim); font-size: var(--fs-xs, 11.5px); }
+/* a job's dialog after submit (jobs.js CB.jobs.watch): its line (.ld-job), that it keeps going, its
+   parts each landing as it ends; ended, how, a stop alone in red */
+.jb-job { display: flex; flex-direction: column; gap: 8px; min-width: 0; }
+.jb-keep { display: flex; align-items: center; justify-content: space-between; gap: 8px; }
+.jb-parts { display: flex; flex-direction: column; gap: 4px; }
+.jb-parts:empty { display: none; }
+.jb-part { display: flex; align-items: baseline; gap: 8px; min-width: 0; font-size: var(--fs-sm, 12px); }
+.jb-part > .ld-spin, .jb-part > .jb-g { flex: none; align-self: center; margin: 0; }
+.jb-name { flex: none; font-weight: 600; }
+.jb-title { flex: 1 1 0; min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; color: var(--text-dim); }
+.jb-words { flex: 0 1 auto; min-width: 0; margin-left: auto; color: var(--text-dim); overflow-wrap: anywhere; text-align: right; }
+.jb-g { display: inline-flex; width: 12px; justify-content: center; color: var(--text-dim); }
+.jb-g.jb-left { color: var(--text-dimmer); }
+.jb-part[data-state="failed"] .jb-g, .jb-part[data-state="failed"] .jb-words, .jb-end[data-end="failed"] .jb-g { color: var(--fail-text); }
+.jb-end { display: flex; align-items: baseline; gap: 8px; min-width: 0; padding: 6px 10px; border: 1px solid var(--g-2c); border-radius: 6px; background: var(--g-1b); font-size: var(--fs-sm, 12px); line-height: 1.4; }
+.jb-t { flex: 1; min-width: 0; overflow-wrap: anywhere; }
+.jb-took { flex: none; color: var(--text-dim); font-variant-numeric: tabular-nums; }
 
 /* ---------- status bar ---------- */
 #statusbar { grid-area: status; position: relative; z-index: 13; background: var(--statusbar-bg); border-top: 1px solid var(--divider); display: flex; align-items: center; justify-content: space-between; padding: 0 10px; color: var(--statusbar-text); font-size: var(--fs-sm, 12px); gap: 12px; min-width: 0; }
 /* under a top view (app.js updateStatusBar) only what holds everywhere stays: the connection, Remote, ⌘K, Help */
-#statusbar.sb-cover :is(#sbCrumbs, #sbGit, #sbLink, #sbPos, #sbEol, #sbEnc, #sbIndent, #sbState, #sbIndex, #sbGopls, #sbRemote) { display: none; }
+#statusbar.sb-cover :is(#sbCrumbs, #sbGit, #sbLink, #sbPos, #sbEol, #sbEnc, #sbIndent, #sbState, #sbGopls, #sbRemote) { display: none; }
+/* short of room (app.js fitStatusBar) the bar gives up, in turn, the indent, Copy link and the branch,
+   and its path shortens to the file's icon and name */
+#statusbar .sb-drop { display: none; }
+#statusbar[data-drop~="path"] #sbCrumbs > :not(.ic):not(:last-child) { display: none; }
 #statusbar.sb-cover .sb-right { margin-left: auto; }
 .sb-crumbs { display: flex; align-items: center; gap: 4px; white-space: nowrap; overflow: hidden; min-width: 0; }
 .sb-crumbs .sep { color: var(--text-dimmer); }
@@ -524,16 +544,20 @@ kbd { font: var(--fs-sm, 12px) var(--ui-font); color: var(--text-dim); }
 .sb-crumbs > span:not(.sep) { flex: 0 9999 auto; min-width: 1.2em; overflow: hidden; text-overflow: ellipsis; }
 .sb-crumbs > span:not(.sep):last-child { flex-shrink: 1; min-width: 2.5em; }
 .sb-right { display: flex; align-items: center; white-space: nowrap; flex: 0 1 auto; min-width: 0; }
-.sb-right > :not(.hidden):not(:empty) + :not(.hidden):not(:empty) { border-left: 1px solid var(--divider); }
+/* a hairline before every cell shown after another one shown, whatever is hidden or dropped between */
+.sb-right > :not(.hidden, .sb-drop, :empty) ~ :not(.hidden, .sb-drop, :empty) { border-left: 1px solid var(--divider); }
 .sb-right > * { padding: 0 10px; }
 .sb-right > :empty:not(button) { display: none; }
-.sb-index { color: var(--text-dimmer); }
 .sb-help { display: grid; place-items: center; color: var(--statusbar-text); padding-right: 0 !important; }
 .sb-help:hover { color: var(--text-strong); }
 .sb-gopls { overflow: hidden; text-overflow: ellipsis; max-width: 360px; }
 .sb-link { display: inline-flex; align-items: center; color: var(--statusbar-text); font-size: var(--fs-sm, 12px); }
 .sb-link:hover { color: var(--text-strong); }
 .sb-conn { display: inline-flex; align-items: center; gap: 8px; color: var(--warn, var(--text-strong)); font-size: var(--fs-sm, 12px); white-space: nowrap; }
+/* a sentence in the bar (the connection's, gopls') and its short form: the bar short of room says the
+   short one, whole, the sentence in its tooltip (app.js sbSay, fitStatusBar); never cut with … */
+#statusbar .sb-short, #statusbar[data-drop~="short"] .sb-full { display: none; }
+#statusbar[data-drop~="short"] .sb-short { display: inline; }
 .sb-conn-retry { color: var(--text-strong); font-size: inherit; text-decoration: underline; text-underline-offset: 2px; }
 .sb-gopls.busy::before { content: ""; display: inline-block; width: 8px; height: 8px; border-radius: 50%; background: var(--work); margin-right: 6px; animation: st-pulse var(--motion-pulse) ease-in-out infinite; } /* pulse */
 .sb-gopls.ok::before { content: ""; display: inline-block; width: 7px; height: 7px; border-radius: 50%; background: var(--done); margin-right: 6px; }
@@ -583,11 +607,13 @@ kbd { font: var(--fs-sm, 12px) var(--ui-font); color: var(--text-dim); }
 }
 .toast { position: fixed; z-index: 60; left: 50%; bottom: 40px; translate: -50% 0; display: flex; flex-direction: column; align-items: center; gap: 6px; width: max-content; max-width: min(560px, calc(100vw - 32px)); pointer-events: none; }
 /* CB.notify's pill (notify.js): the ring with its second (a hold, an Undo), a mark (✓ done, the red
-   square ✕ a failure, ↶ taken back) or none (a passing word), the ticket key, the words and a dim
-   second line, then its buttons. Neutral: the marks are the only colour, no band, never orange */
-.nb { --nb-left: 1; pointer-events: auto; position: relative; max-width: 100%; box-sizing: border-box; display: flex; align-items: center; gap: 9px; min-height: 36px; padding: 5px 6px 5px 10px; background: var(--tooltip-bg); border: 1px solid var(--tooltip-border); border-radius: 8px; box-shadow: 0 6px 20px color-mix(in srgb, var(--shadow) 50%, transparent); color: var(--g-e0); font-size: var(--fs-md, 12.5px); }
-.nb .nk { flex: none; color: var(--g-ff); font-weight: 700; }
-.nb-w { flex: 1 1 auto; display: flex; flex-direction: column; min-width: 0; line-height: 1.3; padding-right: 4px; overflow-wrap: anywhere; }
+   square ✕ a failure, ↶ taken back) or none (a passing word), the words led by the ticket key and a
+   dim second line, then its buttons: one group, which drops under the words, right-aligned, before it
+   leaves them less than 12rem. Neutral: the marks are the only colour, no band, never orange */
+.nb { --nb-left: 1; pointer-events: auto; position: relative; max-width: 100%; box-sizing: border-box; display: flex; align-items: center; gap: 9px; flex-wrap: wrap; row-gap: 4px; min-height: 36px; padding: 5px 6px 5px 10px; background: var(--tooltip-bg); border: 1px solid var(--tooltip-border); border-radius: 8px; box-shadow: 0 6px 20px color-mix(in srgb, var(--shadow) 50%, transparent); color: var(--g-e0); font-size: var(--fs-md, 12.5px); }
+.nb .nk { color: var(--g-ff); font-weight: 700; }
+.nb-w { flex: 1 1 12rem; display: flex; flex-direction: column; min-width: 0; line-height: 1.3; padding-right: 4px; overflow-wrap: break-word; }
+.nb-acts { flex: none; margin-left: auto; display: flex; align-items: center; gap: 6px; }
 .nb-w small { color: var(--text-dim); font-size: var(--fs-sm, 11.5px); }
 .nb-undo, .nb-act { flex: none; height: 24px; padding: 0 8px; border-radius: 5px; border: 1px solid var(--g-55); color: var(--g-ff); font-weight: 600; font-size: var(--fs-sm, 12px); display: inline-flex; align-items: center; gap: 7px; white-space: nowrap; }
 .nb-undo:hover, .nb-act:hover { background: var(--g-44); }
@@ -652,7 +678,7 @@ kbd { font: var(--fs-sm, 12px) var(--ui-font); color: var(--text-dim); }
 
 @media (max-width: 700px) {
   #sidebar { width: 200px; }
-  .tb-status, #tbBranch, #tbBase, #tbPull { display: none; }
+  .tb-status { display: none; }
 }
 
 /* ---------- markdown preview: a pane beside the editor or a review tab's diff (CB.groups.aside) ---------- */
@@ -847,4 +873,3 @@ body.reordering { user-select: none; -webkit-user-select: none; }
 /* The header's second line: the change nav is one tool; once the user has put the tools in an order
    of their own they sit in one row (the changes box and its rule dissolve) and CSS order places them. */
 .tb-nav { display: flex; align-items: center; gap: 2px; min-width: 0; }
-.wh-tools[data-ordered] .tb-changes:not(.hidden) { display: contents; }

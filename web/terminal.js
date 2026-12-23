@@ -171,7 +171,11 @@
 
   // tabsOf lists the sessions with a tab: all but those whose tab was closed, the ticket session
   // first, then as they were created.
-  const tabsOf = h => h.infos.filter(s => !h.closed.has(s.name))
+  // killing are the sessions whose End is held (kill): their tabs are gone meanwhile. ending are those
+  // End several holds, their tabs kept until it is done. A refresh says neither ended by itself: its
+  // hold says so, and the session can go before the hold hears its answer.
+  const killing = new Set(), ending = new Set();
+  const tabsOf = h => h.infos.filter(s => !h.closed.has(s.name) && !killing.has(s.name))
     .sort((a, b) => (b.role === 'ticket') - (a.role === 'ticket') || (+a.created || 0) - (+b.created || 0));
 
   function visibleView() {
@@ -245,7 +249,7 @@
     learnHostTitle(h, list, asked);
     if (path === current) lastRefresh = Date.now();
     // a session that ended by itself or from outside (its shell exited, it was killed elsewhere): say so
-    const ended = h.loaded ? h.infos.filter(s => !h.pinned.has(s.name) && !h.closed.has(s.name) && !list.some(x => x.name === s.name)) : [];
+    const ended = h.loaded ? h.infos.filter(s => !h.pinned.has(s.name) && !h.closed.has(s.name) && !killing.has(s.name) && !ending.has(s.name) && !list.some(x => x.name === s.name)) : [];
     const hadFocus = path === current && termFocused();
     for (const s of ended) { const v = h.views.get(s.name); if (v) dropView(v); }
     h.infos = list.concat(h.infos.filter(s => h.pinned.has(s.name) && !list.some(x => x.name === s.name)));
@@ -297,7 +301,7 @@
     }
     const v = view(h, name);
     if (covered()) return; // 'pane-max' comes back once the pane shows again
-    try { await loadXterm(); } catch (err) { toast('Cannot load the terminal: ' + err.message); return; }
+    try { await loadXterm(); } catch (err) { CB.notify.fail({ text: 'Cannot load the terminal: ' + err.message }); return; }
     // A session is attached at the size of the box the terminal really has: never before the pane
     // shows, nor while it is still opening (a smaller client would shrink a live session for all)
     if (!v.term || v.waiting) await boxSettled(v.el);
@@ -555,7 +559,7 @@
   async function pasteImages(v, files) {
     for (const file of files) {
       let a;
-      try { a = await CB.attach.upload(file); } catch (err) { toast(`Cannot paste ${file.name || 'the image'}: ${err.message}`, 6000); continue; }
+      try { a = await CB.attach.upload(file); } catch (err) { CB.notify.fail({ text: `Cannot paste ${file.name || 'the image'}: ${err.message}` }); continue; }
       if (v.closing || !v.term) return;
       typed(v);
       v.term.paste(a.path + ' ');
@@ -807,7 +811,7 @@
 
   // emptyHistory empties a session's tmux history, after wait ms.
   function emptyHistory(name, wait = 0) {
-    const go = () => post('sessions/clear', { name }).catch(err => toast('Cannot clear the history: ' + err.message));
+    const go = () => post('sessions/clear', { name }).catch(err => CB.notify.fail({ text: 'Cannot clear the history: ' + err.message }));
     if (wait > 0) setTimeout(go, wait); else go();
   }
 
@@ -918,11 +922,11 @@
   // since the terminal attached, unless that is the host name too.
   const paneTitle = (v, s) => (v && v.titledAt ? (v.title === hostTitle ? '' : v.title) : s.title);
 
-  // closeTip says what the tab's × does (askClose): an idle shell or an exited pane ends at once,
-  // anything else asks first
-  const closeTip = s => (sessutil.endsAtOnce(s, wbprofile.get().shell)
-    ? (s.dead ? 'Close the tab' : 'End the shell and close the tab (nothing runs in it)')
-    : 'Close the tab (asks whether to end what runs in it)');
+  // closeTip says what the tab's × does (endTab): an exited pane closes at once, anything else ends
+  // with 5 s to undo; Close tab only is on the tab's menu
+  const closeTip = s => (s.dead ? 'Close the tab'
+    : sessutil.endsAtOnce(s, wbprofile.get().shell) ? 'End the shell and close the tab, with 5 s to undo'
+      : 'End it and close the tab, with 5 s to undo (the tab\'s menu has Close tab only, to keep it running)');
 
   // openingHtml is the tab of a session on its way (newSession): its kind's label and a starting dot,
   // busy, taking no click until the server answers and its own tab takes its place.
@@ -1021,7 +1025,8 @@
         : { html: '<span class="mcheck">⟳</span><span>Resume Claude</span>', action: () => { resume(name); } });
     }
     items.push({ html: `<span class="mcheck"></span><span>Clear history</span><span class="mkey">${CTRL_L}</span>`, action: () => clear(name) });
-    items.push('sep', { html: '<span class="mcheck"></span><span>End…</span>', title: 'Ends this terminal; asks first while something runs in it', action: () => { askClose(name); } });
+    items.push('sep', { html: '<span class="mcheck"></span><span>Close tab only</span>', title: 'Keeps it running; the + menu brings its tab back', action: () => { closeTab(name); } });
+    items.push({ html: '<span class="mcheck"></span><span>End</span>', title: 'Ends this terminal, with 5 s to undo', action: () => { endTab(name); } });
     if (h.infos.length > 1) items.push({ html: '<span class="mcheck"></span><span>End several…</span>', title: 'Pick which of this workspace\'s terminals to end, open or not', action: () => { askEnd(); } });
     showMenu(tab, items);
   }
@@ -1049,12 +1054,14 @@
 
   // ---- API (CB.term)
 
-  // newSession starts a shell, claude or codex session in the active workspace and shows it.
-  async function newSession(kind) {
+  // newSession starts a shell, claude or codex session in the active workspace and shows it. With
+  // failed, why it did not start goes there for its caller to tell, instead of a failure of its own.
+  async function newSession(kind, { failed } = {}) {
     const path = workspacePath() || current;
-    if (!path) { toast('Open a workspace first'); return null; }
+    const fail = why => { if (failed) failed(why); else CB.notify.fail({ text: `Cannot start ${kind}: ${why}` }); return null; };
+    if (!path) { if (failed) return fail('no workspace is open'); toast('Open a workspace first'); return null; }
     const t = wsTab(path);
-    if (t.state !== 'open') { toast(`Cannot start ${kind}: ${unavailable(t)}`); return null; }
+    if (t.state !== 'open') return fail(unavailable(t));
     setWorkspace(path);
     if (!panelOpen()) { wantFocus = true; CB.rp.show('terminal'); }
     const { cols, rows } = size();
@@ -1063,7 +1070,7 @@
     renderTabs();
     const done = () => { opening.set(path, (opening.get(path) || []).filter(x => x !== o)); if (!opening.get(path).length) opening.delete(path); };
     let res;
-    try { res = await post('sessions', { kind, workspace: path, cols, rows }); } catch (err) { done(); renderTabs(); toast(`Cannot start ${kind}: ${err.message}`); return null; }
+    try { res = await post('sessions', { kind, workspace: path, cols, rows }); } catch (err) { done(); renderTabs(); return fail(err.message); }
     if (kind !== 'shell') fresh.set(res.name, Date.now() + FRESH_MS);
     done();
     await show(res.name);
@@ -1135,20 +1142,28 @@
     }
   }
 
-  // kill ends a tmux session and everything running in it, after asking (CB.confirm); a second Kill
-  // of it meanwhile does nothing.
-  const killing = new Set();
+  // kill ends a tmux session and everything running in it as a hold (CB.notify), asking nothing: its
+  // tab goes at once, the session is ended (DELETE /api/sessions) only once the hold ends, and Undo or
+  // a failure brings the tab back. A second Kill of it meanwhile does nothing. It answers whether the
+  // session ended.
   async function kill(name) {
     if (killing.has(name)) return false;
+    const info = infoOf(name), h = info && [...hosts.values()].find(x => x.infos.includes(info)), label = info && h ? labelOf(h, info) : name;
     killing.add(name);
+    for (const o of hosts.values()) if (o.active === name) o.active = (tabsOf(o)[0] || {}).name || null;
+    renderTabs();
+    if (panelOpen()) showActive(false);
+    let ended = false;
     try {
-      if (!(await CB.confirm({ title: 'End this terminal?', context: name, text: 'The programs running in it stop.', ok: 'End', danger: true, icon: 'terminal' }))) return false;
-      try { await api('sessions', { name }, { method: 'DELETE' }); } catch (err) { toast(`Cannot kill ${name}: ${err.message}`); return false; }
-      forget(name);
-      return true;
+      const o = await CB.notify.hold({ key: (info && info.ticket) || '', place: h ? { view: 'terminal', ref: h.path } : null, text: `Ending ${label}`, failed: 'Not ended', done: `Ended ${label}`, also: 'The programs running in it stop.', undone: `${label} keeps running`,
+        commit: { method: 'DELETE', url: '/api/sessions?' + new URLSearchParams({ name }) } });
+      ended = o.state === 'done';
     } finally {
       killing.delete(name);
     }
+    if (ended) forget(name);
+    else { renderTabs(); if (panelOpen()) showActive(false); }
+    return ended;
   }
 
   // forget drops what the page keeps of a session that was killed.
@@ -1191,43 +1206,36 @@
     return { m, close };
   }
 
-  // askClose closes a session's tab, by default ending the session too, a destructive action: Close in
-  // the danger style, the keyboard starting on Cancel. Unchecked, the session keeps running, the + menu
-  // can reopen it, and Close Tab Only is the dialog's primary action.
-  async function askClose(name) {
+  // endTab is a tab's ×, its middle-click and its menu's End: an exited pane ends at once, and says so;
+  // anything else ends as a hold (CB.notify.hold, CONTRACT 9), no question: "Ending sh", what stops,
+  // Undo keeping it running. An idle shell holds too, its words short: it may have jobs in the
+  // background, and idle is only the last poll's word. Its tab leaves at once and comes back, as it
+  // was, on Undo or a failure ("Not ended", why on the pill); the session runs until the hold goes
+  // out. Keeping it and hiding its tab is the tab menu's Close tab only.
+  async function endTab(name) {
     const info = infoOf(name);
     if (!info) { closeTab(name); return; }
-    // nothing runs in an idle shell or an exited pane: it ends at once, and says so
-    if (sessutil.endsAtOnce(info, wbprofile.get().shell)) {
-      const h = current && hosts.get(current), label = h ? labelOf(h, info) : info.name;
+    const path = current, h = path && hosts.get(path), label = h ? labelOf(h, info) : info.name;
+    if (info.dead) {
       const failed = await endSessions([name]);
-      toast(failed.length ? failed[0] : `Ended ${label}`, failed.length ? 6000 : 3000);
+      if (failed.length) CB.notify.fail({ text: failed[0] }); else toast(`Ended ${label}`, 3000);
       return;
     }
-    const state = stateOf(info);
-    const note = (info.kind === 'claude' ? 'Its conversation can be resumed later.' : 'Programs running in it stop.') +
-      (busyStates.includes(state) ? ` It is ${state} now: ending it stops that.` : '');
-    const hh = current && hosts.get(current), label = hh ? labelOf(hh, info) : info.name;
-    const { m, close } = modal('term-close', `<h2>End ${esc(label)}?</h2>
-      <label class="tc-check"><input type="checkbox" class="end" checked><span>End what runs in it <span class="tc-note">${esc(note)}</span></span></label>
-      <div class="err"></div>
-      <div class="row-btns"><button class="btn cancel">Cancel</button><button class="btn danger ok">End</button></div>`);
-    const ok = $('.ok', m), end = $('.end', m);
-    end.addEventListener('change', () => {
-      ok.textContent = end.checked ? 'End' : 'Close tab only';
-      ok.classList.toggle('danger', end.checked);
-      ok.classList.toggle('primary', !end.checked);
-    });
-    ok.onclick = async () => {
-      if (!end.checked) { close(); closeTab(name); return; }
-      ok.disabled = true;
-      const failed = await endSessions([name]);
-      if (failed.length) { $('.err', m).textContent = failed[0]; ok.disabled = false; return; }
-      close();
-      toast(`Ended ${label}`, 3000); // as an idle shell's End says (Z7-15)
-    };
-    m.addEventListener('keydown', e => { if (e.key === 'Enter' && !e.target.closest('button')) { e.preventDefault(); ok.click(); } });
-    $('.cancel', m).focus(); // on Cancel, as every question before a destructive action starts (CB.confirm)
+    const wasActive = !!h && h.active === name;
+    closeTab(name);
+    const idle = sessutil.endsAtOnce(info, wbprofile.get().shell);
+    const o = await CB.notify.hold({ ...sessutil.endHold([{ name, label, busy: busyStates.includes(stateOf(info)) }], { key: wsTab(path).key, path }), ...(idle ? { also: '' } : {}) });
+    if (o.state === 'done') forget(name);
+    else backTab(path, name, wasActive);
+  }
+
+  // backTab brings back the tab endTab took away (Undo, a failure): the session is still there.
+  function backTab(path, name, active) {
+    const h = hosts.get(path);
+    if (!h || !h.infos.some(s => s.name === name)) return;
+    if (h.closed.delete(name)) keepClosedOf(h);
+    if (active) h.active = name;
+    if (path === current) { renderTabs(); showActive(false); }
   }
 
   // askEnd lists this workspace's sessions, open or not, to end any of them: the idle and exited ones
@@ -1246,23 +1254,26 @@
     const { m, close } = modal('term-end', `<h2>End terminals in ${esc(basename(current))}</h2>
       <div class="tc-list" data-wm-fit="rows">${rows}</div>
       <div class="tc-sel"><button class="all">Select all</button> · <button class="none">Select none</button></div>
-      <div class="err"></div>
       <div class="row-btns"><button class="btn cancel">Cancel</button><button class="btn danger ok">End selected</button></div>`);
-    const boxes = [...m.querySelectorAll('input[data-name]')], ok = $('.ok', m), err = $('.err', m);
+    const boxes = [...m.querySelectorAll('input[data-name]')], ok = $('.ok', m);
     const ready = () => { const n = boxes.filter(b => b.checked).length; ok.disabled = !n; ok.textContent = n ? `End ${n} terminal${n === 1 ? '' : 's'}` : 'End selected'; };
     for (const b of boxes) b.addEventListener('change', ready);
     $('.all', m).onclick = () => { for (const b of boxes) b.checked = true; ready(); };
     $('.none', m).onclick = () => { for (const b of boxes) b.checked = false; ready(); };
+    // End is one hold (CB.notify.hold) of one request, POST /api/sessions/end: the picker closes at
+    // once, and each session the answer says ended (or found gone) is forgotten, the rest kept
     ok.onclick = async () => {
-      ok.disabled = true;
-      err.textContent = '';
-      const picked = boxes.filter(b => b.checked).map(b => b.dataset.name), labels = new Map(list.map(s => [s.name, labelOf(h, s)]));
-      const failed = await endSessions(picked);
-      if (!failed.length) { close(); toast(picked.length === 1 ? `Ended ${labels.get(picked[0])}` : `Ended ${picked.length} terminals`, 3000); return; }
-      err.textContent = failed.join('\n');
-      for (const b of boxes) if (!infoOf(b.dataset.name)) b.closest('label').remove();
-      boxes.splice(0, boxes.length, ...m.querySelectorAll('input[data-name]'));
-      ready();
+      const picked = boxes.filter(b => b.checked).map(b => list.find(s => s.name === b.dataset.name)).filter(Boolean);
+      if (!picked.length) return;
+      close();
+      for (const s of picked) ending.add(s.name);
+      try {
+        const o = await CB.notify.hold(sessutil.endHold(picked.map(s => ({ name: s.name, label: labelOf(h, s), busy: busyStates.includes(stateOf(s)) })), { key: wsTab(h.path).key, path: h.path }));
+        if (o.state === 'undone') return;
+        for (const s of ((o.answer && o.answer.body) || {}).sessions || []) if (!s.error) forget(s.name);
+      } finally {
+        for (const s of picked) ending.delete(s.name);
+      }
     };
     ready();
     $('.cancel', m).focus(); // on Cancel, as every question before a destructive action starts (CB.confirm)
@@ -1284,8 +1295,8 @@
   }
 
   // resume restarts claude in a session whose claude exited, continuing its conversation. When
-  // claude exited before one began, there is none: it offers to restart claude instead (CB.confirm),
-  // which a second Resume meanwhile leaves to that question.
+  // claude exited before one began, there is none and nothing to lose: it restarts claude in a new
+  // conversation at once, saying so, and a second Resume meanwhile does nothing.
   const restarting = new Set();
   async function resume(name) {
     if (restarting.has(name)) return;
@@ -1294,36 +1305,41 @@
       if (restarting.has(name)) return;
       restarting.add(name);
       try {
-        if (await CB.confirm({ title: 'Restart claude in a new conversation?', text: `Claude exited in “${name}” before a conversation began, so there is nothing to resume.`, ok: 'Restart' })) await restart(name);
+        const info = infoOf(name), label = CB.term.labelOf(name);
+        if (await restart(name)) {
+          CB.notify.result({ key: (info && info.ticket) || '', text: `Restarted claude in ${label} in a new conversation`, also: 'It exited before a conversation began, so there was nothing to resume.' });
+        }
       } finally {
         restarting.delete(name);
       }
       return;
     }
-    if (!r.ok) { toast('Cannot resume: ' + ((r.json && r.json.detail) || said(r)), 6000); return; }
+    if (!r.ok) { CB.notify.fail({ text: 'Cannot resume: ' + ((r.json && r.json.detail) || said(r)) }); return; }
     refresh();
   }
 
   // restart starts claude afresh in a session whose claude exited. The ticket's own session, told by
   // its tags, goes through the ticket route, which starts a new launch in its dead pane; another
-  // becomes a new claude session in its workspace, and the dead one goes once that started.
+  // becomes a new claude session in its workspace, and the dead one goes once that started. It
+  // answers whether claude started.
   async function restart(name) {
     const info = infoOf(name);
-    if (!info) { toast(`No terminal session “${name}”`); return; }
+    if (!info) { toast(`No terminal session “${name}”`); return false; }
     const { cols, rows } = size();
     if (info.role === 'ticket' && info.ticket) {
       const r = await postJSON('sessions/ticket', { ticket: info.ticket, cols, rows, replace: true }).catch(failed);
       const running = r.status === 409 && r.json && r.json.dead === false; // resumed from elsewhere meanwhile
-      if (!r.ok && !running) { toast('Cannot restart: ' + said(r)); return; }
+      if (!r.ok && !running) { CB.notify.fail({ text: 'Cannot restart: ' + said(r) }); return false; }
       await refresh(info.workspace || current);
       await show((r.json && r.json.name) || name);
-      return;
+      return true;
     }
     let res;
-    try { res = await post('sessions', { kind: 'claude', workspace: info.workspace || current, cols, rows }); } catch (err) { toast('Cannot restart: ' + err.message); return; }
+    try { res = await post('sessions', { kind: 'claude', workspace: info.workspace || current, cols, rows }); } catch (err) { CB.notify.fail({ text: 'Cannot restart: ' + err.message }); return false; }
     try { await api('sessions', { name }, { method: 'DELETE' }); } catch { /* gone already */ }
     forget(name);
     await show(res.name);
+    return true;
   }
 
   // toggle shows or hides the terminal. From the keyboard (Alt+F12) it first moves the focus into a
@@ -1454,14 +1470,14 @@
 
   tabsBar.addEventListener('mousedown', e => {
     const tab = e.target.closest('.term-tab');
-    if (tab && e.button === 1) { e.preventDefault(); askClose(tab.dataset.name); }
+    if (tab && e.button === 1) { e.preventDefault(); endTab(tab.dataset.name); }
   });
   tabsBar.addEventListener('click', e => {
     const add = e.target.closest('.term-add');
     if (add) { if (add.hasAttribute('data-menu')) addMenu(add); else newShell(); return; }
     const tab = e.target.closest('.term-tab');
     if (!tab || e.target.closest('.term-tab-rename')) return;
-    if (e.target.closest('.term-tab-x')) askClose(tab.dataset.name); else activate(tab.dataset.name, true);
+    if (e.target.closest('.term-tab-x')) endTab(tab.dataset.name); else activate(tab.dataset.name, true);
   });
   tabsBar.addEventListener('contextmenu', e => {
     const tab = e.target.closest('.term-tab');

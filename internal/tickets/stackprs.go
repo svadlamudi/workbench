@@ -59,7 +59,7 @@ type stackOps struct {
 }
 
 // stacksBySrv holds each server's stackOps.
-var stacksBySrv sync.Map // *server -> *stackOps
+var stacksBySrv serverpkg.PerServer // *server -> *stackOps
 
 func stacksOf(s *serverpkg.Server) *stackOps {
 	if v, ok := stacksBySrv.Load(s); ok {

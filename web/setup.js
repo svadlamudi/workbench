@@ -146,7 +146,7 @@
 
   async function finish(withPicks) {
     const body = SU().finishBody(withPicks);
-    try { await api('setup/finish', {}, json(body)); } catch (err) { toast('Could not save your defaults: ' + err.message, 8000); return false; }
+    try { await api('setup/finish', {}, json(body)); } catch (err) { CB.notify.fail({ text: 'Could not save your defaults: ' + err.message }); return false; }
     toast('Your defaults are saved. Settings changes them any time.', 4000);
     for (const [k, v] of Object.entries(SU().prefsOf({ ...SU().DEFAULTS, ...withPicks }))) CB.prefs.set(k, v);
     CB.theme.set(withPicks.theme || SU().DEFAULTS.theme);

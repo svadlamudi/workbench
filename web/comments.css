@@ -50,7 +50,7 @@
 .cm .cm-also.sel { background: var(--g-2a); box-shadow: inset 0 0 0 1px color-mix(in srgb, var(--overlay) 14%, transparent); cursor: default; }
 .cm-also .pa-pl { width: 64px; }
 .cm-also .tp-tx { flex: 1; min-width: 0; overflow: hidden; text-overflow: ellipsis; color: var(--g-cf); }
-/* the row's ⋯ lies over the row's right end on a fade, so it never squeezes the state word */
+/* the row's ⋯ sits on a fade in the room its row keeps for it (pane.css), over no word */
 .cm .pa-cr > .pa-more { background: linear-gradient(90deg, transparent, var(--g-2a) 35%); width: 34px; justify-items: end; padding-right: 5px; border-radius: 0 6px 6px 0; }
 /* wide: the tabs are one bar, each part as wide as its count; the list reads at a line's length */
 .cm-band { flex: none; display: flex; align-items: stretch; gap: 3px; padding: 12px 14px 10px; border-bottom: 1px solid var(--pa-line); min-width: 0; overflow: hidden; }
@@ -142,3 +142,6 @@
 .cm-ghrb { flex: 1; min-width: 0; }
 .cm-ghrb > :first-child { margin-top: 0; }
 .cm-ghbusy { display: flex; align-items: center; gap: 6px; margin-top: 6px; color: var(--text-dim); font-size: var(--fs-xs, 11.5px); }
+/* a reply drafted to a thread, under its answer (Z6-06): your words, then when it goes */
+.cm-rep { color: var(--g-cf); }
+.cm-rep > .pa-q { flex: none; margin-left: auto; }

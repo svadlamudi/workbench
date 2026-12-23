@@ -299,7 +299,7 @@
       const { P } = TICKET;
       await until(() => READY && CB.ws.dashData() && S.pid === 'nt');
       await until(() => CB.inventory.get(P.nt) && CB.inventory.get(P.a12));
-      CB.asks.undoMs = 0;
+      notifyutil.LIFE.hold = 1; // the answers' holds go at once here
       CB.panes.show('ticket');
       await until(() => !!$1('.tp-title') && !!$1('.tp-repos'));
       if (window.WIDE) {

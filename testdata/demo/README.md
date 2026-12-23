@@ -24,6 +24,7 @@ committing them: the leak guard (`tools/leakcheck`) passes an image only once it
 | File | What it is |
 | --- | --- |
 | `demo.mjs` | the world, Workbench in it, and the screenshots |
+| `jobs.mjs` | waits on a job a route starts (202 `{job}`), as Break Up Changes' making is, to its result in `GET /api/activity`, and on the jobs it starts after (its stack check) |
 | `repos/<repo>/main`, `repos/<repo>/ticket` | each repo's main branch, and the ticket's changes, a commit on its branch |
 | `repos/<repo>/stack` | the changes of `PROJ-14` of the board, which Break Up Changes makes a stack of: `PROJ-14-stack/G1` (`api`, "Tax per line in the API") and `G2` (`web`, "Tax column on the invoice") |
 | `docs/round1`, `docs/round2` | the ticket's plans, QA report and hand-off as review round 1 reads them, and as the ticket session revised them for round 2 |
@@ -34,19 +35,22 @@ committing them: the leak guard (`tools/leakcheck`) passes an image only once it
 | `remote.json` | the made-up Jira issue of `PROJ-12` and its two draft PRs with their reviews, which the Ticket and PRs tabs show |
 | `tix.mjs` | the ticket tool (`ticket_cli`): the ledger of the world, in the protocol of `docs/contracts.md` |
 | `agent.mjs` | what runs wherever an agent would: it notes what it was asked, in `<out>/logs/agent.log`, and does nothing |
+| `walk.mjs` | what runs where claude writes a walkthrough (`walkthrough_cmd`): a short walkthrough of the branch's changes, in claude's stream-json, and exit 0 |
+| `gh.mjs`, `github.json` | the made-up GitHub of `--github`: `gh` as Workbench runs it, over the board's PRs, their reviews and how long CI runs as `github.json` has them |
 
 The world, all of it in `--out`:
 
 - `home/`, the `HOME` of every program the demo runs, with a `PATH` of the system's folders and
   `home/bin`, and a shell prompt naming no user or machine: `code/api` and `code/web`, the clones; `code/spaces/PROJ-12`, the ticket's space, with a
   worktree of each on `me/PROJ-12` and its docs folder `ticket-docs`, captures in `ticket-docs/qa`;
-  `tickets/`, the ledger; `bin/tix` and `bin/agent`.
+  `tickets/`, the ledger; `bin/tix`, `bin/agent`, `bin/walk` and, with `--github`, `bin/gh`.
 - `config/`, Workbench's config folder: `config.json`, with the machine keys of
-  `examples/profile/config-additions.json` and every agent command `bin/agent`; `profile/`, a copy of
+  `examples/profile/config-additions.json`, every agent command `bin/agent` and the walkthrough's `bin/walk`; `profile/`, a copy of
   `examples/profile`; `reviews/`, the review of the space.
 - `origin/api.git`, `origin/web.git`: the clones' `origin`, whose `main` moved on by three commits
   after the ticket's branches left it, for Pull in latest main.
-- `logs/`: Workbench's log and the agent's.
+- `github/prs.json`, with `--github`: the made-up GitHub's PRs, as `gh` leaves them.
+- `logs/`: Workbench's log, the agent's (and the walkthroughs') and `gh.log`, each call of `bin/gh`.
 
 How the review comes about: the ticket tool starts `PROJ-12` and makes its space; each repo's changes
 are committed on its branch, and `origin`'s `main` moves on. The plans, the QA report and the hand-off
@@ -62,6 +66,11 @@ drafts follow, the one on the recording with the still of its frame (`POST /api/
 (`POST /api/stacks/breakup`, stacked) breaks it up into the groups `G1` and `G2` of
 `code/spaces/PROJ-14-stack`, the world's one stack, for the Stacks pane and Split off.
 
+`test/demoworld.test.js` builds a world with a build of the tree in the gates' node tests (about 30 s),
+and checks what each of those routes made: so a route the world calls that answers in a new shape
+fails there, and the kit changes with it. The routes only `shots` calls (`POST /api/envs/set`, the
+page's stubs of the remote ones) are not in it.
+
 `shots` opens the space in Chrome and goes through the screenshots in the order `demo.mjs`'s `shots`
 lists them: it sets the ticket's sandbox (`POST /api/envs/set`) with a file of two made-up logins,
 0600 in `home/.cache/tix`, before the Env tab, starts a shell for the terminal, and makes the
@@ -74,7 +83,34 @@ walkthrough's shot loads the page again. Chrome runs with `--disable-3d-apis`, s
 terminal draws its text in the page rather than in WebGL, where the demo could not read it. The demo
 refuses a `--port` something answers on already.
 
-Options: `--port` (7979), `--tmux-socket` (`workbench-demo`; the demo refuses a socket a tmux server
+## GitHub and walkthroughs
+
+The world has no GitHub unless asked: `world --github` (once the world is built, so the build is the
+same) or `serve --github` (a world built before too) puts `gh.mjs` on the world's `PATH` as `bin/gh`,
+as the Go tests put their stand-ins for gh (`internal/testkit`), and Workbench, finding gh, turns
+GitHub on at its next start. It reads nothing from the network: its PRs are those the board's ledger
+entries record, in `github/prs.json`.
+
+    node testdata/demo/demo.mjs world --out /tmp/workbench-demo --workbench /tmp/workbench --github
+    node testdata/demo/demo.mjs serve --out /tmp/workbench-demo --workbench /tmp/workbench
+
+- A merge run: `PROJ-13`'s `api#41` and `web#88` are approved, `api#41`'s CI running. Merge 2 in
+  order on its PRs tab (its space first: `tix space PROJ-13 api web` with the world's `HOME`) waits on
+  CI, which turns green 20 seconds (`ciSeconds`) after GitHub is first asked, merges it, waits on the
+  next PR's CI, which a merge starts again as on a new base, and merges that: done in about a minute.
+- A run that stops: `PROJ-9`'s `api#39` waits on a review, so a merge run there stops at it.
+- CI by hand: `HOME=<out>/home <out>/home/bin/gh demo ci <PR address> running|green|red` sets a PR's CI
+  (running: green `ciSeconds` later); `gh demo show` lists the PRs as they stand.
+
+gh merges a PR only once it is approved and its CI is green, as a protected branch would; the clones
+and their `origin` do not move. `shots` refuses a world with `bin/gh`: the screenshots are of GitHub
+off. Remove `home/bin/gh` and start Workbench again to turn it off.
+
+Walkthroughs need no flag: Generate on a workspace's Walkthrough tab runs `bin/walk` in claude's place,
+which answers at once with a walkthrough of the branch's first changed lines, four files at most, a repo
+at a time, and Workbench checks and shows it as it does claude's.
+
+Options: `--github` (above), `--port` (7979), `--tmux-socket` (`workbench-demo`; the demo refuses a socket a tmux server
 answers on already, and stops the one it started), `--cdp-port` (9339, Chrome's debugging port),
 `--chrome` (`$CHROME`, else macOS's Chrome, else `google-chrome` or `chromium` on `PATH`) and `--fonts`.
 Chrome runs headless (`--use-mock-keychain`, a profile of its own in `<out>/chrome`) and loads nothing

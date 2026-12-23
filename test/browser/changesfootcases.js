@@ -84,6 +84,8 @@
     queued: { rounds: [round(1, { comments: ['c1'] }), round(2, { comments: ['c2'], delivered: '', deliveredAt: '', queuedAt: iso(now - 600e3) })], comments: [line('c1', { status: 'resolved', resolution: DONE }), line('c2', { round: 2 })] },
     // one draft and an open comment of round 1 that rides along again: the round carries 2 (r29)
     again: { rounds: [round(1, { comments: ['c1'] })], comments: [line('c1'), line('c4', { status: 'draft', round: 0, start: 7, end: 7 })] },
+    // as again, with a third draft left out of the round: the round carries 2 still (A2-17)
+    leftout: { rounds: [round(1, { comments: ['c1'] })], comments: [line('c1'), line('c4', { status: 'draft', round: 0, start: 7, end: 7 }), line('c5', { status: 'draft', round: 0, start: 9, end: 9, out: true })] },
     // round 2 queued and stuck: no session runs ACME-12 and none can be resumed (r29)
     stranded: { rounds: [round(1, { comments: ['c1'] }), round(2, { comments: ['c2'], delivered: '', deliveredAt: '', queuedAt: iso(now - 600e3), attempts: 1, lastError: 'no-session: no conversation of ACME-12 to resume' })],
       comments: [line('c1', { status: 'resolved', resolution: DONE }), line('c2', { round: 2 })] },
@@ -398,6 +400,37 @@
         check('Z7-09: a refused Send now is a plain note, the round still queued', [!!t, t ? t.dataset.kind : ''], [true, 'say']);
         const why = reviewutil.sendNowWhy({ n: 2, lastError: 'busy: claude in ACME-12-claude has not registered yet' });
         check('Z7-09: while the agent registers, Send now says why it waits', /still starting/.test(why), true);
+      }
+      // A2-17, CX-01, CX-03: a draft left out is no comment the round sends; with nothing checked the
+      // primary and title still follow the verdict; Esc keeps a typed summary, asking nothing
+      {
+        await to('leftout');
+        await shut();
+        CB.changes.submitDialog(SPACE);
+        await until(() => !!q('.modal.rv-submit .ok'));
+        await sleep(100);
+        const okNow = () => words(q('.modal.rv-submit .ok')).replace(/\s*⌘.*$/, ''), headNow = () => words(q('.modal.rv-submit h2'));
+        check('A2-17: Send round counts what goes, a draft left out apart', [okNow(), /2 comments go with it: your 1 draft and 1 sent before that is still open · 1 left out:/.test(words(dlg()))], ['Send round 2 · 2', true]);
+        const radio = v => q(`.modal.rv-submit input[name="rs-verdict"][value="${v}"]`);
+        radio('approve').click();
+        await sleep(60);
+        radio('changes').click();
+        await sleep(60);
+        const kinds = qa('.modal.rv-submit .rs-kinds input[type="checkbox"]');
+        for (const k of kinds) if (k.checked) k.click();
+        await sleep(80);
+        check('CX-01: Approve, then Request changes with nothing checked: the title and the primary say Send round, no count, off with why',
+          [kinds.length > 0, headNow(), okNow(), q('.modal.rv-submit .ok').disabled, q('.modal.rv-submit .ok').title], [true, 'Send round 2', 'Send round 2', true, 'Check what this round sends']);
+        q('.modal.rv-submit textarea').value = 'Half a summary';
+        q('.modal.rv-submit textarea').dispatchEvent(new Event('input', { bubbles: true }));
+        dlg().dispatchEvent(new KeyboardEvent('keydown', { key: 'Escape', bubbles: true, cancelable: true }));
+        await until(() => !dlg(), 3000);
+        await sleep(100);
+        check('CX-03: Esc closes Send round with no second question', !!q('.modal'), false);
+        CB.changes.submitDialog(SPACE);
+        await until(() => !!q('.modal.rv-submit textarea'));
+        check('CX-03: the summary typed is kept: Send round opens with it', q('.modal.rv-submit textarea').value, 'Half a summary');
+        await shut();
       }
       // Z7-18, Z7-08: the dialog keeps one height as the verdict changes, Details stays as left, and the
       // approval's note is the neutral one, said once

@@ -40,26 +40,13 @@
   const escHtml = s => String(s).replace(/[&<>"']/g, c => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' }[c]));
   const escMd = s => String(s).replace(/[\\`*_{}[\]()#+\-.!|<>~]/g, '\\$&');
   const fileName = p => p.slice(p.lastIndexOf('/') + 1);
-  // unsavedTitle is the title of the question asked before files with unsaved edits close: the first
-  // four by name, then how many more.
-  const unsavedTitle = dirty => dirty.slice(0, 4).map(f => fileName(f.path)).join(', ') + (dirty.length > 4 ? ` and ${dirty.length - 4} more` : '') +
-    (dirty.length === 1 ? ' has' : ' have') + ' unsaved changes';
+  // namesOf names files: the first four by name, then how many more.
+  const namesOf = list => list.slice(0, 4).map(f => fileName(f.path)).join(', ') + (list.length > 4 ? ` and ${list.length - 4} more` : '');
   const sleep = ms => new Promise(r => setTimeout(r, ms));
   const emit = (name, detail) => CB.emit(name, detail);
-  // leaveDirty is the one question before leaving files with unsaved edits (closing their tabs,
-  // switching the workspace's scope): Save (the action, Enter) saves them, Discard goes on without,
-  // Esc stays. It answers 'save' once all are saved, 'discard', or '' to stay (Cancel, or a save
-  // that failed, its banner saying why).
-  async function leaveDirty(dirty, doing = 'going on') {
-    const one = dirty.length === 1;
-    const how = await CB.confirm({ title: unsavedTitle(dirty), text: `Save ${one ? 'them' : 'them all'} before ${doing}?`, ok: one ? 'Save' : 'Save all', alt: 'Discard', icon: 'alert' });
-    if (!how) return '';
-    if (how === 'alt') return 'discard';
-    await Promise.all(dirty.filter(f => f.dirty()).map(f => Promise.resolve(f.save()).catch(() => {})));
-    if (dirty.some(f => f.dirty())) { notify('Not saved: nothing was closed', 4000); return ''; }
-    return 'save';
-  }
   const notify = (msg, ms) => (typeof toast === 'function' ? toast(msg, ms) : console.warn(msg));
+  // failed says something did not work: a CB.notify.fail, which stays until acted on (id keeps one)
+  const failed = (msg, o = {}) => (window.CB && CB.notify && CB.notify.fail ? CB.notify.fail({ text: msg, ...o }) : console.warn(msg));
   const appState = () => (typeof S !== 'undefined' && S) || null;
   const curPid = () => { const s = appState(); return s ? s.pid : null; };
   const projectRoot = pid => { const s = appState(), p = s && Array.isArray(s.projects) ? s.projects.find(x => x.id === pid) : null; return p ? p.path : null; };
@@ -338,6 +325,7 @@
       this._draftSince = 0;         // when the first edit the draft lacks was made
       this._draftQ = Promise.resolve(); // draft writes and deletes, one at a time
       this._draftBusy = false;      // a write is on its way
+      this._draftError = '';        // why the last draft write failed, '' once one went
       this._subs = [this.model.onDidChangeContent(() => this._onContent()), this.model.onWillDispose(() => this._forget())];
     }
 
@@ -463,7 +451,9 @@
         this._draftBusy = true;
         try {
           await req('PUT', 'drafts', { project: this.pid, path: this.path, base: U.draftBase(this), client: CLIENT }, { body: this.text(), keepalive });
+          this._draftError = '';
         } catch (err) {
+          this._draftError = err.message || String(err);
           if (err.status === 404 || err.status === 405) drafts.off = true;
           else if (!err.status || err.status >= 500) this._draftTimer = setTimeout(() => { this._writeDraft().catch(() => {}); }, DRAFT_RETRY);
           return;
@@ -536,7 +526,7 @@
         res = await req('PUT', 'file', { project: this.pid, path: this.path, base, version, client: CLIENT }, { body: this.text() });
       } catch (err) {
         if (err.status === 409) { this._conflictFromSave(err.data || {}); return false; }
-        notify(`Cannot save ${fileName(this.path)}: ${err.message}`, 6000);
+        failed(`Cannot save ${fileName(this.path)}: ${err.message}`);
         return false;
       }
       this.hash = res.hash || this.hash;
@@ -564,11 +554,11 @@
       try {
         res = await req('POST', 'format', { project: this.pid, path: this.path, v, version: v, client: CLIENT }, { body: this.model.getValue() });
       } catch (err) {
-        if (err.status !== 404 && err.status !== 405) notify(`Not formatted: ${err.message}`, 4000);
+        if (err.status !== 404 && err.status !== 405) failed(`Not formatted: ${err.message}`, { id: 'format:' + this.path });
         return;
       }
       this._bufVersion = null; // formatting put its own text into the server's buffer
-      if (res && res.error && !/CRLF/.test(res.error)) notify(`Not formatted: ${res.error}`, 5000);
+      if (res && res.error && !/CRLF/.test(res.error)) failed(`Not formatted: ${res.error}`, { id: 'format:' + this.path });
       const steps = U.formatSteps(res);
       if (!steps.length || this.model.isDisposed() || this.model.getVersionId() !== v) return;
       this.model.pushStackElement();
@@ -792,6 +782,19 @@
       drafts.lists.set(pid, p);
     }
     return p;
+  }
+
+  // keepDrafts writes the unsaved edits of files whose last tabs close as their drafts at once, rather
+  // than when typing pauses, so that the close loses nothing: true once the server holds each, else
+  // false with a failure saying why, the tabs to stay.
+  async function keepDrafts(dirty) {
+    await Promise.all(dirty.map(f => f._writeDraft().catch(() => {})));
+    const lost = dirty.filter(f => !f._draftSafe());
+    if (!lost.length) return true;
+    const err = lost.map(f => f._draftError).find(Boolean);
+    const why = drafts.off ? 'Workbench keeps no drafts here' : err ? `Workbench did not keep the draft: ${err}` : 'Workbench did not keep the draft';
+    CB.notify.fail({ text: `Not closed: the unsaved changes of ${namesOf(lost)} could not be kept`, also: `${why}. Save or discard them, then close.` });
+    return false;
   }
 
   // noteRestored says whose unsaved edits came back, once for the files loading together.
@@ -1053,7 +1056,7 @@
         p.catch(() => f._locs.delete(key));
       }
       const locs = await p.catch(err => {
-        if (endpoint === 'definition' && !/^busy/.test(String(err && err.message))) notify(`Cannot go to the definition: ${(err && err.message) || err}`, 6000);
+        if (endpoint === 'definition' && !/^busy/.test(String(err && err.message))) failed(`Cannot go to the definition: ${(err && err.message) || err}`);
         return [];
       });
       holdTargets(endpoint, pathsOf(locs));
@@ -1815,7 +1818,7 @@
   async function compare(f) {
     let disk = f.conflict && f.conflict.content;
     if (disk == null) {
-      try { disk = (await req('GET', 'file', { project: f.pid, path: f.path })).content; } catch (err) { notify('Cannot read the disk version: ' + err.message); return; }
+      try { disk = (await req('GET', 'file', { project: f.pid, path: f.path })).content; } catch (err) { failed('Cannot read the disk version: ' + err.message); return; }
     }
     const back = document.createElement('div');
     back.className = 'cb-compare';
@@ -1860,28 +1863,28 @@
     peek: path => { const f = files.get(path); return f && !f._disposed ? f : undefined; },
     all: () => [...files.values()],
     dirty: () => [...files.values()].filter(f => f.dirty()),
-    // confirmClose asks before closing the last tabs of files with unsaved edits (CB.confirm): Save
-    // (the action, Enter) saves them and closes, Discard discards them, Esc keeps the tabs. A save
-    // that fails keeps them too, its banner saying why.
+    // confirmClose lets the last tabs of files with unsaved edits close, asking nothing, once their
+    // edits are the files' drafts on the server (written at once, keepDrafts): their models stay,
+    // unsaved, for the tabs to open again (groups.js's Undo). A draft that cannot be kept keeps the
+    // tabs, a failure saying why.
     async confirmClose(paths) {
       const dirty = paths.map(p => files.get(p)).filter(f => f && f.dirty());
-      if (!dirty.length) return true;
-      const how = await leaveDirty(dirty, 'closing');
-      if (how === 'discard') await Promise.all(dirty.filter(f => f.dirty()).map(f => f.discard().catch(() => {})));
-      return !!how;
+      return !dirty.length || keepDrafts(dirty);
     },
-    // disposeProject drops the models of a project (a project switch). With unsaved edits it asks
-    // as closing a tab does (leaveDirty): Save saves them, Discard discards them, Cancel keeps those
-    // models (they come back with the project's tabs). A call for a project being asked about
-    // meanwhile answers with that one.
+    // disposeProject drops the models of a project (a project switch), asking nothing: those with
+    // unsaved edits stay, their drafts written at once, and show again with the project's tabs. It
+    // answers whether none was kept. It waits on no draft write: the switch sets the project only
+    // after it, and a tab picked meanwhile would be read against the project being left. A call for
+    // a project on its way meanwhile answers with that one.
     disposeProject(pid) {
       if (disposing.has(pid)) return disposing.get(pid);
       const done = (async () => {
         projectGen.set(pid, (projectGen.get(pid) || 0) + 1);
         const dirty = [...files.values()].filter(f => f.pid === pid && f.dirty());
-        const discard = !dirty.length || !!await leaveDirty(dirty, 'switching');
+        for (const f of dirty) f._writeDraft().catch(() => {});
+        const discard = !dirty.length;
         for (const ep of [...held.keys()]) holdTargets(ep, []);
-        for (const f of [...files.values()].filter(x => x.pid === pid)) if (discard || !f.dirty()) f.dispose();
+        for (const f of [...files.values()].filter(x => x.pid === pid)) if (!f.dirty()) f.dispose();
         if (diag.pid === pid) { if (diag.ctrl) diag.ctrl.abort(); resetDiag(null); }
         return discard;
       })().finally(() => disposing.delete(pid));
@@ -1902,6 +1905,15 @@
       const list = await draftList(pid);
       for (const p of paths) list.delete(p);
       await req('DELETE', 'drafts', { project: pid, path: paths });
+      await CB.files.draftsGone(pid, paths);
+    },
+    // draftsRequest is the request discardDrafts sends, for a hold (CB.notify) to send in its place;
+    // draftsGone is the rest of discardDrafts once it went: the drafts leave the list read, and a file
+    // that loaded one meanwhile gets a draft again.
+    draftsRequest: (pid, paths) => ({ method: 'DELETE', url: '/api/drafts?' + new URLSearchParams([['project', pid], ...paths.map(p => ['path', p])]) }),
+    async draftsGone(pid, paths) {
+      const list = await draftList(pid);
+      for (const p of paths) list.delete(p);
       for (const p of paths) {
         const f = files.get(p);
         if (f && f.pid === pid && !f._disposed && f.dirty()) { f._draftSig = f._draftClient = null; f._scheduleDraft(); }
