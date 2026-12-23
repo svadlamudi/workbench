@@ -377,6 +377,9 @@
     await CB.prs.refresh();
     await until(() => acts().length === 1 && !off() && !!$('.ps-shared', pane));
     ROWS[URLS.api] = { checks: 'running' };
+    // C5: each PR the run merged is told (cb:pr-merged), so that the inbox's "Merge …" goes
+    const toldMerged = [], hearMerged = e => toldMerged.push(e.detail.url);
+    document.addEventListener('cb:pr-merged', hearMerged);
     // r18h: one click on Merge in order opens the question and posts nothing; Cancel merges nothing
     $('[data-ps="merge-start"]', pane).click();
     await until(() => !!asked());
@@ -485,6 +488,8 @@
     await until(() => RUN.done && primary() === '');
     check('Retry goes on from api once green, and the run ends done', [posts('/api/tickets/merge/retry'), posts('/run/merged'), primary(), posts('/api/github/pr/merge')],
       [[{ key: KEY }, { key: KEY }], ['acme/lib#4', 'acme/api#12', 'acme/web#30'], '', []]);
+    document.removeEventListener('cb:pr-merged', hearMerged);
+    check('C5: every PR the run merged is told merged', [...new Set(toldMerged)].sort(), [URLS.api, URLS.lib, URLS.web]);
 
     for (const u of Object.values(URLS)) ROWS[u] = { state: 'MERGED' };
     refresh();

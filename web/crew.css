@@ -129,6 +129,8 @@
 /* a chip drawn tight (fitChip: its short form still had no room) halves its segment's padding and its clearances */
 #wshead .wh-right > .sc.sc-tight { margin-right: 8px; }
 #wshead .sc.sc-tight .cseg { padding: 0 8px; }
+#wshead .wh-right.wh-fold > :is([data-wh="pause"], [data-wh="agent"]) { display: none; }
+#wsheadLine1.wh-noname > :is(.wh-key, .wh-title) { display: none; }
 #wshead .sc.has-nav .cl { margin-right: 2px; }
 .wh-ib { flex: none; width: 24px; height: 24px; padding: 0; border: 0; border-radius: 5px; background: none; color: var(--g-99); display: grid; place-items: center; cursor: pointer; }
 .wh-ib:hover { background: var(--hover-bg); color: var(--g-e6); }

@@ -4,6 +4,7 @@ package terminal
 
 import (
 	"bytes"
+	"cmp"
 	"context"
 	"encoding/hex"
 	"encoding/json"
@@ -127,6 +128,43 @@ func TestPrependPath(t *testing.T) {
 		if got := configpkg.PrependPath("/l", tc.path); got != tc.want {
 			t.Errorf("prependPath(%q) = %q, want %q", tc.path, got, tc.want)
 		}
+	}
+}
+
+// A new session that meets a server on its way out ("server exited unexpectedly", nothing made) is
+// asked again, up to newSessionTries times; any other failure is told at once.
+func TestNewSessionAsksAgainPastAnExitingServer(t *testing.T) {
+	t.Parallel()
+	for _, c := range []struct {
+		name      string
+		exiting   int    // the calls that meet a server on its way out, from the first
+		fails     string // what the call after them says on stderr, failing; "" makes the session
+		wantCalls int
+		wantErr   string
+	}{
+		{name: "a server up", wantCalls: 1},
+		{name: "one on its way out", exiting: 1, wantCalls: 2},
+		{name: "two on their way out", exiting: 2, wantCalls: 3},
+		{name: "always on its way out", exiting: 9, wantCalls: 3, wantErr: "tmux new-session: no such session (server exited unexpectedly)"},
+		{name: "a duplicate", fails: "duplicate session: s", wantCalls: 1, wantErr: "tmux new-session: session already exists (duplicate session: s)"},
+		{name: "another failure", fails: "lost server", wantCalls: 1, wantErr: "tmux new-session: lost server"},
+	} {
+		t.Run(c.name, func(t *testing.T) {
+			t.Parallel()
+			dir := t.TempDir()
+			calls := filepath.Join(dir, "calls")
+			fails := "exit 0"
+			if c.fails != "" {
+				fails = "echo '" + c.fails + "' >&2; exit 1"
+			}
+			textx.WriteScript(t, filepath.Join(dir, "tmux"), fmt.Sprintf("#!/bin/sh\necho >> CALLS\nif [ $(wc -l < CALLS) -le %d ]; then echo 'server exited unexpectedly' >&2; exit 1; fi\n%s\n", c.exiting, fails), "CALLS", calls)
+			tc := &TmuxCtl{Bin: filepath.Join(dir, "tmux"), Socket: "cbt-exiting", conf: os.DevNull, dir: dir}
+			err := tc.NewSession(NewSessionCmd{Name: "s", Dir: dir, Cols: 80, Rows: 24, Argv: testkit.Sleeper})
+			made, _ := os.ReadFile(calls)
+			if got := fmt.Sprint(err); strings.Count(string(made), "\n") != c.wantCalls || got != cmp.Or(c.wantErr, "<nil>") {
+				t.Errorf("%d calls, %s; want %d, %s", strings.Count(string(made), "\n"), got, c.wantCalls, cmp.Or(c.wantErr, "<nil>"))
+			}
+		})
 	}
 }
 

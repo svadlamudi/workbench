@@ -175,6 +175,16 @@
       : `${C().messageLabel(false).replace(/…$/, '')}: write to the agent, open its terminal, change its model or permissions`;
   }
 
+  // foldedTools are the header's tool icons folded into ⋯ (fitChip's .wh-fold: a phone's header short
+  // of room), named, at the top of its menu: Pause where it shows, then Message agent's own rows
+  function foldedTools(it) {
+    if (!line1.querySelector(':scope > .wh-right.wh-fold')) return [];
+    const out = [];
+    if (line1.querySelector('[data-wh="pause"]')) out.push({ label: 'Pause', title: 'Pause: stops before its next step; nothing is lost', run: () => pause(it) });
+    out.push({ label: 'Message agent', title: agentTip(), submenu: CB.shell.menus.items('agent', it) });
+    return out;
+  }
+
   function rightTools(pause, it) {
     const moreTip = `Workspace actions: ${hasLane(it) && it.kind !== 'review' && it.kind !== 'review-request' ? 'this ticket, ' : ''}git, park, close, clean up`;
     const tools = [
@@ -871,7 +881,7 @@
     if (!b) return;
     if (b.dataset.wh === 'pause') pause(it);
     else if (b.dataset.wh === 'agent') CB.shell.menus.open('agent', b, it);
-    else if (b.dataset.wh === 'more') CB.shell.menus.open('workspace', b, it);
+    else if (b.dataset.wh === 'more') CB.shell.menus.open('workspace', b, it, { lead: foldedTools(it) });
   });
   // stepChip moves the chip's stepper to the ask before or after (‹ ›, ← →), round the ends.
   function stepChip(it, dir) {
@@ -957,6 +967,8 @@
     const seg = sc.querySelector('.cseg'), act = chip.action, back = line1.querySelector(':scope > .tab-back');
     if (back) back.classList.remove('wh-back-short');
     sc.classList.remove('sc-tight');
+    right.classList.remove('wh-fold');
+    if (line1.classList.contains('wh-noname')) { line1.classList.remove('wh-noname'); line1.removeAttribute('title'); }
     if (seg && act && seg.dataset.short) { seg.textContent = act.label; seg.title = seg.dataset.tipWas || ''; delete seg.dataset.short; delete seg.dataset.tipWas; }
     if (cd && chip.long) cd.textContent = chip.detail;
     sc.style.flexShrink = '0';
@@ -972,26 +984,52 @@
       cd.textContent = chip.long;
       if (cut(cd) || cut(title)) cd.textContent = chip.detail;
     }
+    // a segment is cut when its words pass its own box by any part of a pixel (its ellipsis shows for
+    // a fraction scrollWidth and clientWidth round away, so the words are measured as laid out), or
+    // when its box (its least width, 96px) passes the chip's, which clips it: the way back's word
+    // leaves a phone's chip less than that (K1)
+    const segCut = () => {
+      const box = seg.getBoundingClientRect(), st = getComputedStyle(seg), words = document.createRange();
+      words.selectNodeContents(seg);
+      const room = box.width - parseFloat(st.paddingLeft) - parseFloat(st.paddingRight) - parseFloat(st.borderLeftWidth) - parseFloat(st.borderRightWidth);
+      return words.getBoundingClientRect().width > room + 0.01 || box.right > sc.getBoundingClientRect().right + 1;
+    };
     const gone = !!cd && !wordShows(cd);
     if (gone) cd.classList.add('cd-gone');
     // never a cut word: a segment's label with no room for the whole of it swaps to its short form
-    // (chiputil.verb: "Push", "Start…"), and a state word with no room is dropped, the dot left; the
-    // tooltips keep the whole of both
-    if (seg && act && cut(seg)) {
+    // (chiputil.verb: "Push", "Start…") and its least width to its words' (a label with no shorter form
+    // keeps its words), and a state word with no room is dropped, the dot left; the tooltips keep the
+    // whole of both
+    if (seg && act && segCut()) {
       const short = chiputil.verb(act.label);
-      if (short !== seg.textContent) { seg.dataset.short = '1'; seg.dataset.tipWas = seg.title; seg.title = act.tip && act.tip !== act.label ? `${act.label}: ${act.tip}` : act.label; seg.textContent = short; }
+      seg.dataset.short = '1';
+      seg.dataset.tipWas = seg.title;
+      if (short !== seg.textContent) { seg.title = act.tip && act.tip !== act.label ? `${act.label}: ${act.tip}` : act.label; seg.textContent = short; }
       // the short form still cut (a phone's header with the way back in it): the way back drops its
       // word for its arrow, its name kept in its label and tooltip; still cut, the chip draws tight
-      // (its segment's padding and its clearances halved)
-      if (cut(seg) && back) back.classList.add('wh-back-short');
-      if (cut(seg)) sc.classList.add('sc-tight');
+      // (its segment's padding and its clearances halved); still cut, the header's tool icons but ⋯
+      // fold into ⋯, named at the top of its menu (foldedTools); still cut, the workspace's key or
+      // title gives way, said in the line's tooltip and the status bar. The state's mark never gives
+      // way: it is the header's one attention signal (K1 ruling)
+      if (segCut() && back) back.classList.add('wh-back-short');
+      if (segCut()) sc.classList.add('sc-tight');
+      if (segCut()) right.classList.add('wh-fold');
+      // a tool icon folded with the keyboard on it hands the focus to ⋯, where it now is
+      const on = document.activeElement;
+      if (on && right.contains(on) && !on.getClientRects().length) { const more = right.querySelector('[data-wh="more"]'); if (more) more.focus({ preventScroll: true }); }
+      const name = line1.querySelector(':scope > .wh-key, :scope > .wh-name');
+      if (segCut() && name) { line1.classList.add('wh-noname'); line1.title = name.title || name.textContent; }
     }
     const wordGone = !!cw && cut(cw);
     if (wordGone) cw.classList.add('cw-gone');
     const bar = line1.getBoundingClientRect(), from = right.getBoundingClientRect().left, width = sc.getBoundingClientRect().width;
     const prev = right.previousElementSibling, ends = prev && prev.getBoundingClientRect();
     const leftEnd = ends && ends.width ? ends.right : from, rightStart = tsep ? tsep.getBoundingClientRect().left : right.getBoundingClientRect().right;
-    right.style.setProperty('--wh-lead', Math.max(sc.classList.contains('sc-tight') ? Math.min(least, 4) : least, chiputil.place(bar, leftEnd, rightStart, width) - from).toFixed(2) + 'px');
+    // the lead is at most what leaves the chip its width and its right margin: chiputil.place's middle
+    // of the gap leaves less than the margin where the gap is within 32px of the chip, and the margin
+    // then squeezed the chip, cutting its segment after the steps above had fitted it (K1)
+    const room = rightStart - from - width - (parseFloat(getComputedStyle(sc).marginRight) || 0);
+    right.style.setProperty('--wh-lead', Math.max(sc.classList.contains('sc-tight') ? Math.min(least, 4) : least, Math.min(chiputil.place(bar, leftEnd, rightStart, width) - from, room)).toFixed(2) + 'px');
     const part = !!cd && !!chip.whole && cd.textContent !== chip.long;
     // (a part the header's width hides, its container queries, is hidden as much as a cut one)
     const unseen = e => !!e && !e.getClientRects().length;

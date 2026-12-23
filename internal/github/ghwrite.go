@@ -596,7 +596,7 @@ func (p *PROps) gitHubOff() *writes.WriteDone {
 // Workbench does not know (checkRepo); else gh with args and text on its stdin ("" for none),
 // answering what it printed, or its failure in gh's words (502); once it went through, what Workbench
 // keeps of the pull request at prURL ("" for none) is forgotten and the inbox reads GitHub again
-// (changedOnGitHub).
+// (ChangedOnGitHub).
 func (p *PROps) Write(ctx context.Context, action, repo, prURL string, args []string, text string) (ghOut, *writes.WriteDone) {
 	if failed := p.gitHubOff(); failed != nil {
 		return ghOut{}, failed
@@ -610,7 +610,7 @@ func (p *PROps) Write(ctx context.Context, action, repo, prURL string, args []st
 		return ghOut{}, &done
 	}
 	slog.Info("github write", "action", action, "repo", repo, "pr", prURL)
-	p.changedOnGitHub(prURL)
+	p.ChangedOnGitHub(prURL)
 	return out, nil
 }
 
@@ -687,10 +687,10 @@ func (p *PROps) handleTarget(w http.ResponseWriter, r *http.Request) {
 	httpx.WriteJSON(w, view)
 }
 
-// changedOnGitHub forgets what Workbench keeps of a pull request it changed, its row and its feedback,
-// so that the next read asks GitHub again, and has the inbox read GitHub again; a rerun names no pull
-// request ("").
-func (p *PROps) changedOnGitHub(prURL string) {
+// ChangedOnGitHub forgets what Workbench keeps of a pull request it changed, or that changed as it
+// asked (a merge run's PR GitHub reports merged), its row and its feedback, so that the next read asks
+// GitHub again, and has the inbox read GitHub again; a rerun names no pull request ("").
+func (p *PROps) ChangedOnGitHub(prURL string) {
 	if prURL != "" {
 		p.Statuses.forget(prURL)
 		p.Feedback.forget(prURL)

@@ -789,6 +789,12 @@ const prsutil = (() => {
   // runStatus is a run's state: '' with no run, else done, failed, paused or running.
   const runStatus = run => (!run ? '' : run.done ? 'done' : run.failed ? 'failed' : run.paused ? 'paused' : 'running');
 
+  // newlyMerged are the PRs (url and owner/repo) a run's steps read merged that the run seen before
+  // (was; null for none) did not (C5).
+  const newlyMerged = (was, run) => list(run && run.steps)
+    .filter(s => s && s.state === 'merged' && !list(was && was.steps).some(w => w && w.url === s.url && w.state === 'merged'))
+    .map(s => ({ url: s.url, repo: `${du.prRef(s.url).owner}/${du.prRef(s.url).repo}` }));
+
   // runRow is a PR's step of the run, {state, text}, or null when the run has no step for it.
   function runRow(run, url) {
     const s = list(run && run.steps).find(x => x && x.url === url);
@@ -1135,7 +1141,7 @@ const prsutil = (() => {
     announcePRs, announceText, announcementButton, announcementToast, nameOf, readyOf, readyText, readyOutcome,
     THREAD_REPLY, THREAD_RESOLVE, THREAD_UNRESOLVE, threadActs, threadBody, threadRoute, threadOutcome, sendKey,
     CI_MARK, roundsSent, mergeRank, mergeOrder, mergeConfirm, pushConfirm, chainOf, shipRow, ledgerRow, readyBatch, readyBatchText, readyAllHold, mergeable, TRIAGE, triageOf, triaged,
-    runStatus, runRow, runSummary, cycleOf,
+    runStatus, newlyMerged, runRow, runSummary, cycleOf,
   };
 })();
 

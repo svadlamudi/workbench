@@ -525,6 +525,16 @@ test('triageOf: a question is a decision, a change asked for is the agent\'s, pr
 // serverRun is a run as GET /api/tickets/merge answers it, its steps by url → [state, detail].
 const serverRun = (steps, extra = {}) => ({ key: 'PROJ-12', steps: Object.entries(steps).map(([url, [state, detail]]) => ({ url, state, ...(detail ? { detail } : {}) })), ...extra });
 
+test('C5: newlyMerged names the PRs a run merged since it was seen, every one of a run first seen', () => {
+  const now = serverRun({ [SHIP.lib]: ['merged'], [SHIP.api]: ['merged'], [SHIP.web]: ['waiting-ci'] });
+  for (const [name, was, want] of [
+    ['first seen', null, [{ url: SHIP.lib, repo: 'acme/lib' }, { url: SHIP.api, repo: 'acme/api' }]],
+    ['api merged since', serverRun({ [SHIP.lib]: ['merged'], [SHIP.api]: ['merging'], [SHIP.web]: ['pending'] }), [{ url: SHIP.api, repo: 'acme/api' }]],
+    ['both since', serverRun({ [SHIP.lib]: ['waiting-ci'], [SHIP.api]: ['pending'], [SHIP.web]: ['pending'] }), [{ url: SHIP.lib, repo: 'acme/lib' }, { url: SHIP.api, repo: 'acme/api' }]],
+    ['seen merged already', now, []],
+  ]) assert.deepStrictEqual(u.newlyMerged(was, now), want, name);
+});
+
 test('the server merge run: status, each row\'s text and the summary line', () => {
   const run = serverRun({ [SHIP.lib]: ['merged'], [SHIP.api]: ['waiting-ci', 'CI running'], [SHIP.web]: ['pending'] });
   assert.deepStrictEqual([u.runStatus(null), u.runStatus(run), u.runSummary(run)], ['', 'running', 'Merging 2 of 3']);

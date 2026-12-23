@@ -140,11 +140,13 @@
       }
       return out;
     },
-    open(menuId, anchor, item) {
+    // lead: rows put first, above a line, outside the user's order (the header's tool icons folded into ⋯)
+    open(menuId, anchor, item, { lead = [] } = {}) {
       let raw = CB.shell.menus.items(menuId, item, anchor);
       if ((menuId === 'workspace' || menuId === 'item') && typeof menuutil !== 'undefined' && menuutil.tidyWorkspace) raw = menuutil.tidyWorkspace(raw, { session: hasSession(item), chip: menuId === 'workspace', primary: tidyOpts(item).primary });
       const list = ORDERED[menuId];
-      const rows = list && CB.reorder ? CB.reorder.arranged(list, raw, menuIdOf, isSepItem) : raw;
+      const arranged = list && CB.reorder ? CB.reorder.arranged(list, raw, menuIdOf, isSepItem) : raw;
+      const rows = lead.length ? [...lead, 'sep', ...arranged] : arranged;
       if (typeof hideMenu === 'function') hideMenu();
       // a rail tile's menu opens to the tile's right, off the rail; any other's below or above its anchor
       CB.menu.openAt(anchor, rows.map(toCtxItem).filter(Boolean), { order: list || '', beside: !!(anchor && anchor.closest && anchor.closest('.rail')) });

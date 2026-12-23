@@ -145,6 +145,9 @@ func (r *MergeRun) clone() MergeRun {
 type mergeGitHub interface {
 	Read(ctx context.Context, url string) github.PRStatus
 	Merge(ctx context.Context, key, url, method string) error
+	// Merged hears that GitHub reported url merged: what was read of it, the PR inbox's "Merge …" ask
+	// too, is read again (C5).
+	Merged(url string)
 }
 
 // mergeRuns are a server's merge runs and the loops driving them.
@@ -307,6 +310,10 @@ func (g prsMergeGitHub) Merge(ctx context.Context, key, url, method string) erro
 	}
 	return nil
 }
+
+// Merged has GitHub read again once it reports url merged. The write's own read again (Write) came
+// as gh merged it, before GitHub said so, and its inbox still offered "Merge …" until its next read.
+func (g prsMergeGitHub) Merged(url string) { g.p.ChangedOnGitHub(url) }
 
 // ---- state on disk
 
@@ -728,6 +735,7 @@ func (m *mergeRuns) advance(key string) mergeNext {
 		set(MergeStepMerged, detail)
 		r.Steps[i].Asked = ""
 		m.save(r)
+		m.gh.Merged(step.URL)
 		if r.at() < 0 {
 			return mergeAgain // ends the run at the next look
 		}

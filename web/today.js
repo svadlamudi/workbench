@@ -415,6 +415,10 @@
   // The Agent tab or the PRs tab's Ready for review changed a pull request, or may have where Ready for
   // review got no answer, and the server reads GitHub for the inbox again
   CB.on('github-changed', () => { if (shown()) loadInbox(); });
+  // A merge run merged a PR (cb:pr-merged, prs.js), and the server read the inbox again as GitHub said
+  // so: read here too, Home shown or not, as a workspace header's and ⌘J's "Merge …" ask is the inbox's
+  // (C5: it stood minutes after the merge, to the inbox's next read)
+  CB.on('pr-merged', () => loadInbox());
   addEventListener('focus', refresh);
   document.addEventListener('visibilitychange', refresh);
   CB.help.push(['Space / Del / ↑↓', "On a task of Home's Today's list: check / delete / move"]);

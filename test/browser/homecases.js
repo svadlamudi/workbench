@@ -854,6 +854,22 @@
       window.fetch = todayFetch;
       await showHome();
 
+      { // C5: a merge run's PR merged (cb:pr-merged) has the PR inbox read again with Home not shown too,
+        // as a workspace header's and ⌘J's "Merge …" ask is the inbox's
+        const was = window.fetch;
+        let reads = 0;
+        window.fetch = (url, opts) => { if (/\/api\/inbox\b/.test(String(url))) reads++; return was(url, opts); };
+        CB.shell.tabs.show('board');
+        await until(() => CB.shell.tabs.current() === 'board');
+        await sleep(300);
+        reads = 0;
+        CB.emit('pr-merged', { url: 'https://github.com/acme/api/pull/9', repo: 'acme/api' });
+        await until(() => reads > 0, 3000, false);
+        check('C5: a merge run\'s PR merged has the inbox read again on the Board, Home not shown', [CB.shell.tabs.current(), reads > 0], ['board', true]);
+        window.fetch = was;
+        await showHome();
+      }
+
       if (ERRORS.length) OUT.error = ERRORS.join('\n');
     } catch (err) {
       OUT.error = String((err && err.stack) || err);

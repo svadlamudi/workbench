@@ -625,3 +625,38 @@ func TestInboxApprovedDraftIsNotReady(t *testing.T) {
 		}
 	}
 }
+
+// The searches of open PRs keep only the PRs that read open: GitHub's search finds a PR a while after
+// it merged or closed, and a merged PR of yours kept its "Merge …" ask until the inbox's next read
+// (C5). A node that says no state is kept, as before.
+func TestInboxDropsShutPRsTheSearchStillFinds(t *testing.T) {
+	data := func(state string) *inboxData {
+		d, err := httpx.DecodeLoose[inboxData]([]byte(`{"viewer": {"login": "me"},
+			"mine": {"issueCount": 1, "nodes": [{"url": "https://github.com/example/app/pull/7", "number": 7, "state": "` + state + `", "headRefOid": "abc",
+				"author": {"login": "me"}, "reviewDecision": "APPROVED", "mergeStateStatus": "CLEAN",
+				"commits": {"nodes": [{"commit": {"statusCheckRollup": {"state": "SUCCESS"}}}]},
+				"latestReviews": {"nodes": [{"state": "APPROVED", "submittedAt": "2026-10-18T10:00:00Z", "author": {"login": "ada"}, "commit": {"oid": "abc"}}]}}]},
+			"requested": {"issueCount": 1, "nodes": [{"url": "https://github.com/example/app/pull/8", "number": 8, "state": "` + state + `", "author": {"login": "ada"},
+				"viewerLatestReviewRequest": {"asCodeOwner": false, "requestedReviewer": {"__typename": "User"}}}]},
+			"reviewing": {"issueCount": 1, "nodes": [{"url": "https://github.com/example/app/pull/9", "number": 9, "state": "` + state + `", "headRefOid": "new",
+				"author": {"login": "ada"}, "viewerLatestReview": {"state": "COMMENTED", "submittedAt": "2026-10-18T10:00:00Z", "commit": {"oid": "old"}}}]}}`))
+		if err != nil {
+			t.Fatal(err)
+		}
+		return &d
+	}
+	for _, tc := range []struct {
+		state string
+		want  [3][]string // mine, requested, quiet
+	}{
+		{"OPEN", [3][]string{{"app/pull/7"}, {"app/pull/8"}, {"app/pull/9"}}},
+		{"", [3][]string{{"app/pull/7"}, {"app/pull/8"}, {"app/pull/9"}}},
+		{"MERGED", [3][]string{nil, nil, nil}},
+		{"CLOSED", [3][]string{nil, nil, nil}},
+	} {
+		p := inboxClassify(data(tc.state), inboxLedger{}, inboxSearchSet{}, time.Time{})
+		if got := [3][]string{inboxURLs(p.Mine), inboxURLs(p.Requested), inboxURLs(p.Quiet)}; !reflect.DeepEqual(got, tc.want) {
+			t.Errorf("state %q: mine, requested, quiet %v, want %v", tc.state, got, tc.want)
+		}
+	}
+}

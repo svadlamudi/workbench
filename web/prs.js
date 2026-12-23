@@ -1316,7 +1316,14 @@
   const triageKey = url => 'prs.triage.' + url;
   const runs = new Map();
   const loadRun = key => (key ? runs.get(key) || null : null);
-  const saveRun = (key, run) => { runs.set(key, run); CB.emit('primary', { id: 'merge-run' }); };
+  // A PR the run merged, seen here first (cb:pr-merged): the PR inbox is read again, and its "Merge …"
+  // ask goes (C5). The rows of the PR read the run's word for it already.
+  const saveRun = (key, run) => {
+    const prev = runs.get(key) || null;
+    runs.set(key, run);
+    for (const pr of U.newlyMerged(prev, run)) CB.emit('pr-merged', pr);
+    CB.emit('primary', { id: 'merge-run' });
+  };
   const overrides = sp => Object.fromEntries(itemsOf(sp.feedback).filter(it => it.url).map(it => [it.url, store.get(triageKey(it.url), '')]).filter(([, v]) => v));
   // inboxRow is a PR's row of the user's inbox (GET /api/inbox's mine, which Today keeps and Home's
   // ladder reads), matched by its address; null where there is none.

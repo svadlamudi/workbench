@@ -221,14 +221,26 @@ func (n NewSessionCmd) fits() error {
 	return nil
 }
 
+// NewSession makes a session. A server whose last session was just killed exits in its own time, and
+// a client that reaches it on its way out fails with "server exited unexpectedly", nothing made; the
+// next client starts a fresh server, so the session is asked again, up to newSessionTries times.
 func (t *TmuxCtl) NewSession(n NewSessionCmd) error {
 	cmds, err := n.commands()
 	if err != nil {
 		return err
 	}
-	_, err = t.Run(cmds...)
+	for range newSessionTries {
+		if _, err = t.Run(cmds...); err == nil || !strings.Contains(err.Error(), serverExiting) {
+			return err
+		}
+	}
 	return err
 }
+
+const (
+	serverExiting   = "server exited unexpectedly" // what a client of a server on its way out is told
+	newSessionTries = 3
+)
 
 // raiseFileLimit lets children inherit Workbench's open-file limit. Go raises its own soft
 // limit at startup but hands children the original one (256 under launchd), too few for builds

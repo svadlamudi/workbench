@@ -77,6 +77,12 @@ func (f *fakeGH) Merge(ctx context.Context, _, url, _ string) error {
 	return nil
 }
 
+func (f *fakeGH) Merged(url string) {
+	f.mu.Lock()
+	defer f.mu.Unlock()
+	f.log = append(f.log, "merged "+url)
+}
+
 func (f *fakeGH) merges() []string {
 	f.mu.Lock()
 	defer f.mu.Unlock()
@@ -177,6 +183,40 @@ func TestMergeRunOrderWaitsForCI(t *testing.T) {
 	}
 	if reads != 3 {
 		t.Errorf("api merged after %d reads, want 3 (running, running, green): %v", reads, log)
+	}
+}
+
+// Each PR GitHub reports merged is told (Merged) once, after the read that saw it merged, so that the
+// PR inbox reads GitHub again then and drops its "Merge …" ask (C5); a PR the run stopped at is not.
+func TestMergeRunTellsEachMergedPR(t *testing.T) {
+	t.Parallel()
+	for _, tc := range []struct {
+		name string
+		api  []github.PRStatus
+		want []string
+	}{
+		{"both merge", rows(open(apiPR)), []string{webPR, apiPR}},
+		{"api's CI fails", rows(withFailing(row(apiPR, "OPEN", "red"), "test")), []string{webPR}},
+	} {
+		gh := newFakeGH(map[string][]github.PRStatus{webPR: rows(open(webPR)), apiPR: tc.api})
+		m := testRuns(t, t.TempDir(), gh)
+		if _, err := m.start(mergeKy, []string{webPR, apiPR}, ""); err != nil {
+			t.Fatal(err)
+		}
+		until(t, tc.name+": the run ends", settled(m))
+		log := gh.entries()
+		var told []string
+		for i, l := range log {
+			if u, ok := strings.CutPrefix(l, "merged "); ok {
+				told = append(told, u)
+				if before := slices.Index(log, "merge "+u); before < 0 || before > i || log[i-1] != "read "+u {
+					t.Errorf("%s: %s told merged before its merge and the read that saw it: %v", tc.name, u, log)
+				}
+			}
+		}
+		if !slices.Equal(told, tc.want) {
+			t.Errorf("%s: told merged %v, want %v", tc.name, told, tc.want)
+		}
 	}
 }
 
@@ -521,5 +561,21 @@ func TestMergeThroughWriteGate(t *testing.T) {
 	}
 	if calls := testkit.StandInCalls(t, log); len(calls) != 1 {
 		t.Errorf("gh ran while GitHub was off: %v", calls)
+	}
+}
+
+// A PR GitHub reports merged is read again: what Workbench kept of it goes, as after any write of its
+// own, so that its next read, and the inbox's, say merged (C5).
+func TestMergedForgetsThePR(t *testing.T) {
+	t.Parallel()
+	e, _ := github.NewGitHubWriteEnv(t)
+	p := github.PROpsOf(e.Srv)
+	const pr = "https://github.com/example/worker/pull/9"
+	p.Statuses.Mu.Lock()
+	p.Statuses.Kept[pr] = github.PRKept[github.PRStatus]{At: time.Now(), V: github.PRRowOf(pr)}
+	p.Statuses.Mu.Unlock()
+	prsMergeGitHub{p: p, space: func(string) string { return "" }}.Merged(pr)
+	if row, _ := github.TicketEnvKept(e, pr); row {
+		t.Error("the merged PR's row is still kept")
 	}
 }

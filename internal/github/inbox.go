@@ -136,6 +136,7 @@ const (
 	inboxDirty       = "DIRTY"
 	inboxBehindHead  = "BEHIND"
 	inboxPRMerged    = "MERGED"
+	inboxPROpen      = "OPEN"
 	inboxReadyEvent  = "ReadyForReviewEvent"
 	inboxChecksNone  = "none"
 )
@@ -791,13 +792,18 @@ func inboxParse(out []byte) (*inboxData, *InboxRate, error) {
 // ---- sorting the PRs
 
 // inboxClassify sorts what a fetch found into the inbox's lists: requested first, so that a PR also
-// in the reviewing search stays there.
+// in the reviewing search stays there. The three searches of open PRs keep only the PRs that read
+// open: GitHub's search finds a PR some time after it merged or closed (C5: a merged PR's "Merge …"
+// ask stood until the inbox's next read, minutes later).
 func inboxClassify(d *inboxData, idx inboxLedger, searches inboxSearchSet, lookback time.Time) InboxPayload {
 	me := d.Viewer.Login
 	p := InboxEmpty()
 	p.Login, p.Orgs = me, slices.Clone(idx.Orgs)
 	requested := map[string]bool{}
 	for _, n := range d.Requested.Nodes {
+		if inboxShut(n) {
+			continue
+		}
 		if row, ok := inboxRequestedRow(n, me); ok {
 			idx.join(&row, n.HeadRefName, false)
 			p.Requested = append(p.Requested, row)
@@ -808,7 +814,7 @@ func inboxClassify(d *inboxData, idx inboxLedger, searches inboxSearchSet, lookb
 		return cmp.Or(inboxRank(b, inboxWhyReRequested)-inboxRank(a, inboxWhyReRequested), timex.ParseRFC3339(a.Since).Compare(timex.ParseRFC3339(b.Since)))
 	})
 	for _, n := range d.Mine.Nodes {
-		if n == nil || n.URL == "" {
+		if n == nil || n.URL == "" || inboxShut(n) {
 			continue
 		}
 		row := inboxMineRow(n, me)
@@ -816,7 +822,7 @@ func inboxClassify(d *inboxData, idx inboxLedger, searches inboxSearchSet, lookb
 		p.Mine = append(p.Mine, row)
 	}
 	for _, n := range d.Reviewing.Nodes {
-		if n == nil || n.URL == "" || requested[n.URL] || n.ViewerLatestReviewRequest != nil {
+		if n == nil || n.URL == "" || requested[n.URL] || n.ViewerLatestReviewRequest != nil || inboxShut(n) {
 			continue
 		}
 		row, quiet, ok := inboxReviewingRow(n, me)
@@ -838,6 +844,9 @@ func inboxClassify(d *inboxData, idx inboxLedger, searches inboxSearchSet, lookb
 }
 
 // inboxRank is 1 for a row with the reason code, 0 without.
+// inboxShut is a PR an open search found that reads merged or closed.
+func inboxShut(n *inboxNode) bool { return n != nil && n.State != "" && n.State != inboxPROpen }
+
 func inboxRank(row InboxRow, code string) int {
 	if slices.ContainsFunc(row.Reasons, func(r inboxReason) bool { return r.Code == code }) {
 		return 1
