@@ -525,6 +525,17 @@
           + (st ? `<span class="rg-where rw-st" data-st="${escHtml(s.state)}">${s.state === 'running' || s.state === 'accepting' ? '<span class="ld-spin"></span>' : ''}${escHtml(st)}</span>` : '')
           + `<span class="rs-n rg-words">${escHtml(String((s && s.state === 'ready' ? s.text : c.body) || '').split('\n')[0].slice(0, 90))}</span></label>`;
       }).join('') || '<div class="rs-n">Nothing to reword: the agents left no drafts here.</div>';
+      // a draft's words keep their first word, or 12ch when it is longer, so its file:line gives way
+      // first, never they to a sliver ("F.", W120b): each first word read, then each minimum set
+      const firsts = [...listEl.querySelectorAll('.rw-row .rg-words')].map(el => {
+        const t = el.firstChild, w = t && t.nodeType === 3 && /\S+/.exec(t.data);
+        if (!w) return null;
+        const r = document.createRange();
+        r.setStart(t, w.index);
+        r.setEnd(t, w.index + w[0].length);
+        return [el, r.getBoundingClientRect().width];
+      }).filter(Boolean);
+      for (const [el, w] of firsts) el.style.minWidth = `min(12ch, ${w}px)`;
       if (focus != null) { const again = [...listEl.querySelectorAll('input')].find(x => x.value === focus); if (again) again.focus(); }
       const going = [...picked].filter(id => cs.some(c => c.id === id)).length;
       ok.textContent = going ? `Reword ${going.toLocaleString()}` : 'Reword';
@@ -902,8 +913,8 @@
     const dims = [...head.querySelectorAll(':scope > .cb-cm-dim')];
     for (const d of dims) d.classList.remove('cb-cm-gone');
     head.classList.remove('cb-cm-iconic');
-    const cut = el => !!el && el.scrollWidth > el.clientWidth + 1;
-    const tight = () => head.scrollWidth > head.clientWidth + 1 || [...head.querySelectorAll(':scope > :is(.cb-cm-where, .cb-cm-author, .cb-cm-dim:not(.cb-cm-gone))')].some(cut);
+    // cut by any part of a pixel (wbutil.overflows, W120b): the head, and each of its words that clips its own
+    const tight = () => wbutil.overflows(head) || [...head.querySelectorAll(':scope > :is(.cb-cm-where, .cb-cm-author, .cb-cm-dim:not(.cb-cm-gone))')].some(wbutil.overflows);
     for (let i = dims.length - 1; i >= 0 && tight(); i--) dims[i].classList.add('cb-cm-gone');
     if (head.querySelector(':scope > .cb-cm-act[data-ic]') && tight()) head.classList.add('cb-cm-iconic');
   }

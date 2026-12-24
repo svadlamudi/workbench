@@ -213,9 +213,8 @@ func TestAppliedTakesNoWriteOutcome(t *testing.T) {
 		{"ref": "0123abcd.3", "action": create, "ok": true, "result": "Created PROJ-1046"},
 		{"ref": "0123abcd.4", "action": map[string]any{"action": "open_ticket", "key": "PROJ-1"}, "ok": true, "result": "Showed PROJ-1's details"},
 	}}), http.StatusAccepted)
-	shut := e.openGate(1)
+	e.letGate()
 	e.stream(c.ID, v.Turn)
-	shut()
 	var refs []string
 	for _, m := range e.session(c.ID).Messages {
 		if m.Role == agentApplied {
@@ -343,9 +342,8 @@ func TestRefusedProposals(t *testing.T) {
 		{"ref": "0123abcd.3", "refused": true, "action": map[string]any{"action": "jira_delete", "key": "PROJ-1040"}, "result": `Workbench offers no action "jira_delete"`},
 		{"ref": "0123abcd.3", "refused": true, "action": map[string]any{"action": "jira_delete", "key": "PROJ-1040"}, "result": `Workbench offers no action "jira_delete"`},
 	}}), http.StatusAccepted)
-	shut := e.openGate(1)
+	e.letGate()
 	e.stream(c.ID, v.Turn)
-	shut()
 	var lines []string
 	for _, m := range e.session(c.ID).Messages {
 		if m.Role == agentApplied {

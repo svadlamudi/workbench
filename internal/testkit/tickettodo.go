@@ -13,7 +13,7 @@ import (
 // waits, logged, until the test lets it go. set fails while
 // .refuse-set exists and refuses status todo while KEY's space exists, as the CLI does; archive fails
 // while .refuse-archive exists.
-const StandInTodo = `#!/bin/sh
+var StandInTodo = `#!/bin/sh
 dir=@DIR@ log=@LOG@ spaces=@SPACES@
 mkdir "$dir/.busy" 2>/dev/null || { echo OVERLAP >> "$log"; exit 99; }
 trap 'rmdir "$dir/.busy"' EXIT

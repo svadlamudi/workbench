@@ -24,11 +24,11 @@ import (
 // worktree of the fork), and between them waits at $HOME/gate-<group> while that is shut (a Hold),
 // until the test lets it go. Then $HOME/fail-<group>-<repo> makes it print two compile errors and exit 1,
 // $HOME/fail-all exit 2 anywhere, and $HOME/write-<group> leave built.out behind.
-const checkScript = `#!/bin/sh
+var checkScript = `#!/bin/sh
 g=$(basename "$(dirname "$PWD")"); r=$(basename "$PWD")
 case $g in G*) ;; *) g=base ;; esac
 echo "start $g $r" >>"$HOME/log"
-[ -e "$HOME/gate-$g" ] && { : >"$HOME/gate-$g".reached; while [ -e "$HOME/gate-$g" ]; do sleep 0.02; done; }
+` + testkit.HoldSh(`"$HOME/gate-$g"`) + `
 echo "end $g $r" >>"$HOME/log"
 [ -e "$HOME/fail-$g-$r" ] && { echo "building $r"; echo "$r/cache.go:44:4: c.mu undefined"; echo "$r/cache.go:45:10: c.mu undefined"; exit 1; }
 [ -e "$HOME/fail-all" ] && { echo "broken everywhere"; exit 2; }

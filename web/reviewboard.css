@@ -14,7 +14,9 @@
 .rb-page .ld-spin { width: 10px; height: 10px; margin-right: 2px; }
 
 /* ---- the bar: the search box, the team chips, CI, Drafts, what shows, then fetched and Refresh */
-.rb-bar { flex: none; display: flex; flex-wrap: wrap; align-items: center; gap: 6px 10px; min-width: 0; min-height: 28px; }
+/* 8px between its parts: at 10px a 1280 window's bar (1218) ran its last button 1.2px past its box,
+   which a whole-pixel test let pass and wbutil.overflows does not (w120c) */
+.rb-bar { flex: none; display: flex; flex-wrap: wrap; align-items: center; gap: 6px 8px; min-width: 0; min-height: 28px; }
 .rb-search { flex: 0 1 220px; }
 /* in the Board's header (.bd-rbbar) the bar is the header's one row: nothing wraps, and the filters
    and the layout sit behind Filters, which says in words what is on, until the header has room for

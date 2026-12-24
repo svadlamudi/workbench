@@ -18,7 +18,7 @@ import (
 // (one per line, then ----), refuses to run while another call runs, and acts out the commands the
 // routes use. board waits at the gate while it is shut (a Hold), until the test lets it go; space
 // makes the ticket's space unless .space-fails exists in the ledger dir.
-const StandInTicket = `#!/bin/sh
+var StandInTicket = `#!/bin/sh
 dir=@DIR@ log=@LOG@ gate=@GATE@ web=@WEB@ spaces=@SPACES@
 mkdir "$dir/.busy" 2>/dev/null || { echo OVERLAP >> "$log"; exit 99; }
 trap 'rmdir "$dir/.busy"' EXIT
@@ -41,7 +41,7 @@ start)
 	echo "$key: research" ;;
 repo) echo "$2: {\"pr\":\"$5\"}" ;;
 board)
-	if [ -e "$gate" ]; then : > "$gate.reached"; while [ -e "$gate" ]; do sleep 0.02; done; fi
+	` + HoldSh(`"$gate"`) + `
 	sed 's/"status": "implementing"/"status": "in-review"/' "$dir/T-1.json" > "$dir/T-1.tmp" && mv "$dir/T-1.tmp" "$dir/T-1.json"
 	echo "Ticket board"
 	echo "jira: twg batch read failed; statuses may be stale" >&2 ;;
@@ -180,23 +180,22 @@ func copyTree(dst, src string) error {
 var cloneTemplateDir string
 
 // holdCall is a stand-in's wait while HoldCLI holds the call, its arguments joined by spaces.
-const holdCall = `while [ -e "$dir/.hold-$*" ]; do sleep 0.02; done`
+var holdCall = HoldSh(`"$dir/.hold-$*"`)
 
 // HoldCLI holds the calls named (their arguments joined by spaces) of the stand-in whose ledger dir is
 // dir, StandInCloseOut or StandInTodo: each, logged, waits until let go, so that a test acts while
 // it runs, however slow the machine. let(call) lets one go; the test's end lets go any still held.
 func HoldCLI(t *testing.T, dir string, calls ...string) (let func(call string)) {
 	t.Helper()
-	let = func(call string) {
-		if err := os.Remove(filepath.Join(dir, ".hold-"+call)); err != nil && !errors.Is(err, fs.ErrNotExist) {
-			t.Error(err)
+	holds := map[string]Hold{}
+	for _, c := range calls {
+		holds[c] = NewHold(t, filepath.Join(dir, ".hold-"+c))
+	}
+	return func(call string) {
+		if h, ok := holds[call]; ok {
+			h.Let(t)
 		}
 	}
-	for _, c := range calls {
-		WriteFile(t, filepath.Join(dir, ".hold-"+c), "")
-		t.Cleanup(func() { let(c) })
-	}
-	return let
 }
 
 // Invocations reads a stand-in's log: the arguments of each call.
@@ -240,7 +239,7 @@ func Joined(calls [][]string) []string {
 // and else has nothing to remove, or its dry run lists the lines of .plan-KEY; set fails while .refuse-set exists. While .slow exists, board
 // sleeps for the seconds in it once it has done its work, and clean first. A call HoldCLI holds
 // waits, logged, until the test lets it go.
-const StandInCloseOut = `#!/bin/sh
+var StandInCloseOut = `#!/bin/sh
 dir=@DIR@ log=@LOG@
 mkdir "$dir/.busy" 2>/dev/null || { echo OVERLAP >> "$log"; exit 99; }
 trap 'rmdir "$dir/.busy"' EXIT

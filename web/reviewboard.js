@@ -647,7 +647,8 @@
     // the header's own steps (Ask, the mode switch, the tabs) read its rb-fit-N, not a :has() of the bar
     const head = bar.closest('.bd-head');
     const set = n => { for (let i = 1; i <= FIT_STEPS; i++) { bar.classList.toggle('fit-' + i, i <= n); if (head) head.classList.toggle('rb-fit-' + i, i <= n); } };
-    const over = () => bar.scrollWidth > bar.clientWidth + 1;
+    // over: the bar's parts past its box by any part of a pixel (wbutil.overflows), not a whole one
+    const over = () => wbutil.overflows(bar);
     // a busy button keeps its box (CB.busy), not its words': while one is busy the fit only folds, from
     // the steps it has, and only while the bar runs past its room (a real loss of room, the busy box at
     // the width it keeps); nothing is given back. Once the work ends the whole fit runs (fitHeld), so

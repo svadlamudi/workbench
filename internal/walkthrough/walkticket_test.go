@@ -178,9 +178,7 @@ func TestWalkAutoWritesItAfterARestart(t *testing.T) {
 	if st := e.AutoState(); !slices.Equal(st.Queue, []string{"WT-1"}) || len(st.Tried) != 0 {
 		t.Fatalf("state once stopped: %+v", st)
 	}
-	if err := os.Remove(e.gate); err != nil {
-		t.Fatal(err)
-	}
+	e.Release()
 
 	wt := e.walkthroughs()
 	b := NewWalkAuto(wt)

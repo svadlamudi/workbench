@@ -662,9 +662,7 @@ func TestWalkthrough_FinishNow(t *testing.T) {
 	if done.OK == nil || *done.OK || done.Error != "claude did not finish within 1m0s" || !done.Finishable {
 		t.Fatalf("done = %+v", done)
 	}
-	if err := os.Remove(e.gate); err != nil {
-		t.Fatal(err)
-	}
+	e.Release()
 	session := testkit.ArgAfter(e.Calls()[0], "--session-id")
 	rec = e.Post("finish", map[string]any{"project": "proj"})
 	if rec.Code != http.StatusAccepted {
@@ -713,9 +711,7 @@ func TestWalkthrough_FinishFailures(t *testing.T) {
 		if done := agentrun.EventsOf(e.Events(testkit.Decode[map[string]string](t, rec)["job"], ""), "done")[0]; !done.Finishable {
 			t.Fatalf("a run cut off: %+v", done)
 		}
-		if err := os.Remove(e.gate); err != nil {
-			t.Fatal(err)
-		}
+		e.Release()
 	}
 	finish := func(extra ...string) agentrun.WalkEvent {
 		t.Helper()
@@ -735,9 +731,7 @@ func TestWalkthrough_FinishFailures(t *testing.T) {
 	if d := finish("WT_FINISH=generate"); d.Error != "claude did not finish within 1m0s" || !d.Finishable {
 		t.Errorf("a finish cut off: %+v", d)
 	}
-	if err := os.Remove(e.gate); err != nil {
-		t.Fatal(err)
-	}
+	e.Release()
 	if d := finish("WT_NO_CONVERSATION=1"); !strings.Contains(d.Error, "No conversation found") || d.Finishable {
 		t.Errorf("a finish of a conversation claude lost: %+v", d)
 	}

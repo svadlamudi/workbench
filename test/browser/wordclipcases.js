@@ -332,6 +332,31 @@
       check('W119f: a row that gave way shows no cut to the guard: none read, none inside a word', [before, WORDCUT.shown(el), WORDCUT.mid(box)], [[true, true], '', []]);
       box.remove();
     }
+    { // ---- W120b: a path whose last name alone is too long cuts that name where a token ends, a "." given up, and
+      // keeps what follows it (":41 (base)"): "…/invoice_rows_writer_test_…:41 (base)", at every width; with no token
+      // end that fits, "…/" and its name, left to CSS
+      const FULL = 'api/internal/export/streaming/writers/invoices/invoice_rows_writer_test_helpers.go:41 (base)', LAST = 'invoice_rows_writer_test_helpers.go:41 (base)';
+      const ok = new Set([LAST, ...['invoice_rows_writer_test_helpers', 'invoice_rows_writer_test_', 'invoice_rows_writer_', 'invoice_rows_', 'invoice_'].map(h => `${h}…:41 (base)`)]);
+      const box = document.createElement('div');
+      box.innerHTML = `<div class="row wclip wclip-path">${FULL}</div>`;
+      document.body.append(box);
+      wordclip.watch(box);
+      const el = box.firstChild, bad = [];
+      let named = 0;
+      for (let w = 40; w <= 700; w += 7) {
+        box.style.width = `${w}px`;
+        const t0 = performance.now();
+        while (!wordclip.settled(box) && performance.now() - t0 < 3000) await sleep(10);
+        const shown = el.textContent, last = shown.slice(shown.lastIndexOf('/') + 1), r = document.createRange();
+        r.selectNodeContents(el);
+        const fits = r.getBoundingClientRect().right <= el.getBoundingClientRect().right - parseFloat(getComputedStyle(el).paddingRight) - parseFloat(getComputedStyle(el).borderRightWidth) + 0.5;
+        if (/…:41 \(base\)$/.test(shown)) named++;
+        const good = shown === FULL ? !el.dataset.wclip : el.title === FULL && (shown === `…/${LAST}` || (ok.has(last) && fits));
+        if (!good || WORDCUT.mid(box).length) bad.push(`${w}px: ${shown}`);
+      }
+      check('W120b: a path\'s last name too long for its row is cut where a token ends, its ":41 (base)" kept, at every width', [named > 0, bad], [true, []]);
+      box.remove();
+    }
     // ---- W118a: identifiers (wclip-id) cut where a token ends, after . / - + _ : @, and paths (wclip-path)
     // keep their end and give up their middle, at every width
     {

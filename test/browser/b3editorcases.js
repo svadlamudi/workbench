@@ -463,6 +463,27 @@
         check('at 375 its actions are icons; the author and its lines stay whole; nothing is cut', narrow.out, [true, ['icon', 'icon', 'icon'], true, true, true, true]);
         check('each icon keeps its words as its name and tooltip, and its action', narrow.acts.map(a => [a.getAttribute('aria-label'), a.title, a.dataset.c, a.getBoundingClientRect().width >= 20]),
           [['Edit', 'Edit', 'edit', true], ['Reword…', 'Reword…', 'reword', true], ['Discard', 'Discard', 'discard', true]]);
+        { // W120b: a head 0.4px narrower than its items need is tight: its date goes whole; with no notes to give,
+          // its actions become their icons (fitHead: wbutil.overflows, not whole pixels)
+          // needOf is the card width its head needs whole: the head's max-content width (its items, gaps, padding
+          // and border, unrounded) and the card's own edges beside it, read at 605
+          const needOf = make => {
+            stage.style.width = '605px';
+            stage.replaceChildren(make());
+            CB.reviews.fitCards(stage);
+            const head = stage.querySelector('.cb-cm-head'), edges = 605 - head.getBoundingClientRect().width;
+            head.style.width = 'max-content';
+            const most = head.getBoundingClientRect().width;
+            head.style.width = '';
+            return most + edges;
+          };
+          const short = (make, read) => { const need = needOf(make); stage.style.width = `${need - 0.4}px`; stage.replaceChildren(make()); CB.reviews.fitCards(stage); return read(stage.querySelector('.cb-cm-head')); };
+          const noted = short(card, head => [[...head.querySelectorAll('.cb-cm-dim')].filter(shown).map(words), head.classList.contains('cb-cm-iconic')]);
+          const bare = () => CB.reviews.card({ cls: 'cb-cm-draft', chip: 'Draft', author: 'reviewer', where: 'L1672–1680', notes: [],
+            acts: [{ c: 'edit', label: 'Edit' }, { c: 'reword', label: 'Reword…' }, { c: 'discard', label: 'Discard' }], body: 'Say what `full` means.' });
+          const iconic = short(bare, head => head.classList.contains('cb-cm-iconic'));
+          check('W120b: a card 0.4px narrower than its head needs gives up its date whole; one with no notes, its actions\' words', [noted, iconic], [[['round 8'], false], true]);
+        }
         stage.remove();
       }
       {

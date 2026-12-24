@@ -8,7 +8,8 @@
 #   WT_GENERATE, WT_FIX, WT_FINISH  the stream for a new walkthrough, for fixing one and for
 #                finishing a run cut off at its time limit (codex-generate unless set; codex-code:
 #                a tour of the main space's code across api and worker)
-#   WT_GATE      a FIFO: the stream stops at its #gate line until a line is written to it
+#   WT_GATE      a hold (testkit.Hold): at its #gate line the stream marks <gate>.reached and
+#                waits while the file is there and the test that shut it runs (testkit.HoldSh)
 #   WT_MCP_FAIL  set: fail codex mcp list, which runs before each turn (never logged)
 here=$(dirname "$0")
 for arg in "$@"; do
@@ -42,7 +43,7 @@ printf '\033]1337;RemoteHost=me@devbox\007\033]1337;CurrentDir=%s\007' "$PWD"
 sed -e "s|@THREAD@|$thread|g" -e "s|@ROOT@|$PWD|g" "$here/$stream.jsonl" |
 	while IFS= read -r line; do
 		if [ "$line" = '#gate' ]; then
-			if [ -p "${WT_GATE:-}" ]; then read -r _ < "$WT_GATE"; fi
+			if { read -r hold_pid <"${WT_GATE:-}"; } 2>/dev/null; then : >"$WT_GATE.reached"; while [ -e "$WT_GATE" ] && kill -0 "$hold_pid" 2>/dev/null; do sleep 0.02; done; fi
 			continue
 		fi
 		printf '%s\n' "$line"

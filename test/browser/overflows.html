@@ -1,0 +1,27 @@
+<!doctype html>
+<html lang="en"><head><meta charset="utf-8"><title>Workbench: words cut by a fraction of a pixel, in a browser</title>
+<!-- The browser test of wbutil.overflows (W120, run.mjs runs it in headless Chrome): rows of the app's
+     own kinds (one line with text-overflow: ellipsis or clip, padded and bordered, and a flex row of
+     cells) laid out by Chrome a fraction of a pixel short of their words, and with room to spare.
+     overflowscases.js writes its findings as JSON into #out. -->
+<style>
+  body { font: 13px -apple-system, Inter, sans-serif; margin: 10px; }
+  .w { display: block; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; box-sizing: content-box; }
+  .w.clip { text-overflow: clip; }
+  .w.pad { padding: 0 6px 0 4px; border: 2px solid #ccc; }
+  .row { display: flex; overflow: hidden; box-sizing: content-box; }
+  .row > span { flex: none; }
+  .hide { display: none; }
+</style>
+<script src="../../web/profile.js"></script>
+<script>
+const read = p => { const x = new XMLHttpRequest(); x.open('GET', p, false); x.send(); return x.responseText; };
+wbprofile.set(JSON.parse(read('../fixtures/profile.json')));
+document.documentElement.dataset.profile = 'fixture';
+</script>
+</head><body>
+<div id="rows"></div>
+<pre id="out">pending</pre>
+<script src="../../web/wbutil.js"></script>
+<script src="overflowscases.js"></script>
+</body></html>

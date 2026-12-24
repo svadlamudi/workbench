@@ -1,7 +1,8 @@
 'use strict';
 // wbutil.js: pure helpers of the workspace strip and the Changes view (workspaces.js, changes.js),
-// and of the terminal (terminal.js): what it remembers per workspace, its Clear History key. No DOM
-// or app.js state, so the node tests load it; the browser sees it as the global wbutil.
+// and of the terminal (terminal.js): what it remembers per workspace, its Clear History key; and
+// overflows, the one test of words cut by a fraction of a pixel. No app.js state and no DOM but the
+// element it is handed, so the node tests load it; the browser sees it as the global wbutil.
 
 const wbutil = (() => {
   const P = typeof wbprofile !== 'undefined' ? wbprofile : require('./profile.js');
@@ -941,6 +942,39 @@ const wbutil = (() => {
     return out(true, said(), { session: s });
   }
 
+  // ---- words cut
+
+  // overflows tells whether el's contents pass its content box by any part of a pixel, as drawn: the
+  // extent of its words and of the boxes in it past the end edge of its box less its borders and
+  // padding (the right in a left-to-right line, the left in a right-to-left one), by over 0.01px. A
+  // line too long for its box overflows at its end edge whatever its alignment; past the start edge is
+  // a box set there on purpose (a negative margin: the status bar's branch), not a cut. scrollWidth and clientWidth are whole pixels, so they round
+  // away a fraction the browser still draws its ellipsis or clips a letter for ("Deci…", w119b; the PRs
+  // head's "3 pull reque…", pk5). Words are read as laid out (a Range of each text); a box in it that
+  // clips its own (overflow other than visible: a crumb's ellipsis, an icon) counts as its box, as it
+  // is drawn, its hidden words not; a box out of the flow (absolute, fixed) is not its contents. An
+  // element not drawn, or with nothing drawn in it, passes nothing.
+  function overflows(el) {
+    if (!el || !el.getClientRects().length) return false;
+    const doc = el.ownerDocument, view = doc.defaultView, ext = { left: Infinity, right: -Infinity };
+    const add = b => { if (b.width || b.height) { ext.left = Math.min(ext.left, b.left); ext.right = Math.max(ext.right, b.right); } };
+    (function walk(n) {
+      for (const c of n.childNodes) {
+        if (c.nodeType === 3) { const words = doc.createRange(); words.selectNodeContents(c); add(words.getBoundingClientRect()); continue; }
+        if (c.nodeType !== 1) continue;
+        const cs = view.getComputedStyle(c);
+        if (cs.display === 'contents') { walk(c); continue; }
+        if (cs.position === 'absolute' || cs.position === 'fixed' || !c.getClientRects().length) continue;
+        add(c.getBoundingClientRect());
+        if (cs.overflowX === 'visible') walk(c);
+      }
+    })(el);
+    if (ext.right < ext.left) return false;
+    const box = el.getBoundingClientRect(), st = view.getComputedStyle(el), px = v => parseFloat(v) || 0;
+    if (st.direction === 'rtl') return ext.left < box.left + px(st.borderLeftWidth) + px(st.paddingLeft) - 0.01;
+    return ext.right > box.right - px(st.borderRightWidth) - px(st.paddingRight) + 0.01;
+  }
+
   // clearKey reports whether a key event is the terminal's Clear History, Ctrl+L: the Control key
   // alone with the key xterm.js sends the program as Ctrl+L, which it tells by the key code (76: the
   // L of a Latin layout, wherever it lies, as Dvorak's; the key in QWERTY's L place on a layout of
@@ -951,7 +985,7 @@ const wbutil = (() => {
     keyTip, keyText, signInPath, overflowTab, clearKey, isNoTicketKey, ticketKey, spaceKey, spacePath, cleanTabs, stackGroups, stackHome, foldStacks, reconcileTabs, storedTabs, storedShown, keyLabel, ariaKeys, addMenuItems, NEW_ITEMS, newMenuItems, newTicketTitle, shownTerms, rememberShown, boardTerm, closedTerms, keepClosed, insertTab, neighbour, placeTab, cycle, overflow,
     aggregate, isAgent, inWorkspace, sessionsOf, workspaceStatus, ticketTitle, pendingState, cleanedText, exitText, spacesSig, finishedWork,
     repoOf, groupChanges, sharedBranch, changesSummary, inRepo, reviewCounts, changeRows, filesUnder, stepRow, sideStep, noChangesText,
-    onlyFiles, commentsChip,
+    onlyFiles, commentsChip, overflows,
     STRATEGIES, FORCE, mainRepos, prLabel, pullChoices, rememberChoices, pullRepos, choiceLine, pushLabel, pushTip, pullButton, pullCommand, repoFacts, pullNote, pullNoteTip, upToDate, freshLine, pullView, behindBadge,
     mainQueued, mainLast, queueLeft, leftText, queuedText, pullOutcome, pullText,
   };

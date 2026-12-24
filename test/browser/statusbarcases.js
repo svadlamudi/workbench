@@ -213,6 +213,8 @@
       fitStatusBar();
     }
 
+    await forced();
+
     // ---- the connection lost and Remote Control on, opened for real
     NET.offline = true;
     await CB.reach.probe(true);
@@ -234,6 +236,40 @@
     NET.remote = null;
     document.dispatchEvent(new Event('visibilitychange'));
     await until(() => !shown(q('#sbConn')) && !shown(q('#sbRemote')), 5000, 'the connection back and Remote off');
+  }
+
+  // forced (W120): cut by a fraction of a pixel, which scrollWidth and clientWidth, whole pixels, read
+  // whole (wbutil.overflows). A crumb 0.4px short of its words is a cut crumb: the bar drops in its
+  // order until it is gone (the path its file's name alone). The bar's cells, none able to shrink, 0.4px
+  // past its room: the bar drops its first, the indent. Each read whole first, else the case is vacuous
+  async function forced() {
+    const settle = () => { fitStatusBar(); return drops(); };
+    bar().style.width = '';
+    check('forced: the bar wide, nothing dropped, every crumb whole', [settle(), qa('#sbCrumbs > span:not(.sep)').filter(shown).some(wbutil.overflows)], ['', false]);
+    const crumb = qa('#sbCrumbs > span:not(.sep)').filter(shown)[0], range = document.createRange();
+    range.selectNodeContents(crumb);
+    { const b = crumb.getBoundingClientRect(), cs = getComputedStyle(crumb), f = k => parseFloat(cs[k]) || 0, edges = f('paddingLeft') + f('paddingRight') + f('borderLeftWidth') + f('borderRightWidth');
+      const need = range.getBoundingClientRect().right - (b.left + f('borderLeftWidth') + f('paddingLeft'));
+      crumb.style.maxWidth = `${(need - 0.4 + (cs.boxSizing === 'border-box' ? edges : 0)).toFixed(2)}px`; }
+    check(`forced: a crumb ("${words(crumb)}") 0.4px short of its words, a cut crumb: the bar drops until it is gone, the path its file's name`,
+      [settle(), crumbWords(), crumb.scrollWidth > crumb.clientWidth + 1], ['indent link branch path', ['store.go'], false]);
+    crumb.style.maxWidth = '';
+    check('forced: the crumb with its room back: nothing dropped', settle(), '');
+    const pin = document.createElement('style');
+    // nothing in the bar shrinks: the 0.4px is the row's alone, no crumb or name squeezed to take it
+    pin.textContent = '#statusbar, #statusbar * { flex-shrink: 0 !important; }';
+    document.head.append(pin);
+    bar().style.width = 'max-content';
+    settle();
+    const st = getComputedStyle(bar()), b = bar().getBoundingClientRect();
+    const full = st.boxSizing === 'border-box' ? b.width : b.width - ['paddingLeft', 'paddingRight', 'borderLeftWidth', 'borderRightWidth'].reduce((n, k) => n + parseFloat(st[k]), 0);
+    check('forced: the bar as wide as its cells, none able to shrink: nothing dropped', [drops(), wbutil.overflows(bar())], ['', false]);
+    bar().style.width = `${(full - 0.4).toFixed(2)}px`;
+    check('forced: the same cells 0.4px past the bar\'s room: the bar drops the indent, where scrollWidth reads it whole',
+      [settle(), wbutil.overflows(bar()), bar().scrollWidth > bar().clientWidth + 1], ['indent', false, false]);
+    pin.remove();
+    bar().style.width = '';
+    check('forced: the bar wide again: nothing dropped', settle(), '');
   }
 
   // the 412px and 380px frames

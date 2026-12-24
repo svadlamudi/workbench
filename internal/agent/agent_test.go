@@ -22,7 +22,6 @@ import (
 	"strconv"
 	"strings"
 	"sync/atomic"
-	"syscall"
 	"testing"
 	"time"
 	"unicode/utf8"
@@ -98,18 +97,19 @@ func agentBoard() *tickets.DashPayload {
 // (agentTestConfig), with testdata/agent/claude.sh playing claude, testdata/agent/codex.sh codex, and
 // agentBoard as the board. Its clock moves a second on every look.
 type agentsEnv struct {
-	t              *testing.T
-	dir, log, gate string
-	cfg            *configpkg.Config
-	a              *agents
-	mux            *http.ServeMux
-	ticks          atomic.Int64
+	t        *testing.T
+	dir, log string
+	gate     testkit.Hold // where the stand-in's stream stops at its #gate line while shut
+	cfg      *configpkg.Config
+	a        *agents
+	mux      *http.ServeMux
+	ticks    atomic.Int64
 }
 
 func newAgentsEnv(t *testing.T, env ...string) *agentsEnv {
 	t.Helper()
 	dir := testkit.RealTempDir(t)
-	e := &agentsEnv{t: t, dir: dir, log: filepath.Join(dir, "claude.log"), gate: filepath.Join(dir, "gate")}
+	e := &agentsEnv{t: t, dir: dir, log: filepath.Join(dir, "claude.log"), gate: testkit.HoldAt(t, filepath.Join(dir, "gate"))}
 	for _, d := range []string{"code", "tickets", "docs", "ws"} {
 		if err := os.MkdirAll(filepath.Join(dir, d), 0o755); err != nil {
 			t.Fatal(err)
@@ -151,7 +151,7 @@ func agentTestConfig(t *testing.T, dir string, settings map[string]any) *configp
 func (e *agentsEnv) agents(env ...string) *agents {
 	a := newAgents(server.ServerWith(e.cfg))
 	a.launch = []string{"/bin/sh", "-c", `exec "$@"`, "sh"}
-	a.env = append([]string{"PATH=/usr/bin:/bin", "HOME=" + e.dir, "AG_LOG=" + e.log, "AG_GATE=" + e.gate}, env...)
+	a.env = append([]string{"PATH=/usr/bin:/bin", "HOME=" + e.dir, "AG_LOG=" + e.log, "AG_GATE=" + e.gate.Path()}, env...)
 	a.board = func(context.Context) *tickets.DashPayload { return agentBoard() }
 	a.now = func() time.Time { return agentNow.Add(time.Duration(e.ticks.Add(1)) * time.Second) }
 	return a
@@ -309,36 +309,14 @@ func (e *agentsEnv) calls() [][]string {
 
 func (e *agentsEnv) makeGate() {
 	e.t.Helper()
-	if err := syscall.Mkfifo(e.gate, 0o600); err != nil {
-		e.t.Fatal(err)
-	}
+	e.gate.Shut(e.t)
 }
 
-// openGate lets n stand-ins waiting at the gate go on, a line each. The gate stays open for writing
-// until shut is called, so that a stand-in opening it late still finds its line; shut removes it.
-func (e *agentsEnv) openGate(n int) (shut func()) {
+// letGate lets the stand-ins at the gate go on, once one came to it, and any that come later.
+func (e *agentsEnv) letGate() {
 	e.t.Helper()
-	opened := make(chan *os.File, 1)
-	go func() {
-		f, _ := os.OpenFile(e.gate, os.O_WRONLY, 0) // blocks until a stand-in opens it
-		opened <- f
-	}()
-	var f *os.File
-	select {
-	case f = <-opened:
-	case <-time.After(30 * time.Second):
-		e.t.Fatal("no stand-in opened the gate")
-	}
-	if f == nil {
-		e.t.Fatal("cannot open the gate")
-	}
-	if _, err := f.WriteString(strings.Repeat("go\n", n)); err != nil {
-		e.t.Fatal(err)
-	}
-	return func() {
-		f.Close()
-		_ = os.Remove(e.gate)
-	}
+	e.gate.WaitReached(e.t, 30*time.Second)
+	e.gate.Let(e.t)
 }
 
 func roles(msgs []agentrun.AgentMessage) []string {
@@ -575,13 +553,12 @@ func TestAgentOneTurnAtATime(t *testing.T) {
 	if running != 2 {
 		t.Errorf("%d conversations running, want 2", running)
 	}
-	shut := e.openGate(2)
+	e.letGate()
 	for _, v := range []agentView{v1, v2} {
 		if done := e.stream(v.ID, v.Turn); !*done[len(done)-1].Ev.OK {
 			t.Errorf("turn of %s: %+v", v.ID, done[len(done)-1].Ev)
 		}
 	}
-	shut()
 	e.stream(c3.ID, e.ask(c3.ID, "a third").Turn)
 	if got := roles(e.session(c1.ID).Messages); !slices.Equal(got, []string{agentUser, walkthrough.AgentAnswer}) {
 		t.Errorf("the refused question was recorded: %q", got)
@@ -615,9 +592,7 @@ func TestAgentStopAndRetry(t *testing.T) {
 		t.Errorf("stop with no turn running: code %d", rec.Code)
 	}
 
-	if err := os.Remove(e.gate); err != nil {
-		t.Fatal(err)
-	}
+	e.gate.Let(t)
 	v = e.view(e.post("ask", map[string]any{"id": c.ID, "retry": true}), http.StatusAccepted)
 	e.stream(c.ID, v.Turn)
 	v = e.session(c.ID)
@@ -2060,9 +2035,8 @@ func TestAgentBriefing(t *testing.T) {
 	if got := e.briefing(day).Briefing; got.Status != agentBriefingRunning || got.Turn != b.Turn {
 		t.Errorf("while it runs: %+v", got)
 	}
-	shut := e.openGate(1)
+	e.letGate()
 	e.stream(b.Conv, b.Turn)
-	shut()
 
 	got := e.briefing(day).Briefing
 	if got.Status != agentBriefingDone || got.Text != agentAnswerText || got.CostUSD != 0.04 || got.DurationMs != 5400 || got.FinishedAt == "" ||

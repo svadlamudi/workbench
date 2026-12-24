@@ -8,7 +8,8 @@
 #                        a run cut off at its time limit (code: a tour of the main space's code
 #                        across api and worker; ticket: of a ticket's workspace, its repo app;
 #                        crash: fail at once)
-#   WT_GATE              a FIFO: the stream stops at its #gate line until a line is written to it
+#   WT_GATE              a hold (testkit.Hold): at its #gate line the stream marks <gate>.reached and
+#                        waits while the file is there and the test that shut it runs (testkit.HoldSh)
 #   WT_NEW_SESSION       the conversation id to report instead of the one asked for
 #   WT_NO_CONVERSATION   set: refuse --resume as claude does a conversation it does not have
 here=$(dirname "$0")
@@ -43,7 +44,7 @@ fi
 sed -e "s|@SESSION@|${WT_NEW_SESSION:-$session}|g" -e "s|@ROOT@|$PWD|g" "$here/$stream.jsonl" |
 	while IFS= read -r line; do
 		if [ "$line" = '#gate' ]; then
-			if [ -p "${WT_GATE:-}" ]; then read -r _ < "$WT_GATE"; fi
+			if { read -r hold_pid <"${WT_GATE:-}"; } 2>/dev/null; then : >"$WT_GATE.reached"; while [ -e "$WT_GATE" ] && kill -0 "$hold_pid" 2>/dev/null; do sleep 0.02; done; fi
 			continue
 		fi
 		printf '%s\n' "$line"

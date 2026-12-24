@@ -331,7 +331,10 @@ button.wsj-fk:disabled { opacity: .5; cursor: default; }
 #wsnav .ib:hover, .rail .ib:hover { background: var(--hover-bg); color: var(--g-e6); }
 #wsnav .ib[aria-pressed="true"] { background: var(--nav-sel); color: var(--g-ff); }
 #wsnav .ib:focus-visible, .rail .ib:focus-visible { outline: 1.5px solid var(--focus-ring); outline-offset: -1.5px; }
-#wsnav .wn-head { gap: 0; padding: 0 4px 0 12px; }
+/* its right padding is 1px: at the Tree's default 280 its last button ends 1.83px from the pane's edge,
+   as it has since its buttons outgrew 4px; the fit (wbutil.overflows) reads the row against what is
+   drawn (w120c). On a row of their own (fit-2) the buttons keep 4px */
+#wsnav .wn-head { gap: 0; padding: 0 1px 0 12px; }
 #wsnav .wn-head .wn-title { margin-right: 6px; }
 #wsnav .wn-chiptoggle, #wsnav .wn-scopes-head, #wsnav .wn-foot { display: none; }
 #wsnav .wn-chiptoggle.narrowed::after { content: ""; position: absolute; right: 5px; top: 5px; width: 5px; height: 5px; border-radius: 50%; background: var(--g-bd); }
@@ -553,7 +556,7 @@ button.wsj-fk:disabled { opacity: .5; cursor: default; }
 /* the head in a pane too narrow for its row (wstree.js fitHead): Home's name goes, then the buttons
    take a row of their own under Home, at its right, its name back */
 #wsnav .wn-head.fit-1 .wn-dash-name { display: none; }
-#wsnav .wn-head.fit-2 { flex-wrap: wrap; justify-content: flex-end; height: auto; min-height: 36px; padding-block: 4px; row-gap: 2px; }
+#wsnav .wn-head.fit-2 { flex-wrap: wrap; justify-content: flex-end; height: auto; min-height: 36px; padding-block: 4px; padding-right: 4px; row-gap: 2px; }
 #wsnav .wn-head.fit-2::after { content: ''; flex: 0 0 100%; order: 1; }
 #wsnav .wn-head.fit-2 > .ib { order: 2; }
 #wsnav.one .wn-head .wn-dash-name { display: none; }

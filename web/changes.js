@@ -519,7 +519,7 @@
     const bn = topEl.querySelector('.cvp-bn');
     if (!bn || !pullBtn.isConnected || pullBtn.classList.contains('hidden')) return;
     const whole = bn.dataset.whole, key = whole.slice(whole.lastIndexOf('/') + 1);
-    if (!bn.clientWidth || bn.scrollWidth > bn.clientWidth + 0.5 || !bn.textContent.endsWith(key)) {
+    if (!bn.clientWidth || wbutil.overflows(bn) || !bn.textContent.endsWith(key)) {
       tight(true);
       cutBn();
     }
@@ -530,13 +530,14 @@
     const whole = bn.dataset.whole || bn.textContent;
     bn.dataset.whole = whole;
     if (bn.textContent !== whole) bn.textContent = whole;
-    if (!bn.getClientRects().length || bn.scrollWidth <= bn.clientWidth) return;
+    if (!wbutil.overflows(bn)) return;
     const cs = getComputedStyle(bn), ink = measureIn(`${cs.fontStyle} ${cs.fontWeight} ${cs.fontSize} ${cs.fontFamily}`);
+    // a cut is tried again narrower while it passes its box by any part of a pixel (wbutil.overflows,
+    // W120b): whole pixels (scrollWidth) read a letter clipped by 0.4px as fitting
     for (let i = 0, room = bn.clientWidth; i < FIT_TRIES; i++) {
       bn.textContent = U.cutBranch(whole, room, ink);
-      const over = bn.scrollWidth - bn.clientWidth;
-      if (over <= 0) break;
-      room -= over + 1;
+      if (!wbutil.overflows(bn)) break;
+      room -= Math.max(0, bn.scrollWidth - bn.clientWidth) + 1;
     }
   }
   if (typeof ResizeObserver !== 'undefined') new ResizeObserver(() => fitBranch()).observe(topEl);
@@ -575,7 +576,7 @@
     const fold = barEl.querySelector(':scope > .pa-fc.pa-fcm'), fl = fold && fold.querySelector('.cvp-fl');
     if (!fl || fold.classList.contains('cvp-fall')) return;
     fold.classList.remove('cvp-cut');
-    const cut = fl.getClientRects().length > 0 && fl.scrollWidth > fl.clientWidth + 1;
+    const cut = wbutil.overflows(fl);
     fold.classList.toggle('cvp-cut', cut);
     if (cut) fold.setAttribute('aria-label', `Filter: ${fl.textContent.trim()}`); else fold.removeAttribute('aria-label');
     fold.title = cut ? `Filter: ${fl.textContent.trim()}` : 'Filter';
@@ -1498,11 +1499,12 @@
         return;
       }
       if (again) parts.push(`<div>${esc(R.againText(st, next.n))}</div>`);
-      const row = (name, f) => `<li><span>${esc(name)}</span><span>${esc(R.planText(f))}</span></li>`;
+      // a row's name is cut where a word ends; a file's is a path that keeps its name (wordclip.js, W120b)
+      const row = (name, f, path = false) => `<li><span class="wclip${path ? ' wclip-path' : ''}">${esc(name)}</span><span>${esc(R.planText(f))}</span></li>`;
       if (changes && p.open && !again) {
         const docs = roles => p.docs.filter(d => roles.includes(d.role)).map(d => row(d.name, d)).join('');
         parts.push(`<div>${esc(R.goesText(p.open, p.drafts, p.left))}</div>`
-          + `<ul>${docs(['plan', 'brief'])}${p.files.map(f => row(f.file, f)).join('')}${p.media.map(m => row(m.name, m)).join('')}${docs(['qa', 'handoff'])}</ul>`);
+          + `<ul>${docs(['plan', 'brief'])}${p.files.map(f => row(f.file, f, true)).join('')}${p.media.map(m => row(m.name, m)).join('')}${docs(['qa', 'handoff'])}</ul>`);
       } else if (changes && !again) parts.push(`<div>No comments are open${scope ? ' in what this round covers' : ''}${p.outdated ? ', and outdated ones ask for nothing alone' : ''}: the summary goes alone.</div>`);
       const drafted = typeof commentsutil !== 'undefined' ? commentsutil.counts(st.comments).in : 0;
       const why = changes && !again && !scope ? R.countNote(p.open, drafted, p.outdated) : '';

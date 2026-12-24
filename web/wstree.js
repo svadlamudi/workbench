@@ -237,7 +237,8 @@
   const busyIn = () => !!head.querySelector('[aria-busy="true"], .is-busy');
   function fitHead() {
     if (!head.getClientRects().length) return;
-    const over = () => head.scrollWidth > head.clientWidth + 1;
+    // over: the row's parts past the pane by any part of a pixel (wbutil.overflows), not a whole one
+    const over = () => wbutil.overflows(head);
     // a busy button keeps its box (CB.busy), not its words': while one is busy the fit only folds, from
     // the step it has, and only while the row runs past the pane (a real loss of room); nothing is
     // given back. Once the work ends the whole fit runs (headHeld), so that a busy state alone never

@@ -13,7 +13,6 @@ import (
 	"path/filepath"
 	"strings"
 	"sync"
-	"syscall"
 	"testing"
 	"time"
 
@@ -28,17 +27,17 @@ import (
 // changed since main and util.go untracked. testdata/walkthrough/claude.sh plays claude, and
 // codex.sh codex.
 type WalkEnv struct {
-	t               *testing.T
-	Dir, Root       string `json:"-"`
-	log, pids, gate string
-	cutMu           sync.Mutex
-	cut             bool       // the next turn is cut off at its gate (CutAtGate)
-	held            []*os.File // the gates opened to hold a stand-in there, closed as the test ends
-	stopCut         chan struct{}
-	Cfg             *configpkg.Config `json:"-"`
-	Wt              *Walkthroughs     `json:"-"`
-	Mux             *http.ServeMux    `json:"-"`
-	sessionID       string            // of the last generation, once generate ran
+	t         *testing.T
+	Dir, Root string `json:"-"`
+	log, pids string
+	gate      testkit.Hold // where the stand-in's stream stops at its #gate line while shut
+	cutMu     sync.Mutex
+	cut       bool // the next turn is cut off at its gate (CutAtGate)
+	stopCut   chan struct{}
+	Cfg       *configpkg.Config `json:"-"`
+	Wt        *Walkthroughs     `json:"-"`
+	Mux       *http.ServeMux    `json:"-"`
+	sessionID string            // of the last generation, once generate ran
 }
 
 func NewWalkEnv(t *testing.T, env ...string) *WalkEnv {
@@ -46,7 +45,7 @@ func NewWalkEnv(t *testing.T, env ...string) *WalkEnv {
 	testkit.GitEnv(t)
 	dir := testkit.RealTempDir(t)
 	e := &WalkEnv{t: t, Dir: dir, Root: filepath.Join(dir, "proj"), log: filepath.Join(dir, "claude.log"),
-		pids: filepath.Join(dir, "claude.pids"), gate: filepath.Join(dir, "gate")}
+		pids: filepath.Join(dir, "claude.pids"), gate: testkit.HoldAt(t, filepath.Join(dir, "gate"))}
 	testkit.WriteFile(t, filepath.Join(e.Root, "main.go"), testkit.WalkMainBase)
 	testkit.Git(t, e.Root, "init", "-q", "-b", "main")
 	testkit.Git(t, e.Root, "add", "-A")
@@ -67,19 +66,12 @@ func NewWalkEnv(t *testing.T, env ...string) *WalkEnv {
 	t.Cleanup(p.Stop)
 	e.Wt = newWalkthroughs(s)
 	e.Wt.launch = []string{"/bin/sh", "-c", `exec "$@"`, "sh"}
-	e.Wt.Env = append([]string{"PATH=/usr/bin:/bin", "HOME=" + dir, "WT_LOG=" + e.log, "WT_PIDS=" + e.pids, "WT_GATE=" + e.gate}, env...)
+	e.Wt.Env = append([]string{"PATH=/usr/bin:/bin", "HOME=" + dir, "WT_LOG=" + e.log, "WT_PIDS=" + e.pids, "WT_GATE=" + e.gate.Path()}, env...)
 	e.Wt.expiry = e.expiry
 	e.Mux = http.NewServeMux()
 	e.Wt.Routes(e.Mux)
 	stop := make(chan struct{})
-	t.Cleanup(func() { // after stopJobs: the stand-ins held at their gates are gone by then
-		close(stop)
-		e.cutMu.Lock()
-		defer e.cutMu.Unlock()
-		for _, f := range e.held {
-			f.Close()
-		}
-	})
+	t.Cleanup(func() { close(stop) })
 	e.stopCut = stop
 	t.Cleanup(e.stopJobs) // runs before the temporary directories go
 	return e
@@ -96,9 +88,8 @@ func (e *WalkEnv) CutAtGate() {
 	e.cutMu.Unlock()
 }
 
-// expiry is the walkthroughs' expiry: the turn after CutAtGate expires once the gate has its reader,
-// which opening it for writing tells (it fails while none has it open), the stand-in held there till
-// the test ends. A gate removed first expires nothing.
+// expiry is the walkthroughs' expiry: the turn after CutAtGate expires once the stand-in came to the
+// gate, held there till the test ends. A gate let go first expires nothing.
 func (e *WalkEnv) expiry() <-chan struct{} {
 	e.cutMu.Lock()
 	defer e.cutMu.Unlock()
@@ -108,16 +99,8 @@ func (e *WalkEnv) expiry() <-chan struct{} {
 	e.cut = false
 	at, gate, stop := make(chan struct{}), e.gate, e.stopCut
 	go func() {
-		for {
-			f, err := os.OpenFile(gate, os.O_WRONLY|syscall.O_NONBLOCK, 0)
-			if err == nil {
-				e.cutMu.Lock()
-				e.held = append(e.held, f)
-				e.cutMu.Unlock()
-				close(at)
-				return
-			}
-			if !errors.Is(err, syscall.ENXIO) {
+		for !gate.Reached() {
+			if !testkit.Exists(gate.Path()) {
 				return
 			}
 			select {
@@ -126,6 +109,7 @@ func (e *WalkEnv) expiry() <-chan struct{} {
 			case <-time.After(2 * time.Millisecond):
 			}
 		}
+		close(at)
 	}()
 	return at
 }
@@ -238,22 +222,16 @@ func (e *WalkEnv) Calls() [][]string {
 	return calls
 }
 
-// Release lets the stand-in waiting at its gate go on, and removes the gate for later runs.
+// Release lets the stand-in waiting at its gate go on, and later runs pass it.
 func (e *WalkEnv) Release() {
 	e.t.Helper()
-	if err := os.WriteFile(e.gate, []byte("go\n"), 0o600); err != nil {
-		e.t.Fatal(err)
-	}
-	if err := os.Remove(e.gate); err != nil {
-		e.t.Fatal(err)
-	}
+	e.gate.Let(e.t)
 }
 
+// MakeGate has the stand-in wait at its gate until Release.
 func (e *WalkEnv) MakeGate() {
 	e.t.Helper()
-	if err := syscall.Mkfifo(e.gate, 0o600); err != nil {
-		e.t.Fatal(err)
-	}
+	e.gate.Shut(e.t)
 }
 
 // lastJob is the id of the job that started last.

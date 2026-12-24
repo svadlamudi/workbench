@@ -14,6 +14,17 @@
 (() => {
   const OUT = { cases: [] };
   const check = (label, got, want) => OUT.cases.push({ label, ok: JSON.stringify(got) === JSON.stringify(want), got, want });
+  // W120b: needOf is the width el's box needs to hold its words whole, from its content box's left to
+  // its words' right, its padding and border back under border-box; fitsIn tells its words end inside
+  // its content box, to 0.01px (wbutil.overflows' measure, read here on its own)
+  const pxOf = v => parseFloat(v) || 0;
+  const needOf = el => {
+    const cs = getComputedStyle(el), r = document.createRange();
+    r.selectNodeContents(el);
+    const w = r.getBoundingClientRect().right - (el.getBoundingClientRect().left + pxOf(cs.borderLeftWidth) + pxOf(cs.paddingLeft));
+    return cs.boxSizing === 'border-box' ? w + pxOf(cs.paddingLeft) + pxOf(cs.paddingRight) + pxOf(cs.borderLeftWidth) + pxOf(cs.borderRightWidth) : w;
+  };
+  const fitsIn = el => { const cs = getComputedStyle(el), r = document.createRange(); r.selectNodeContents(el); return r.getBoundingClientRect().right <= el.getBoundingClientRect().right - pxOf(cs.borderRightWidth) - pxOf(cs.paddingRight) + 0.01; };
   const sleep = ms => new Promise(r => setTimeout(r, ms));
   async function until(fn, ms = 20000, label) { const t0 = performance.now(); while (!fn()) { if (performance.now() - t0 > ms) { if (label !== false) check(`a wait timed out after ${ms}ms: ${label || String(fn).replace(/\s+/g, ' ').slice(0, 140)}`, 'timed out', 'true'); return false; } await sleep(50); } return true; }
   const q = s => document.querySelector(s);
@@ -185,6 +196,18 @@
       const leftWas = want.left, leftAt = w => { want.left = w; layoutSizes('left'); };
       leftAt(300);
       await sleep(300);
+      { // W120b: the folded chip's words 0.4px too long for their box are cut, so the chip is its funnel and caret,
+        // the words in its tooltip (fitFold: wbutil.overflows, not whole pixels)
+        const fold = q('#viewChanges .pa-bar > .pa-fcm'), fl = fold.querySelector('.cvp-fl'), cvp = fl.closest('.cvp'), was = fl.getAttribute('style') || '';
+        const look = async () => { cvp.setAttribute('data-tier', cvp.dataset.tier); await sleep(50); return [fold.classList.contains('cvp-cut'), fold.title]; };
+        const need = needOf(fl);
+        fl.style.flex = 'none';
+        fl.style.width = `${need - 0.4}px`;
+        const short = await look();
+        fl.setAttribute('style', was);
+        const back = await look();
+        check('W120b: the folded filter\'s words 0.4px too long for their box go to its tooltip; whole again, they show', [short, back], [[true, 'Filter: To review'], [false, 'Filter']]);
+      }
       check('under 320 the chips fold into one Filter menu', [qa('#viewChanges .pa-bar > .pa-fc:not(.pa-fcm)').filter(c => c.offsetParent).length, words(q('#viewChanges .pa-bar > .pa-fcm')), !!q('#viewChanges .pa-bar > .pa-fcm').offsetParent], [0, 'To review', true]);
       {
         // Z7-25: cut to its least, the folded chip of a filter picked keeps its funnel: never a bare caret
@@ -366,6 +389,27 @@
         check('in the left slot the head is two rows before the list (the branch; the tabs and the toolbar), the progress said by the bar and its tooltip; narrow, the branch is cut before its key, its base whole',
           [two, q('#cvPane').dataset.tier, getComputedStyle(q('#viewChanges .tp-head .cv-sum')).display, q('#viewChanges .cvp-vis .pa-meta').title, words(bn).includes('ACME-12'), words(bn).includes('…'), bn.scrollWidth <= bn.clientWidth, cutOf('.cvp-base'), words(q('#viewChanges .cvp-base'))],
           [[2, 2], 'narrow', 'none', '0 of 7 files reviewed · 7 changes', true, true, true, false, 'origin/main']);
+        { // W120b: a branch 0.4px too long for its box is cut, and each cut tried is cut again until its letters end
+          // inside the box, at every sub-pixel place and width (cutBn: wbutil.overflows, not whole pixels)
+          const top = q('#viewChanges .cvp-top'), was = bn.getAttribute('style') || '', whole = bn.dataset.whole, bad = [];
+          bn.textContent = whole;
+          bn.style.flex = 'none';
+          const need = needOf(bn);
+          // 0.4px short at each tenth of a pixel it may start at (where whole pixels read it as fitting), then
+          // narrower by steps that land a cut tried on each side of a whole pixel
+          const tries = [...Array(10)].map((_, i) => [need - 0.4, i / 10]).concat([...Array(23)].map((_, k) => [need - 0.4 - 0.37 * (k + 1), ((k + 1) * 0.13) % 1]));
+          let nudge = 0;
+          for (const [w, at] of tries) {
+            bn.style.width = `${w}px`;
+            bn.style.marginLeft = `${at}px`;
+            top.style.paddingRight = `${(nudge = 1 - nudge)}px`; // its head's width changed: fitBranch runs
+            await new Promise(r => requestAnimationFrame(() => requestAnimationFrame(r)));
+            if (bn.textContent === whole || !fitsIn(bn)) bad.push(`${w.toFixed(2)}px +${at.toFixed(2)}: ${bn.textContent}`);
+          }
+          bn.setAttribute('style', was);
+          top.style.paddingRight = '';
+          check('W120b: the branch 0.4px too long for its box, and narrower, is cut, its letters ending inside its box at every sub-pixel place', bad, []);
+        }
         branch('me/ACME-12');
         await until(() => words(q('#viewChanges .cvp-bn')) === 'me/ACME-12', 5000);
       }

@@ -382,6 +382,22 @@
       dispatchEvent(new Event('resize'));
       await sleep(120);
       check('Z7-19: wide again, the hint shows whole', [getComputedStyle(q('.ag-hint')).visibility, q('.ag-hint').scrollWidth <= q('.ag-hint').clientWidth], ['visible', true]);
+      { // W120b: a hint 0.4px too long for its box hides (fitHint: wbutil.overflows, not whole pixels); its need read
+        // from its content box's left to its words' right, its padding and border back under border-box
+        const h = q('.ag-hint'), cs = getComputedStyle(h), px = v => parseFloat(v) || 0, r = document.createRange(), was = h.getAttribute('style') || '';
+        r.selectNodeContents(h);
+        const words = r.getBoundingClientRect().right - (h.getBoundingClientRect().left + px(cs.borderLeftWidth) + px(cs.paddingLeft));
+        const need = cs.boxSizing === 'border-box' ? words + px(cs.paddingLeft) + px(cs.paddingRight) + px(cs.borderLeftWidth) + px(cs.borderRightWidth) : words;
+        h.style.flex = 'none';
+        h.style.width = `${need - 0.4}px`;
+        dispatchEvent(new Event('resize'));
+        await sleep(120);
+        const short = getComputedStyle(h).visibility;
+        h.setAttribute('style', was);
+        dispatchEvent(new Event('resize'));
+        await sleep(120);
+        check('W120b: the composer\'s hint 0.4px too long for its box hides; whole again, it shows', [short, getComputedStyle(h).visibility], ['hidden', 'visible']);
+      }
       host.style.width = '';
     }
   } catch (err) { OUT.error = String(err && err.stack || err); } finally {

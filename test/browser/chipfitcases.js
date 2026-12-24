@@ -51,6 +51,49 @@
       await new Promise(r => requestAnimationFrame(r));
       check(`${where}, "Decide" with its room back: shown whole again`, [look().wordShown, wordWhole()], [true, true]); }
   }
+  // forcedDetail (W120): the detail's words a fraction of a pixel past its box, forced at the page's
+  // width as forcedWord forces the state word's. Its long form 0.4px short: the detail, whole, in its
+  // place (fitChip's cut, site 10); a one-word detail 0.4px short: dropped, said in the chip's tooltip,
+  // not drawn "Reviewin…" (wordShows, site 9). Each read first shown whole, else the case is vacuous
+  async function forcedDetail(real) {
+    const cdOf = () => look().sc.querySelector('.cd');
+    const cdWhole = () => { const cd = cdOf(); if (!cd || !cd.getClientRects().length) return true; return !wbutil.overflows(cd); };
+    const set = c => { chiputil.chipOf = (it, ctx) => ({ ...real(it, ctx), state: 'turn', tone: 'you', word: 'Waiting', tip: 'Waiting: a review', action: { id: 'answer-ask', label: 'Open ↗', kind: 'primary', tip: 'Opens it where it is answered', disabled: false }, count: null, why: '', tail: '', ...c }); CB.wsHeader.render(); };
+    const frame = () => new Promise(r => requestAnimationFrame(r));
+    // shortBy sets cd's box px short of what its words need: from its content box's left (its "·" is
+    // drawn there first, a ::before no Range holds) to its words' right, its padding and border added
+    // back where its width is its border box's
+    const shortBy = async (cd, px) => {
+      const rg = document.createRange(); rg.selectNodeContents(cd);
+      const b = cd.getBoundingClientRect(), cs = getComputedStyle(cd), f = k => parseFloat(cs[k]) || 0;
+      const edges = f('paddingLeft') + f('paddingRight') + f('borderLeftWidth') + f('borderRightWidth');
+      const need = rg.getBoundingClientRect().right - (b.left + f('borderLeftWidth') + f('paddingLeft'));
+      cd.style.maxWidth = `${(need - px + (cs.boxSizing === 'border-box' ? edges : 0)).toFixed(2)}px`;
+      CB.wsHeader.fit();
+      await frame();
+    };
+    set({ detail: '2 PRs', long: '2 PRs open on main', whole: '2 PRs open on main' });
+    await sleep(150);
+    check(`${where}, a detail's long form: shown whole at the window's width`, [cdOf() && cdOf().textContent, cdWhole()], ['2 PRs open on main', true]);
+    { const cd = cdOf();
+      await shortBy(cd, 0.4);
+      check(`${where}, a detail's long form 0.4px short of its words: its short form shown whole in its place`, [cdOf().textContent, cdWhole()], ['2 PRs', true]);
+      check(`${where}, (a detail 0.4px short is one the rounded test reads whole: the case is the fraction)`, (() => { cd.textContent = '2 PRs open on main'; const r = cd.scrollWidth > cd.clientWidth + 1; CB.wsHeader.fit(); return r; })(), false);
+      cd.style.maxWidth = '';
+      CB.wsHeader.fit();
+      await frame();
+      check(`${where}, a detail's long form with its room back: shown whole again`, [cdOf().textContent, cdWhole()], ['2 PRs open on main', true]); }
+    set({ detail: 'Reviewing', long: '', whole: '' });
+    await sleep(150);
+    check(`${where}, a one-word detail: shown whole at the window's width`, [!!cdOf() && cdOf().getClientRects().length > 0, cdWhole()], [true, true]);
+    { const cd = cdOf();
+      await shortBy(cd, 0.4);
+      check(`${where}, a one-word detail 0.4px short of its word: dropped, not drawn with "…"; the chip's tooltip says it`, [cdOf().getClientRects().length > 0, cdWhole(), look().tip], [false, true, 'Waiting: a review']);
+      cd.style.maxWidth = '';
+      CB.wsHeader.fit();
+      await frame();
+      check(`${where}, a one-word detail with its room back: shown whole again`, [cdOf().getClientRects().length > 0, cdWhole()], [true, true]); }
+  }
   addEventListener('DOMContentLoaded', async () => {
     try {
       const { P } = CREW;
@@ -85,7 +128,7 @@
             [b.label, b.seg.hasAttribute('data-short'), b.segTip === a.segTip, b.wordShown, b.sc.querySelector('.ci').getClientRects().length > 0, !!$1('#wshead .wh-right.wh-fold'), !!$1('#wsheadLine1.wh-noname')], [c.action.label, false, true, true, true, false, false]);
         }
       }
-      if (!window.NARROW) await forcedWord(real);
+      if (!window.NARROW) { await forcedWord(real); await forcedDetail(real); }
       // polish1 P1: a phone's header with the way back to the Board in it (the walk's PROJ-13 at 412):
       // the short form still had no room and read "P…"; now the way back gives its word for its arrow
       if (window.NARROW) {

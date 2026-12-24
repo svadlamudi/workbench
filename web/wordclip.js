@@ -17,7 +17,9 @@
 // gives up its middle: "~/…/state/workbench-redesign", then "…/workbench-redesign"; its words are the
 // ones shown then, the whole path in its title. It is read with its whole path in it, and fitted
 // again as its parent's width changes: a path sized by its words (a flex item) shrinks to the end it
-// shows, and grew back with its room no more (W119e).
+// shows, and grew back with its room no more (W119e). Where its last name alone is too long, that
+// name is cut where a token of it ends (after _ - + @, a . given up), and what follows the name, a
+// ":line" and a " (base)", always stays: "…/invoice_rows_writer_test_…:41" (W120b).
 // A row that gives way rather than be cut inside a word (class wclip-gone with wclip, W119d: a tag
 // such as a branch, whose cut first word says nothing) gives way where no word end fits, instead of
 // being left to CSS; one that shows whole or not at all (wclip-whole: a workspace's name, a key such
@@ -205,9 +207,14 @@
     return { room: width - (right(word) + dots + SLACK), width, top: lineTop, h: height };
   }
 
+  // PATH_AFTER is what may follow a path's last name and always stays: its line (":41", ":2-3") and a
+  // note such as " (base)" (W120b); NAME_AFTER is where a token of that name ends, a "." given up
+  const PATH_AFTER = /(?::\d+(?:[-–]\d+)?)?(?: \([^()]*\))?$/, NAME_AFTER = /[_\-+@.]/;
   // pathFit is what a path row shows of its whole path: the path when it fits, else its end with as
-  // many of its last folders as fit after "…/", its first one (~) before that when it fits too; just
-  // "…/" and its last when nothing fits (CSS cuts that); null for no folders to give up
+  // many of its last folders as fit after "…/", its first one (~) before that when it fits too. When
+  // its last name alone is too long, that name cut where a token ends, what follows it kept
+  // ("…/invoice_rows_writer_test_…:41", W120b); "…/" and its last when no token end fits (CSS cuts that);
+  // null for no folders to give up
   function pathFit(el, cs, full) {
     const fr = frameOf(el, cs), width = fr.width - fr.bl - fr.br - fr.padL - fr.padR, fits = t => widthOf(cs, t) <= width + 0.01;
     if (fits(full)) return full;
@@ -217,6 +224,12 @@
     for (let k = n - 1; k >= 1; k--) {
       if (k <= n - 2 && fits(`${parts[0]}/…/${tail(k)}`)) return `${parts[0]}/…/${tail(k)}`;
       if (fits(`…/${tail(k)}`)) return `…/${tail(k)}`;
+    }
+    const last = parts[n - 1], after = last.match(PATH_AFTER)[0], name = last.slice(0, last.length - after.length);
+    for (let i = name.length - 1; i > 0; i--) {
+      if (!NAME_AFTER.test(name[i - 1]) || NAME_AFTER.test(name[i])) continue;
+      const head = name[i - 1] === '.' ? name.slice(0, i - 1) : name.slice(0, i);
+      if (head && fits(`…/${head}…${after}`)) return `…/${head}…${after}`;
     }
     return `…/${tail(1)}`;
   }

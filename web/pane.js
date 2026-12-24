@@ -368,7 +368,9 @@
       if (!row.getClientRects().length) continue;
       const tabs = [...row.querySelectorAll('.tp-tab')], spans = [...row.querySelectorAll('[data-s]')];
       const words = short => { for (const s of spans) { if (s.dataset.l == null) s.dataset.l = s.textContent; const w = short ? s.dataset.s : s.dataset.l; if (s.textContent !== w) s.textContent = w; } };
-      const cut = () => row.scrollWidth > row.clientWidth || tabs.some(t => t.scrollWidth > t.clientWidth);
+      // cut: the row, or a tab's words, past its box by any part of a pixel (wbutil.overflows: a rounded
+      // scrollWidth misses the fraction a tab's label is clipped by)
+      const cut = () => wbutil.overflows(row) || tabs.some(wbutil.overflows);
       row.removeAttribute('data-fit');
       words(false);
       const names = tabs.map(t => { const c = t.querySelector('.tp-c'), n = c ? c.textContent : ''; return `${t.textContent.slice(0, t.textContent.length - n.length).trim()} ${n}`.trim(); });
@@ -397,14 +399,9 @@
     if (k && k.dataset.gone != null) { delete k.dataset.gone; if (box) box.removeAttribute('aria-label'); }
     if (st && st.dataset.bare != null) { delete st.dataset.bare; st.title = st.dataset.tipWas; delete st.dataset.tipWas; if (!st.title) st.removeAttribute('title'); }
     if (h.dataset.tipWas != null) { h.title = h.dataset.tipWas; delete h.dataset.tipWas; if (!h.title) h.removeAttribute('title'); }
-    // cut: e's contents pass its content box by any part of a pixel, measured as laid out (the browser
-    // draws its ellipsis for a fraction a rounded scrollWidth misses: the PRs head's "3 pull reque…")
-    const cut = e => {
-      if (!e || !e.getClientRects().length) return false;
-      const b = e.getBoundingClientRect(), st = getComputedStyle(e), words = document.createRange();
-      words.selectNodeContents(e);
-      return words.getBoundingClientRect().right > b.right - parseFloat(st.borderRightWidth) - parseFloat(st.paddingRight) + 0.01;
-    };
+    // cut: e's contents pass its content box by any part of a pixel (wbutil.overflows: the browser
+    // draws its ellipsis for a fraction a rounded scrollWidth misses, the PRs head's "3 pull reque…")
+    const cut = wbutil.overflows;
     const short = () => [k, box, chip, st].some(cut);
     if (!short()) return;
     const gone = [];
@@ -529,7 +526,9 @@
   function fitTags(host) {
     const tags = host ? [...host.querySelectorAll('.pa-tag')] : [];
     for (const t of tags) t.classList.remove('pa-tag-dot-only', 'pa-tag-gone');
-    const cut = t => t.clientWidth > 0 && t.scrollWidth > t.clientWidth + 1;
+    // cut: a chip's words past its box by any part of a pixel (wbutil.overflows), its "…" drawn for a
+    // fraction a rounded scrollWidth misses
+    const cut = t => t.clientWidth > 0 && wbutil.overflows(t);
     const dots = tags.filter(cut);
     for (const t of dots) t.classList.add('pa-tag-dot-only');
     const gone = dots.filter(t => t.getBoundingClientRect().width < 15);

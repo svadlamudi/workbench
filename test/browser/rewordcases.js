@@ -271,6 +271,44 @@
       check('W119f: a draft\'s file:line too long for its row keeps its file name and line, its folders given up, whole in its tooltip, inside the dialog at 1440 and at 412; its file put back, it is whole',
         [at, back[2], back[4], fname().textContent === text], [{ 1440: [true, true, LONG + line, true, 'path', []], 412: [true, true, LONG + line, true, 'path', []] }, '', '', true]);
     }
+    { // W120b: a draft's file whose name alone is wider than its row (o-home's deep fixture, at a 380px and a
+      // 412px phone: the dialog 364px and 396px) cuts that name where a token ends and keeps its ":line"
+      // ("…/invoice_rows_writer_test_…:2-3", not "…/invoice_rows_writer_test_helpe…"); its words keep their first
+      // word, or 12ch, never squeezed to a sliver ("F.")
+      const c = CB.reviews.state(WS).comments.find(x => x.id === 'r1'), file = c.file, widthWas = m.style.width;
+      const row = () => { const i = $('.rw-row input[value="r1"]', m); return i && i.closest('.rw-row'); };
+      const line = row().querySelector('.rs-fname').textContent.slice(file.length);
+      const DEEP = 'api/internal/export/streaming/writers/invoices/invoice_rows_writer_test_helpers.go', NAME = 'invoice_rows_writer_test_helpers.go';
+      const heads = ['invoice_rows_writer_test_helpers', 'invoice_rows_writer_test_', 'invoice_rows_writer_', 'invoice_rows_', 'invoice_'];
+      const ok = new Set([NAME + line, ...heads.map(h => `${h}…${line}`)]);
+      c.file = DEEP;
+      CB.emit('reword', { workspace: WS });
+      const look = async w => {
+        m.style.width = w;
+        await until(() => !!row() && wordclip.settled(m), 4000, 'the deep file fitted');
+        const el = row().querySelector('.rs-fname'), wd = row().querySelector('.rg-words'), shown = el.textContent, r = document.createRange();
+        r.selectNodeContents(el);
+        const t = wd.firstChild, first = /\S+/.exec(t.data), fr = document.createRange();
+        fr.setStart(t, first.index); fr.setEnd(t, first.index + first[0].length);
+        const probe = document.createElement('span');
+        probe.style.cssText = 'position:absolute;visibility:hidden;white-space:pre';
+        probe.textContent = '0';
+        wd.append(probe);
+        const ch = probe.getBoundingClientRect().width;
+        probe.remove();
+        const least = Math.min(12 * ch, fr.getBoundingClientRect().width);
+        return [shown.startsWith('…/') && ok.has(shown.slice(shown.lastIndexOf('/') + 1)) ? 'name cut at a token end, its line kept' : shown, el.title,
+          r.getBoundingClientRect().right <= el.getBoundingClientRect().right + 0.5, wd.getBoundingClientRect().width >= least - 0.5];
+      };
+      const at = { 380: await look('364px'), 412: await look('396px') };
+      c.file = file;
+      CB.emit('reword', { workspace: WS });
+      m.style.width = widthWas;
+      await until(() => !!row() && wordclip.settled(m), 4000, 'the draft put back');
+      const want = [`name cut at a token end, its line kept`, DEEP + line, true, true];
+      check('W120b: a draft\'s file whose name alone is too wide cuts that name where a token ends, its ":line" kept, whole in its tooltip; its words keep their first word or 12ch, at 380 and 412',
+        at, { 380: want, 412: want });
+    }
     REWORDS.push({ text: 'This retries with no cap.' }, { text: 'Name it `retryAll`.' });
     const before = rewordCalls().length;
     $('[data-rw="go"]', m).click();

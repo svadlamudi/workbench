@@ -1,0 +1,34 @@
+<!doctype html>
+<html lang="en"><head><meta charset="utf-8"><title>Workbench: fits that read a cut by a fraction of a pixel, in a browser</title>
+<!-- The browser test of the fits that read a cut by wbutil.overflows (W120, o-panes2's w120c; run.mjs
+     runs it in headless Chrome): web/index.html's own head, markup and scripts as the app ships them,
+     on overviewstub.js's stand-in server. Each fit is given a box 0.4px short of what it holds, a
+     fraction whole pixels round away: a pane's tabs (a tab, and the row), a comment's tag chip, the
+     Review board's bar and the workspace Tree's head row. subpxfitcases.js writes its findings as JSON
+     into #out. -->
+<base href="../../web/">
+<script src="../test/browser/overviewstub.js"></script>
+<script>window.SETUP_DONE = true;</script>
+<script src="../test/browser/setupstub.js"></script>
+<script src="../test/browser/audflowsstub.js"></script>
+<script src="../test/browser/segradiosstub.js"></script>
+<script src="../test/browser/busyfitstub.js"></script>
+<script src="../test/browser/notifyfake.js"></script>
+<script src="../test/browser/activityfake.js"></script>
+<script>
+// INDEX is web/index.html as the app ships it, its web fonts left out: the page reaches no network.
+window.INDEX = (() => {
+  const x = new XMLHttpRequest();
+  x.open('GET', 'index.html', false);
+  x.send();
+  return x.responseText.replace(/<link[^>]*fonts\.(googleapis|gstatic)\.com[^>]*>\n?/g, '');
+})();
+const part = tag => INDEX.slice(INDEX.indexOf(`<${tag}>`) + tag.length + 2, INDEX.indexOf(`</${tag}>`));
+document.write(part('head'));
+</script>
+</head><body>
+<script>document.write(part('body'));</script>
+<pre id="out">pending</pre>
+<script src="../test/browser/upon.js"></script>
+<script src="../test/browser/subpxfitcases.js"></script>
+</body></html>

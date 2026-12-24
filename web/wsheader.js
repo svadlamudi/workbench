@@ -930,7 +930,7 @@
   // is dropped (cd-gone), not left as a lone "…" (its words are in the tooltip then)
   function wordShows(cd) {
     const text = cd.firstChild, m = text && text.nodeType === 3 ? FIRST_WORD.exec(text.data) : null;
-    if (!m || cd.scrollWidth <= cd.clientWidth + 1) return true;
+    if (!m || !wbutil.overflows(cd)) return true;
     const r = document.createRange();
     r.setStart(text, 0);
     r.setEnd(text, m[0].length);
@@ -942,15 +942,6 @@
   function boxOf(sc) {
     const r = sc.getBoundingClientRect(), right = sc.parentElement;
     return { w: r.width, h: r.height, also: { marginLeft: parseFloat(getComputedStyle(sc).marginLeft) || 0 }, side: right ? parseFloat(right.style.getPropertyValue('--wh-side')) || 0 : 0 };
-  }
-
-  // over tells e's words pass its content box by any part of a pixel: measured as laid out, since the
-  // browser draws its ellipsis for a fraction scrollWidth and clientWidth round away
-  function over(e) {
-    const box = e.getBoundingClientRect(), st = getComputedStyle(e), words = document.createRange();
-    words.selectNodeContents(e);
-    const room = box.width - parseFloat(st.paddingLeft) - parseFloat(st.paddingRight) - parseFloat(st.borderLeftWidth) - parseFloat(st.borderRightWidth);
-    return words.getBoundingClientRect().width > room + 0.01;
   }
 
   // fitChip sets the chip's room and place (chiputil.place: the true centre, else the middle of the
@@ -993,7 +984,10 @@
     sc.style.maxWidth = '';
     if (cl) cl.style.flex = '';
     right.style.setProperty('--wh-side', Math.ceil(tools + least + chiputil.CLEAR + whole - label + Math.min(label, CHIP_FLOOR)) + 'px');
-    const cut = e => !!e && e.scrollWidth > e.clientWidth + 1;
+    // cut: e's words pass its box by any part of a pixel (wbutil.overflows): the long detail, the
+    // title, the state word and the detail, each drawn with its ellipsis for a fraction a rounded
+    // scrollWidth misses
+    const cut = e => !!e && wbutil.overflows(e);
     if (cd && chip.long) {
       cd.textContent = chip.long;
       if (cut(cd) || cut(title)) cd.textContent = chip.detail;
@@ -1003,12 +997,12 @@
     // when its box (its least width, 96px) passes the chip's, which clips it: the way back's word
     // leaves a phone's chip less than that (K1). A box past the chip's by over half a pixel is clipped
     // where it shows (w119b: 0.89px at 380 with the Tree closed passed the 1px this allowed before)
-    const segCut = () => over(seg) || seg.getBoundingClientRect().right > sc.getBoundingClientRect().right + 0.5;
+    const segCut = () => cut(seg) || seg.getBoundingClientRect().right > sc.getBoundingClientRect().right + 0.5;
     // the title is cut where a word ends (wordclip), never inside one; with no whole word that fits it
     // gives way first, whatever the chip needs, its words the line's tooltip (the K1 title ruling)
     if (title && title.getClientRects().length && window.wordclip) {
       wordclip.fit(title);
-      if (title.dataset.wclip !== 'cut' && over(title)) { title.classList.add('wh-gone'); line1.title = title.title || title.textContent; }
+      if (title.dataset.wclip !== 'cut' && cut(title)) { title.classList.add('wh-gone'); line1.title = title.title || title.textContent; }
     }
     const gone = !!cd && !wordShows(cd);
     if (gone) cd.classList.add('cd-gone');
@@ -1045,9 +1039,8 @@
     }
     // the title, fitted again at the width the steps above left it (wordclip)
     if (title && title.getClientRects().length && window.wordclip) wordclip.fit(title);
-    // the state word cut by any part of a pixel (its ellipsis shows for a fraction scrollWidth and
-    // clientWidth round away: "Deci…" at 412, w119b) is dropped as a cut one is
-    const wordGone = !!cw && (cut(cw) || over(cw));
+    // the state word cut by any part of a pixel ("Deci…" at 412, w119b) is dropped
+    const wordGone = cut(cw);
     if (wordGone) cw.classList.add('cw-gone');
     const bar = line1.getBoundingClientRect(), from = right.getBoundingClientRect().left, width = sc.getBoundingClientRect().width;
     const prev = right.previousElementSibling, ends = prev && prev.getBoundingClientRect();
@@ -1060,7 +1053,7 @@
     const part = !!cd && !!chip.whole && cd.textContent !== chip.long;
     // (a part the header's width hides, its container queries, is hidden as much as a cut one)
     const unseen = e => !!e && !e.getClientRects().length;
-    if (chip.why || chip.tail || part || gone || wordGone || cut(cd) || cut(cw) || wordGone || unseen(cw) || (unseen(cd) && !!chip.detail) || (!cd && !!chip.detail)) sc.title = chip.tip; else sc.removeAttribute('title');
+    if (chip.why || chip.tail || part || gone || wordGone || cut(cd) || unseen(cw) || (unseen(cd) && !!chip.detail) || (!cd && !!chip.detail)) sc.title = chip.tip; else sc.removeAttribute('title');
     fitted = { path: drawn && drawn.path, sc, box: boxOf(sc) };
     if (was) easeChip(was);
   }

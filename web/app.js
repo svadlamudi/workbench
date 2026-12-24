@@ -3445,8 +3445,9 @@ function fitStatusBar() {
   if (!bar || !crumbs) return;
   // a dropped cell is .sb-drop as well, so the cells' separators (app.css .sb-right) pass over it
   const drop = (sel, on) => { if (sel) for (const el of document.querySelectorAll(sel)) el.classList.toggle('sb-drop', on); };
-  const cut = () => bar.scrollWidth > bar.clientWidth + 1 || crumbs.scrollWidth > crumbs.clientWidth + 1
-    || [...crumbs.querySelectorAll(':scope > span:not(.sep)')].some(n => n.getClientRects().length && n.scrollWidth > n.clientWidth + 1);
+  // cut: the row or the crumbs run past their room, or a crumb is drawn with its ellipsis, by any part
+  // of a pixel (wbutil.overflows: a rounded scrollWidth misses a fraction)
+  const cut = () => wbutil.overflows(bar) || wbutil.overflows(crumbs) || [...crumbs.querySelectorAll(':scope > span:not(.sep)')].some(wbutil.overflows);
   const drops = [];
   bar.removeAttribute('data-drop');
   for (const [, sel] of SB_DROPS) drop(sel, false);

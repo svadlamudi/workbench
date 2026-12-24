@@ -13,7 +13,6 @@ import (
 	"path/filepath"
 	"slices"
 	"strings"
-	"syscall"
 	"testing"
 	"time"
 
@@ -29,14 +28,15 @@ import (
 // TicketWalkEnv is a Workbench with ticket workspaces, for the walkthroughs of tickets: in its spaces
 // dir WT-1's repo app has main.go changed on branch me/WT-1 since main and util.go not in git yet, and
 // WT-2's repo app has no change; its ledger has both, implementing. testdata/walkthrough/claude.sh plays
-// claude with its ticket stream, which waits at its gate while gate is a FIFO.
+// claude with its ticket stream, which waits at its gate while the gate is shut.
 type TicketWalkEnv struct {
-	T                               *testing.T        `json:"-"`
-	Dir, Spaces, Tickets, log, gate string            `json:"-"`
-	env                             []string          // the stand-in's environment
-	Cfg                             *configpkg.Config `json:"-"`
-	S                               *serverpkg.Server `json:"-"`
-	Wt                              *Walkthroughs     `json:"-"`
+	T                         *testing.T        `json:"-"`
+	Dir, Spaces, Tickets, log string            `json:"-"`
+	gate                      testkit.Hold      // where the stand-in's stream stops at its #gate line while shut
+	env                       []string          // the stand-in's environment
+	Cfg                       *configpkg.Config `json:"-"`
+	S                         *serverpkg.Server `json:"-"`
+	Wt                        *Walkthroughs     `json:"-"`
 }
 
 func NewTicketWalkEnv(t *testing.T, env ...string) *TicketWalkEnv {
@@ -44,7 +44,7 @@ func NewTicketWalkEnv(t *testing.T, env ...string) *TicketWalkEnv {
 	testkit.GitEnv(t)
 	dir := testkit.RealTempDir(t)
 	e := &TicketWalkEnv{T: t, Dir: dir, Spaces: filepath.Join(dir, "ws"), Tickets: filepath.Join(dir, "tickets"),
-		log: filepath.Join(dir, "claude.log"), gate: filepath.Join(dir, "gate")}
+		log: filepath.Join(dir, "claude.log"), gate: testkit.HoldAt(t, filepath.Join(dir, "gate"))}
 	e.space("WT-1", true)
 	e.space("WT-2", false)
 	e.Status("WT-1", keys.StatusImplementing)
@@ -60,7 +60,7 @@ func NewTicketWalkEnv(t *testing.T, env ...string) *TicketWalkEnv {
 	e.S = serverpkg.ServerWith(e.Cfg)
 	e.S.Discover()
 	t.Cleanup(e.stopProjects)
-	e.env = append([]string{"PATH=/usr/bin:/bin", "HOME=" + dir, "WT_LOG=" + e.log, "WT_GATE=" + e.gate, "WT_GENERATE=ticket"}, env...)
+	e.env = append([]string{"PATH=/usr/bin:/bin", "HOME=" + dir, "WT_LOG=" + e.log, "WT_GATE=" + e.gate.Path(), "WT_GENERATE=ticket"}, env...)
 	e.Wt = e.walkthroughs()
 	return e
 }
@@ -151,23 +151,16 @@ func (e *TicketWalkEnv) Ran() []string {
 	return dirs
 }
 
-// MakeGate has the stand-in wait at its gate until release.
+// MakeGate has the stand-in wait at its gate until Release.
 func (e *TicketWalkEnv) MakeGate() {
 	e.T.Helper()
-	if err := syscall.Mkfifo(e.gate, 0o600); err != nil {
-		e.T.Fatal(err)
-	}
+	e.gate.Shut(e.T)
 }
 
-// Release lets the stand-in waiting at its gate go on, and removes the gate for later runs.
+// Release lets the stand-in waiting at its gate go on, and later runs pass it.
 func (e *TicketWalkEnv) Release() {
 	e.T.Helper()
-	if err := os.WriteFile(e.gate, []byte("go\n"), 0o600); err != nil {
-		e.T.Fatal(err)
-	}
-	if err := os.Remove(e.gate); err != nil {
-		e.T.Fatal(err)
-	}
+	e.gate.Let(e.T)
 }
 
 // Current is the walkthrough of the changes of ticket key's workspace as wt has it, nil without one.

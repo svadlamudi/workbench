@@ -284,6 +284,32 @@
       q('#cvPane .cvp-foot .cm-submit-btn').click();
       await until(() => !!q('.modal.rv-submit .ok'));
       const picked = verdictNow();
+      { // W120b: Details' files are paths that keep their name too ("…/invoices/invoice_rows_writer_test_helpers.go", not
+        // "api/internal/export/streaming/writers/invoices…"), whole in their tooltip, at a 380px and a 412px phone
+        const m = dlg(), det = q('.modal.rv-submit .rs-details'), wasOpen = det && det.open, widthWas = m.style.width;
+        if (det) det.open = true;
+        const el = q('.modal.rv-submit .rs-plan li > span.wclip-path'), text = el && el.textContent;
+        const DEEP = 'api/internal/export/streaming/writers/invoices/invoice_rows_writer_test_helpers.go';
+        const look = async w => {
+          m.style.width = w;
+          await until(() => wordclip.settled(m), 4000, 'the Details file fitted');
+          const r = document.createRange();
+          r.selectNodeContents(el);
+          const shown = el.textContent;
+          return [/^(api\/)?…\/(.+\/)?invoice_rows_writer_test_(helpers(\.go)?)?…?$/.test(shown) && !/helpe…$/.test(shown) && shown.length < DEEP.length, el.title, r.getBoundingClientRect().right <= el.getBoundingClientRect().right + 0.5, el.dataset.wclip || ''];
+        };
+        let at = 'no file row in Details';
+        if (el) {
+          el.textContent = DEEP;
+          at = { 380: await look('364px'), 412: await look('396px') };
+          el.textContent = text;
+          await look(widthWas);
+        }
+        m.style.width = widthWas;
+        if (det) det.open = wasOpen;
+        const want = [true, DEEP, true, 'path'];
+        check('W120b: a file in Send round\'s Details keeps its name, its folders given up, whole in its tooltip, at 380 and 412', at, { 380: want, 412: want });
+      }
       q('.modal.rv-submit .ok').click();
       await until(() => !dlg() && /Round 2 sent/.test(words(q('#toast'))), 5000);
       check('Send round from the foot: Request changes picked, and once sent the dialog closes to "Round 2 sent"', [picked, SUBMITS.slice(-1)[0], !!dlg(), /Round 2 sent/.test(words(q('#toast'))), where()],

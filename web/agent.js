@@ -1823,7 +1823,7 @@
   function fitHint() {
     if (!hintEl) return;
     hintEl.classList.remove('cut');
-    if (hintEl.clientWidth > 0 && hintEl.scrollWidth > hintEl.clientWidth + 1) hintEl.classList.add('cut');
+    if (hintEl.clientWidth > 0 && wbutil.overflows(hintEl)) hintEl.classList.add('cut'); // by any part of a pixel (W120b)
   }
 
   // unattach drops the change the composer's question is about.

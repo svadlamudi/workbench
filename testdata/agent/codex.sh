@@ -5,7 +5,8 @@
 # -s and -C after resume, where only exec takes them. Like codex started by an interactive shell, it
 # prints terminal escapes before its first line.
 #   AG_CODEX      the stream to play: codex-answer (the default), codex-failed, or crash (fail at once)
-#   AG_GATE       a FIFO: the stream stops at its #gate line until a line is written to it
+#   AG_GATE       a hold (testkit.Hold): at its #gate line the stream marks <gate>.reached and
+#                 waits while the file is there and the test that shut it runs (testkit.HoldSh)
 #   AG_THREAD     the id of the thread a first turn starts
 #   AG_NO_THREAD  set: refuse resume as codex does a session it does not have
 #   AG_MCP_FAIL   set: fail codex mcp list, which the agent runs before each turn (never logged)
@@ -48,7 +49,7 @@ fi
 sed -e "s|@THREAD@|$thread|g" -e "s|@ROOT@|$PWD|g" "$here/$stream.jsonl" |
 	while IFS= read -r line; do
 		if [ "$line" = '#gate' ]; then
-			if [ -p "${AG_GATE:-}" ]; then read -r _ < "$AG_GATE"; fi
+			if { read -r hold_pid <"${AG_GATE:-}"; } 2>/dev/null; then : >"$AG_GATE.reached"; while [ -e "$AG_GATE" ] && kill -0 "$hold_pid" 2>/dev/null; do sleep 0.02; done; fi
 			continue
 		fi
 		printf '%s\n' "$line"
