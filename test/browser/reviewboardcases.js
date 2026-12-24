@@ -1074,6 +1074,37 @@
     check('TB-3: at the Board of a 1440px window (1378), of a 1280px one (1218) and of a 1440px one with the workspace list open (1120), Add PRs keeps its words; Refresh and Ask a question go first',
       [ladderAtWindows[1378], ladderAtWindows[1218], ladderAtWindows[1120]],
       [{ gone: [], add: ['Add PRs'] }, { gone: LADDER.slice(0, 2), add: ['Add PRs'] }, { gone: LADDER.slice(0, 3), add: ['Add PRs'] }]);
+    // w121b: one gap between any two parts of the bar shown, the 8px of its gap: a row of team chips
+    // none of which shows is not drawn, and the spacer's room is its width alone, none at 0; where the
+    // spacer has room it pushes the buttons right, the only gap wider than the rest
+    const gapsAt = () => {
+      const bar = q('.bd-rbbar .rb-bar'), parts = [...bar.children].filter(c => c.getClientRects().length && getComputedStyle(c).display !== 'none');
+      const out = [];
+      let prev = null, pushed = false;
+      for (const c of parts) {
+        const r = c.getBoundingClientRect();
+        if (c.classList.contains('spacer')) { pushed = r.width > 0.5; continue; }
+        if (r.width < 0.5) continue; // a part with nothing drawn: the gap is read across it
+        if (prev && !pushed) out.push(Math.round((r.left - prev.right) * 10) / 10);
+        prev = r; pushed = false;
+      }
+      return out;
+    };
+    const evenAt = {};
+    for (const w of [1120, 1218, 1378, 1440, 1600]) { await headAt(w); evenAt[w] = [...new Set(gapsAt())]; }
+    check('w121b: from a 1120px Board to a 1600px one, every gap between two parts of the bar shown is its 8px',
+      evenAt, { 1120: [8], 1218: [8], 1378: [8], 1440: [8], 1600: [8] });
+    {
+      // a row of team chips none of which is pressed or yours (the walk's: its chips all with the
+      // filters) is not drawn, and takes no gap
+      await headAt(1218);
+      const row = q('.bd-rbbar .rb-bar > .rb-chips'), chips = [...row.querySelectorAll('.rb-chip')];
+      const was = chips.map(c => [c.getAttribute('aria-pressed'), c.classList.contains('rb-mine')]);
+      for (const c of chips) { c.setAttribute('aria-pressed', 'false'); c.classList.remove('rb-mine'); }
+      const got = [chips.length > 0, getComputedStyle(row).display, [...new Set(gapsAt())]];
+      chips.forEach((c, i) => { c.setAttribute('aria-pressed', was[i][0]); c.classList.toggle('rb-mine', was[i][1]); });
+      check('w121b: at 1218, a row of team chips none of which shows is not drawn; the gaps stay 8px', got, [true, 'none', [8]]);
+    }
     let short = null;
     for (let w = 1120; w >= 800 && !short; w -= 10) { const g = goneOf(await ladderAt(w)); if (g.length === 6) short = { gone: g, add: addWords() }; }
     check('TB-3: narrower still, Add PRs says Add before it comes down to its icon',

@@ -523,10 +523,11 @@
         return `<label class="rs-f rw-row" title="${escHtml(s && s.state === 'failed' ? s.error : String(c.body || ''))}"><input type="checkbox" value="${escHtml(c.id)}"${picked.has(c.id) ? ' checked' : ''}>`
           + `<span class="rs-fname wclip wclip-path">${escHtml(c.file)}:${escHtml(R.lineLabel(c.start, c.end).slice(1))}${R.commentSide(c.side) === 'old' ? ' (base)' : ''}</span>`
           + (st ? `<span class="rg-where rw-st" data-st="${escHtml(s.state)}">${s.state === 'running' || s.state === 'accepting' ? '<span class="ld-spin"></span>' : ''}${escHtml(st)}</span>` : '')
-          + `<span class="rs-n rg-words">${escHtml(String((s && s.state === 'ready' ? s.text : c.body) || '').split('\n')[0].slice(0, 90))}</span></label>`;
+          + `<span class="rs-n rg-words wclip">${escHtml(String((s && s.state === 'ready' ? s.text : c.body) || '').split('\n')[0].slice(0, 90))}</span></label>`;
       }).join('') || '<div class="rs-n">Nothing to reword: the agents left no drafts here.</div>';
       // a draft's words keep their first word, or 12ch when it is longer, so its file:line gives way
-      // first, never they to a sliver ("F.", W120b): each first word read, then each minimum set
+      // first, never they to a sliver ("F.", W120b): each first word read, then each minimum set; cut,
+      // they end where a word does (wordclip.js, W121a), whole in the row's tooltip
       const firsts = [...listEl.querySelectorAll('.rw-row .rg-words')].map(el => {
         const t = el.firstChild, w = t && t.nodeType === 3 && /\S+/.exec(t.data);
         if (!w) return null;

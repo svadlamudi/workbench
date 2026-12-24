@@ -309,6 +309,31 @@
       check('W120b: a draft\'s file whose name alone is too wide cuts that name where a token ends, its ":line" kept, whole in its tooltip; its words keep their first word or 12ch, at 380 and 412',
         at, { 380: want, 412: want });
     }
+    { // W121a: a draft's words too long for their row are cut where a word ends ("Flush the rows…", not "Flush the ro…"
+      // nor "Name …"), whole in the row's tooltip, keeping their first word or 12ch, at a 412px and a 380px phone
+      // (o-home's dlgpaths drafts: a deep file and their words)
+      const DEEP = 'api/internal/export/streaming/writers/invoices/invoice_rows_writer_test_helpers.go';
+      const BODY = { r1: 'Flush the rows every thousand lines rather than at the end.', r2: 'Name the rows writer after what it writes.' };
+      const cs = CB.reviews.state(WS).comments, was = Object.keys(BODY).map(id => { const c = cs.find(x => x.id === id); return [c, c.file, c.body]; }), widthWas = m.style.width;
+      for (const [c] of was) { c.file = DEEP; c.body = BODY[c.id]; }
+      CB.emit('reword', { workspace: WS });
+      const rowOf = id => { const i = $(`.rw-row input[value="${id}"]`, m); return i && i.closest('.rw-row'); };
+      const look = async w => {
+        m.style.width = w;
+        await until(() => Object.keys(BODY).every(rowOf) && wordclip.settled(m), 4000, 'the drafts\' words fitted');
+        return Object.keys(BODY).map(id => {
+          const row = rowOf(id), wd = row.querySelector('.rg-words'), shown = WORDCUT.shown(wd);
+          return [wd.classList.contains('wclip'), !!shown && /\w…$/.test(shown), WORDCUT.mid(row), row.title === BODY[id]];
+        });
+      };
+      const at = { 412: await look('396px'), 380: await look('364px') };
+      for (const [c, file, body] of was) { c.file = file; c.body = body; }
+      CB.emit('reword', { workspace: WS });
+      m.style.width = widthWas;
+      await until(() => Object.keys(BODY).every(rowOf) && wordclip.settled(m), 4000, 'the drafts put back');
+      const want = [[true, true, [], true], [true, true, [], true]];
+      check('W121a: a draft\'s words too long for its row are cut where a word ends, never inside one or after a space, whole in the row\'s tooltip, at 412 and 380', at, { 412: want, 380: want });
+    }
     REWORDS.push({ text: 'This retries with no cap.' }, { text: 'Name it `retryAll`.' });
     const before = rewordCalls().length;
     $('[data-rw="go"]', m).click();

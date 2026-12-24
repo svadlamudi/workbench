@@ -16,7 +16,10 @@
 /* ---- the bar: the search box, the team chips, CI, Drafts, what shows, then fetched and Refresh */
 /* 8px between its parts: at 10px a 1280 window's bar (1218) ran its last button 1.2px past its box,
    which a whole-pixel test let pass and wbutil.overflows does not (w120c) */
-.rb-bar { flex: none; display: flex; flex-wrap: wrap; align-items: center; gap: 6px 8px; min-width: 0; min-height: 28px; }
+.rb-bar { --rb-gap: 8px; flex: none; display: flex; flex-wrap: wrap; align-items: center; gap: 6px var(--rb-gap); min-width: 0; min-height: 28px; }
+/* one gap between any two parts shown (w121b): the spacer takes back the gap before it, so the room it
+   leaves is its width alone, none at 0; a row of chips with none shown is not drawn (below) */
+.rb-bar > .spacer { margin-left: calc(-1 * var(--rb-gap)); }
 .rb-search { flex: 0 1 220px; }
 /* in the Board's header (.bd-rbbar) the bar is the header's one row: nothing wraps, and the filters
    and the layout sit behind Filters, which says in words what is on, until the header has room for
@@ -31,7 +34,7 @@
 .rb-popchips { max-width: 320px; }
 .rb-page .rb-popchips { display: none; }
 /* a narrow bar keeps the pressed chips and your team's, so your team is always one click away */
-@container bd-head (max-width: 1499.98px) { .bd-rbbar .rb-bar > .rb-chips .rb-chip[aria-pressed="false"]:not(.rb-mine) { display: none; } .bd-rbbar .rb-bar > .rb-chips { flex: none; } }
+@container bd-head (max-width: 1499.98px) { .bd-rbbar .rb-bar > .rb-chips .rb-chip[aria-pressed="false"]:not(.rb-mine) { display: none; } .bd-rbbar .rb-bar > .rb-chips { flex: none; } .bd-rbbar .rb-bar > .rb-chips:not(:has(> .rb-chip:is([aria-pressed="true"], .rb-mine))) { display: none; } }
 @container bd-head (min-width: 1500px) { .rb-chips.rb-popchips { display: none; } }
 .rb-filters { position: relative; flex: none; display: inline-flex; align-items: center; gap: 10px; }
 .rb-fbtn { max-width: 260px; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
@@ -257,6 +260,7 @@
 .rb-bar.fit-2 .rb-filters.open .rb-fpop { display: flex; }
 .rb-bar.fit-2 > .rb-chips { flex: none; }
 .rb-bar.fit-2 > .rb-chips .rb-chip[aria-pressed="false"]:not(.rb-mine) { display: none; }
+.rb-bar.fit-2 > .rb-chips:not(:has(> .rb-chip:is([aria-pressed="true"], .rb-mine))) { display: none; }
 .rb-bar.fit-2 .rb-chips.rb-popchips:not(:empty) { display: inline-flex; }
 .rb-bar.fit-3 .rb-refresh .bd-label { display: none; }
 .rb-bar.fit-3 .rb-refresh { min-width: 0; }
