@@ -210,6 +210,10 @@
 .wm .rb-found .rb-f1 b { flex: none; font: 500 var(--fs-sm, 12px) var(--code-font); color: var(--text-strong); }
 .wm .rb-found .rb-f1 .wm-t { min-width: 0; color: var(--text); overflow: hidden; text-overflow: ellipsis; }
 .wm .rb-found.rb-none .rb-f1 .wm-t { color: var(--text-dim); }
+/* a pull request of yours: not for review, its tick disabled, Open going to its ticket's workspace */
+.wm .rb-found.rb-yours .rb-f1 .wm-t, .wm .rb-found .rb-fyours { color: var(--text-dim); }
+.wm .rb-found .rb-fopen { padding: 0; border: 0; background: none; color: var(--text); font: inherit; text-decoration: underline; text-underline-offset: 2px; cursor: pointer; }
+.wm .rb-found .rb-fopen:hover { color: var(--text-strong); }
 /* a pull request GitHub has no row for: its second line says so, so it lands at its skeleton's height */
 .wm .rb-found .rb-fnone { color: var(--text-dimmer); }
 .wm .rb-found .rb-fnone > i { font-style: normal; }
@@ -263,7 +267,13 @@
 .rb-bar.fit-8 .rb-addprs .bd-label[data-short] { font-size: 0; }
 .rb-bar.fit-8 .rb-addprs .bd-label[data-short]::after { content: attr(data-short); font-size: var(--fs-md, 12.5px); }
 .rb-bar.fit-9 .rb-addprs .bd-label { display: none; }
-.bd-rbbar .rb-bar.fit-10 { flex-wrap: wrap; }
+/* last, the bar takes a row of its own under the mode switch and Ask a question and wraps there; the
+   header grows to hold it, pushing the lanes down, so nothing of it lies under its neighbours */
+.bd-head.reviewing.rb-fit-10 { height: auto; min-height: 48px; flex-wrap: wrap; row-gap: 8px; padding-block: 10px; }
+.bd-head.reviewing.rb-fit-10 > .bd-rbbar { order: 2; flex: 1 0 100%; }
+.bd-head.reviewing.rb-fit-10 > .bd-headx { height: auto; margin-left: auto; }
+.bd-rbbar .rb-bar.fit-10 { flex-wrap: wrap; row-gap: 6px; }
+.bd-rbbar .rb-bar.fit-10 .rb-search { flex: 1 1 136px; }
 
 /* add-bg: a card an add holds (reviewboard.js submitAdd): the job line where its actions go while
    its PRs are read and its review starts (the loading standard's spinner line), a PR not read yet

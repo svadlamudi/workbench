@@ -125,6 +125,9 @@ window.CB = {
     startReview: async r => { STARTED.push(r); return { path: `/rs/${r.key}` }; } },
   menu: { openAt: (anchor, items) => MENUS.push(items) },
   actions: { copyText: async (text, what) => { COPIES.push([text, what]); } },
+  // the workspaces (INVENTORY) a PR of yours opens, and where Open went (WENT)
+  inventory: { all: () => window.INVENTORY || [], activate: p => (window.WENT = window.WENT || []).push(p) },
+  direct: { toWorkspace: async p => { (window.WENT = window.WENT || []).push(p); } },
 };
 </script>
 <script src="notifystub.js"></script>

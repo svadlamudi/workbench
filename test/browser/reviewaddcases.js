@@ -397,6 +397,43 @@
       check('a PR GitHub has none at the link stays on its card as a link, the card not stopped', A.seen('NEW-29'), { lane: 'toreview', add: '', rows: ['web#81 Not found on GitHub · added as a link'], line: '', why: '', acts: [] });
     });
 
+    // ---- a PR of yours is never promised nor counted
+    await part('a PR of yours: its tick off with why, Add off when every PR is yours, Open going to its workspace; beside a teammate\'s, left out of the add', async () => {
+      const yours = n => ({ ...row(n, 'Mine to merge'), author: 'jo-example', mine: true, section: 'mine', key: 'PROJ-9' });
+      EXTRA = [yours(95), row(96, 'Theirs to review')];
+      window.INVENTORY = [{ key: 'PROJ-9', kind: 'review', path: '/ws/review-proj-9' }, { key: 'PROJ-9', kind: 'ticket', path: '/ws/PROJ-9' }];
+      window.WENT = [];
+      const found = d => ({ head: words(d.querySelector('[data-k="found"] .wm-lbl .wm-r')), rows: [...d.querySelectorAll('.rb-found')].map(r => [words(r.querySelector('.rb-f1 b')), words(r.querySelector('.rb-f2')), r.querySelector('input').checked, r.querySelector('input').disabled]),
+        add: d.querySelector('.add').disabled, ok: d.querySelector('.ok').disabled, why: words(d.querySelector('.wm-freason, .wm-fnote, [class*="reason"]')), under: words(d.querySelector('.rb-yourswhy')) });
+      // whole: a line whose words its box holds, none cut short, its box inside what shows it
+      const whole = el => { if (!el) return 'none'; const r = el.getBoundingClientRect(), box = el.closest('.rb-paste-read').getBoundingClientRect(), cs = getComputedStyle(el);
+        return el.scrollWidth <= el.clientWidth + 1 && cs.textOverflow !== 'ellipsis' && r.left >= box.left - 1 && r.right <= box.right + 1 || `${el.scrollWidth}/${el.clientWidth} ${cs.textOverflow} ${r.left}-${r.right} in ${box.left}-${box.right}`; };
+      CB.reviewBoard.addPRs(PR(95));
+      dlg = A.q('.modal.rb-paste');
+      await until(() => !!dlg.querySelector('.rb-yours'), 4000, 'the read marks it yours');
+      check('your PR alone: no card promised, its tick off and disabled, saying why with Open; Add off, saying why', found(dlg),
+        { head: '1 pull request · 0 cards', rows: [['web#95', 'Yours · not for review · Open', false, true]], add: true, ok: true, why: '', under: 'Nothing to add: that PR is yours, not for review' });
+      check('the reason reads whole under what was found: nothing cuts it', whole(dlg.querySelector('.rb-yourswhy')), true);
+      const fill = b => getComputedStyle(b).backgroundColor, ok = dlg.querySelector('.ok');
+      check('Add & start review, off, wears the plain button\'s fill, not the action\'s colour', [ok.disabled, fill(ok) === fill(dlg.querySelector('.add'))], [true, true]);
+      dlg.querySelector('.rb-fopen').click();
+      check('Open goes straight to its ticket\'s workspace, the dialog closed', [window.WENT, !!A.q('.modal.rb-paste')], [['/ws/PROJ-9'], false]);
+
+      const posts = POSTS.length;
+      CB.reviewBoard.addPRs(`${PR(95)}\n${PR(96)}`);
+      dlg = A.q('.modal.rb-paste');
+      await until(() => !!dlg.querySelector('.rb-yours') && words(dlg.querySelector('[data-k="found"] .wm-lbl')).startsWith('Found'), 4000, 'both read');
+      check('beside a teammate\'s: one card, theirs ticked, Add on', found(dlg),
+        { head: '2 pull requests · 1 card', rows: [['web#95', 'Yours · not for review · Open', false, true], ['web#96', 'sam · open · +10 −2 · CI passing', true, false]], add: false, ok: false, why: '', under: '' });
+      dlg.querySelector('.add').click();
+      await until(() => POSTS.length > posts && S.waiting('pr', PR(96)), 4000, 'the add is handed over');
+      check('the add holds theirs alone', POSTS.slice(posts).filter(x => x.path === '/api/reviews/adds').map(x => x.body.groups.map(g => g.urls)), [[[PR(96)]]]);
+      answer('pr', PR(96), { row: row(96, 'Theirs to review') });
+      await until(() => dlg.dataset.state === 'done', 4000, 'the add ends');
+      check('its end counts theirs alone', jend(dlg), 'Added 1 PR to the review board');
+      EXTRA = [];
+    });
+
     // ---- duplicates join the card that has them
     await part('duplicates join the card that has them; one a running add holds brings its dialog', async () => {
       CB.reviewBoard.addPRs('[NEW-25]: Two at once\n' + PR(61));

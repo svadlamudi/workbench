@@ -21,14 +21,15 @@ const pr = (url, extra) => {
 };
 
 // world is a gh state of PROJ-13's two approved PRs, api#41's CI running, and PROJ-9's api#39 waiting
-// on a review; gh runs gh.mjs on it at the clock's ms after T0.
-function world(t) {
+// on a review, and the teammates' PRs given; gh runs gh.mjs on it at the clock's ms after T0.
+function world(t, teammates = []) {
   const dir = mkdtempSync(join(tmpdir(), 'demo-gh-'));
   t.after(() => rmSync(dir, { recursive: true, force: true }));
   const state = join(dir, 'prs.json');
   writeFileSync(state, JSON.stringify({ ciSeconds: 20, prs: [
     pr(URL41, { ci: 'running' }), pr(URL88),
     pr(URL39, { ticket: 'PROJ-9', title: 'PROJ-9: Remind customers', head: 'me/PROJ-9', reviews: [], requested: ['dana'] }),
+    ...teammates,
   ] }));
   const gh = (at, ...args) => {
     const r = spawnSync(process.execPath, [join(DEMO, 'gh.mjs'), ...args], { env: { PATH: process.env.PATH, DEMO_GH_STATE: state, DEMO_GH_NOW: String(T0 + at * 1000) }, encoding: 'utf8' });
@@ -97,6 +98,36 @@ test('gh: the searches by alias, an @include off left out, viewer and rateLimit;
     { name: 'pr list by head', got: JSON.parse(gh(0, 'pr', 'list', '--repo', 'acme/api', '--head', 'me/PROJ-9', '--state', 'all', '--json', 'number,state,url').out), want: [{ number: 39, state: 'OPEN', url: URL39 }] },
     { name: 'pr view by address', got: JSON.parse(gh(0, 'pr', 'view', URL88, '--json', 'number,baseRefName,mergeCommit').out), want: { number: 88, baseRefName: 'main', mergeCommit: null } },
     { name: 'the signed-in user', got: gh(0, 'config', 'get', '-h', 'github.com', 'user').out, want: 'jo-example\n' },
+  ];
+  for (const c of cases) assert.deepStrictEqual(c.got, c.want, c.name);
+});
+
+test('gh: teammates\' PRs: read by link, found by the people qualifiers, with the viewer\'s review and request', t => {
+  const URL43 = 'https://github.com/acme/api/pull/43', URL90 = 'https://github.com/acme/web/pull/90', URL44 = 'https://github.com/acme/api/pull/44';
+  const { gh } = world(t, [
+    pr(URL43, { author: 'dana', ticket: 'PROJ-21', title: 'PROJ-21: Page the invoice export', head: 'dana/PROJ-21', reviews: [], requested: ['jo-example'] }),
+    pr(URL90, { author: 'lee', ticket: 'PROJ-22', title: 'PROJ-22: Show an overdue banner', head: 'lee/PROJ-22', sha: 'new456',
+      reviews: [{ login: 'jo-example', state: 'CHANGES_REQUESTED', at: '2026-11-30T08:00:00Z', sha: 'old123' }] }),
+    pr(URL44, { author: 'lee', ticket: 'PROJ-23', title: 'PROJ-23: Log slow invoice queries', head: 'lee/PROJ-23', reviews: [] }),
+  ]);
+  const ql = (query, vars) => JSON.parse(gh(0, 'api', 'graphql', '-H', 'X-Github-Next-Global-ID: 1', '-f', 'query=' + query, ...Object.entries(vars).flatMap(([k, v]) => ['-f', `${k}=${v}`])).out).data;
+  const links = ql('query($u0: URI!, $u1: URI!, $u2: URI!, $u3: URI!) { viewer { login } u0: resource(url: $u0) { ... on PullRequest { url } } ' +
+    'u1: resource(url: $u1) { ... on PullRequest { url } } u2: resource(url: $u2) { ... on PullRequest { url } } u3: resource(url: $u3) { ... on PullRequest { url } } }',
+  { u0: URL43, u1: URL90, u2: URL39, u3: 'https://github.com/acme/api/pull/7' });
+  const of = n => n && { url: n.url, author: n.author.login, mine: n.viewerDidAuthor, asked: !!n.viewerLatestReviewRequest,
+    review: n.viewerLatestReview && [n.viewerLatestReview.state, n.viewerLatestReview.commit.oid, n.headRefOid] };
+  const find = q => ql('query($q: String!) { s: search(type: ISSUE, query: $q, first: 10) { nodes { url } } }', { q }).s.nodes.map(n => n.url).sort();
+  const cases = [
+    { name: 'a teammate\'s PR asking your review, by link', got: of(links.u0), want: { url: URL43, author: 'dana', mine: false, asked: true, review: null } },
+    { name: 'one you asked changes of, moved on since', got: of(links.u1), want: { url: URL90, author: 'lee', mine: false, asked: false, review: ['CHANGES_REQUESTED', 'old123', 'new456'] } },
+    { name: 'your own, by link', got: of(links.u2), want: { url: URL39, author: 'jo-example', mine: true, asked: false, review: null } },
+    { name: 'no PR at the link', got: links.u3, want: null },
+    { name: 'asking your review', got: find('is:pr is:open review-requested:@me'), want: [URL43] },
+    { name: 'involving you, not yours', got: find('is:pr is:open involves:@me -author:@me'), want: [URL43, URL90] },
+    { name: 'reviewed by you, not yours', got: find('is:pr reviewed-by:@me -author:@me'), want: [URL90] },
+    { name: 'yours', got: find('is:pr is:open author:@me'), want: [URL39, URL41, URL88] },
+    { name: 'a teammate\'s, by name', got: find('is:pr author:lee'), want: [URL44, URL90] },
+    { name: 'pr view names its author', got: JSON.parse(gh(0, 'pr', 'view', URL44, '--json', 'author').out), want: { author: { login: 'lee' } } },
   ];
   for (const c of cases) assert.deepStrictEqual(c.got, c.want, c.name);
 });

@@ -26,6 +26,7 @@
   const CHANGES_FRESH = 15000; // ms the changes up to now show again without asking anew
 
   const pane = $('#rpRounds'), strip = $('#rstrip [data-rtool="rounds"]');
+  if (window.wordclip) wordclip.watch(pane); // a row's words cut where a word ends (wordclip.js)
   const openRows = new Map(); // `${workspace}#${round}#${view}` → the row open in place there ('' none)
   const changes = new Map();  // `${workspace}#${n}` → {data, err, at, ask}
   const roundsSig = new Map(); // workspace → the rounds' numbers and snapshots the changes were read for

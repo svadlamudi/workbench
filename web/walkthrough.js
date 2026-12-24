@@ -110,6 +110,7 @@
       host.innerHTML = '<div class="tp pa wk"><div class="wk-head" id="wkHead"></div><div id="wtStatus"></div><div class="wk-main pa-body"><div class="pa-scale">'
         + '<div class="wk-band pa-vis" id="wkBand"></div><div class="tp-body wk-list pa-list" id="tSteps" tabindex="-1"></div></div>'
         + '<div class="wk-side"><div id="wtChat"></div></div></div></div>';
+      if (window.wordclip) wordclip.watch(host); // a step's words cut where a word ends (wordclip.js)
     }
     root = $('.wk', host);
     [headEl, statusEl, listEl, chatEl, bandEl] = ['#wkHead', '#wtStatus', '#tSteps', '#wtChat', '#wkBand'].map(sel => $(sel, root));

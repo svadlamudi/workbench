@@ -96,6 +96,11 @@
       if (!window.WIDE) await HEADFRAMES.run(check, document.querySelector('#rpArtifacts'), 'QA');
       check('the live tally is an outcome bar with its label line', [$all('#rpArtifacts .pa-tally .pa-stack i').map(i => [i.className, i.style.flex.split(' ')[0]]), $all('#rpArtifacts .pa-tally .pa-lbl span').map(x => x.textContent.trim())],
         [[['ok', '2'], ['run', '1'], ['wait', '1']], ['2 pass', '1 checking', '1 waits for env']]);
+      { // W118a: QA criteria rows' words cut where a word ends: the pane is watched (wordclip.js)
+        const pn = document.querySelector('#rpArtifacts'), r = pn && [...pn.querySelectorAll('.tp-tx.wclip')].find(e => e.getClientRects().length && e.getBoundingClientRect().width > 0);
+        check('W118a: a QA criteria row too long for it is cut where a word ends ("Name the support…", not "Name the support requ…")',
+          r ? await WORDCUT.fill(pn, r, 'Name the support request that asks for the export and the reply it gets when the month has no invoices at all') : 'no row shown', { wclip: true, mid: [], cut: true });
+      }
       check('three tabs, opening on Criteria', [$all('#rpArtifacts .tp-tab').map(b => b.textContent), $1('#rpArtifacts .tp-tab[aria-selected="true"]').dataset.afView], [['Criteria4', 'Captures5', 'Report'], 'criteria']);
       check('a row per criterion, one glyph and one word each', $all('#rpArtifacts .af-critrow').map(r => [r.dataset.id, r.dataset.st, r.querySelector('.tp-ev').textContent]),
         [['R-01', 'ok', '1'], ['R-02', 'ok', '1'], ['R-03', 'run', 'checking'], ['R-04', 'wait', 'waits for env']]);
@@ -401,9 +406,20 @@
         slow(true);
         const had = PQ_LISTING.artifacts.length, extra = 'acme-12_after_extra.png';
         PQ_LISTING.artifacts.push({ ...PQ_LISTING.artifacts[0], name: extra, path: PQ_LISTING.artifacts[0].path.replace(/[^/]+$/, extra), url: `/api/artifacts/file?key=ACME-12&name=${extra}`, modified: new Date().toISOString() });
+        // its entry is read as it is put in (the move makes it in the same task): read later, a 4s entry
+        // was over 40ms on, under load, its start set on a frame clock seconds behind the page's virtual
+        // time (run.mjs), though nothing ended it (W118a)
+        let came = false;
+        const seen = new MutationObserver(rs => { for (const r of rs) for (const n of r.addedNodes) {
+          const el = n.nodeType === 1 && (n.matches(`.af-tile[data-name="${extra}"]`) ? n : n.querySelector(`.af-tile[data-name="${extra}"]`));
+          if (el) came = el.getAnimations().some(a => a.effect.getTiming().duration === 4000);
+        } });
+        seen.observe(body(), { childList: true, subtree: true });
         CB.artifacts.refresh();
         await until(() => !!$1(`#rpArtifacts .af-tile[data-name="${extra}"]`), 3000);
-        const tile = $1(`#rpArtifacts .af-tile[data-name="${extra}"]`), came = tile.getAnimations().length >= 1;
+        await Promise.resolve();
+        seen.disconnect();
+        const tile = $1(`#rpArtifacts .af-tile[data-name="${extra}"]`);
         tile.getAnimations().forEach(a => a.finish());
         slow(false);
         CB.motion.reduced(null);

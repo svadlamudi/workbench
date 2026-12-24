@@ -71,6 +71,7 @@ const (
 	addMissing  = "missing" // a PR GitHub has none at the link
 	addUnread   = "unread"  // a PR not read: GitHub is off
 	addEmpty    = "empty"   // a Slack thread that links no PR
+	addYours    = "yours"   // a PR of yours, which the review board leaves off; a card of only those
 
 	addStepRead  = "read"
 	addStepStart = "start"
@@ -598,7 +599,9 @@ func (ra *reviewAdds) reactLocked(j *addJob) {
 
 // readStep reads a card's pull requests from GitHub one at a time, each filling in as it lands; a
 // card one of whose PRs GitHub could not read fails at its read. A PR GitHub has none at the link
-// (missing) is added as a link, as Add PRs… says, and its review start goes on.
+// (missing) is added as a link, as Add PRs… says, and its review start goes on. A PR of yours is left
+// out (yours), as the board leaves it off: its review is not started, and a card of only those is
+// not a card (yours).
 func (ra *reviewAdds) readStep(ctx context.Context, j *addJob, c *addCard) {
 	for {
 		ra.mu.Lock()
@@ -631,6 +634,9 @@ func (ra *reviewAdds) readStep(ctx context.Context, j *addJob, c *addCard) {
 			for _, row := range rows {
 				if addNormURL(row.URL) == addNormURL(u) {
 					p.State, p.Row = addRead, &row
+					if row.Mine {
+						p.State = addYours
+					}
 				}
 			}
 		}
@@ -651,6 +657,9 @@ func (ra *reviewAdds) readStep(ctx context.Context, j *addJob, c *addCard) {
 		}
 	}
 	c.State = addRead
+	if !slices.ContainsFunc(c.PRs, func(p *addPR) bool { return p.State != addYours }) {
+		c.State = addYours
+	}
 	if len(failed) > 0 {
 		c.State, c.Step, c.Error = addFailed, addStepRead, fmt.Sprintf("GitHub did not answer for %s: %s", addNames(failed), why)
 	}
@@ -697,7 +706,7 @@ func (ra *reviewAdds) startStep(ctx context.Context, j *addJob, c *addCard) {
 }
 
 // requestLocked is the review space a card asks for: the page's, else its key (or a no-ticket key)
-// with its PRs and those the review list holds of its ticket, as reviewsutil.spaceRequest asks.
+// with its PRs but yours and those the review list holds of its ticket, as reviewsutil.spaceRequest asks.
 // Under mu.
 func (ra *reviewAdds) requestLocked(j *addJob, c *addCard) addStartReq {
 	if c.Request != nil {
@@ -705,7 +714,9 @@ func (ra *reviewAdds) requestLocked(j *addJob, c *addCard) addStartReq {
 	}
 	var urls []string
 	for _, p := range c.PRs {
-		urls = append(urls, p.URL)
+		if p.State != addYours {
+			urls = append(urls, p.URL)
+		}
 	}
 	key := c.Key
 	if key == "" {

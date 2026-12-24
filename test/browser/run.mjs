@@ -33,7 +33,7 @@
 // past CAP (180s; TEST_WEB_CAP_MS) fails alone, with its last console lines, and the run goes on. A
 // Chrome that never reaches its page within LAUNCH (60s; TEST_WEB_LAUNCH_MS), stalled in its own
 // launch, is stopped and launched once more, and the run says so; a page that was reached is never
-// run again, whatever it did after. Chrome is $CHROME, else
+// run again, whatever it did after (TEST_WEB_CLOCK: a test's stand-in ends both windows itself). Chrome is $CHROME, else
 // macOS's, else google-chrome or chromium on PATH. Usage: node test/browser/run.mjs, or make
 // test-web.
 import { spawn, spawnSync } from 'node:child_process';
@@ -69,6 +69,12 @@ const CAP = +(process.env.TEST_WEB_CAP_MS || 180000);
 // (/reached/<token>): one that has not by then stalled in its own launch (macOS's, before any page:
 // it writes nothing), and is launched once more. A page reached is the page's own to pass or fail.
 const LAUNCH = +(process.env.TEST_WEB_LAUNCH_MS || 60000);
+
+// CLOCK (TEST_WEB_CLOCK, a test-only knob: a folder) ends a Chrome's launch window and its CAP when it
+// says so, not on a timer: a stand-in Chrome appends 'launch' or 'cap' to CLOCK/<its PID>, so that a
+// test orders "reached, then the window is over" itself, where a timer raced a loaded machine's start
+// of the stand-in (runlaunch.test.js, W118e). LAUNCH and CAP still word what the run says.
+const CLOCK = process.env.TEST_WEB_CLOCK || '';
 
 // PRELUDES are the scripts every page loads before its own: frameshim.js (a frame is a 16ms timer, a
 // ResizeObserver hears without waiting on one, and animationsEnd() runs animations to their ends:
@@ -133,13 +139,24 @@ function run(bin, page, size, token) {
     child.stderr.on('data', d => { tail = (tail + d).slice(-32768); });
     const stop = sig => { try { process.kill(-child.pid, sig); } catch { /* the group is gone */ } };
     const halt = () => { stop('SIGTERM'); killer = setTimeout(() => stop('SIGKILL'), 2000); };
-    const timer = setTimeout(() => { hung = true; halt(); }, CAP);
-    REACHED.set(token, () => clearTimeout(launch));
-    launch = setTimeout(() => { if (!hung) { stalled = true; halt(); } }, LAUNCH);
+    let reached = false, clock = 0;
+    const capOver = () => { hung = true; halt(); };
+    const launchOver = () => { if (!hung && !reached) { stalled = true; halt(); } };
+    const timer = CLOCK ? 0 : setTimeout(capOver, CAP);
+    REACHED.set(token, () => { reached = true; clearTimeout(launch); });
+    if (!CLOCK) launch = setTimeout(launchOver, LAUNCH);
+    else {
+      const told = new Set();
+      clock = setInterval(() => {
+        let said = [];
+        try { said = readFileSync(join(CLOCK, String(child.pid)), 'utf8').split('\n'); } catch { /* nothing said yet */ }
+        for (const word of said) if ((word === 'launch' || word === 'cap') && !told.has(word)) { told.add(word); (word === 'launch' ? launchOver : capOver)(); }
+      }, 10);
+    }
     const end = (status, signal, error) => {
       if (ended) return;
       ended = true;
-      clearTimeout(timer); clearTimeout(killer); clearTimeout(launch);
+      clearTimeout(timer); clearTimeout(killer); clearTimeout(launch); clearInterval(clock);
       REACHED.delete(token);
       if (hung || stalled) stop('SIGKILL');
       child.stderr.destroy();

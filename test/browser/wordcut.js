@@ -22,7 +22,7 @@
     DOTS.set(font, w);
     return w;
   }
-  const SPACE = /\s/, AFTER = /[-/]/, TRAIL = /[,;:·]/;
+  const SPACE = /\s/, AFTER = /[-/]/, ID_AFTER = /[./\-+_:@]/, TRAIL = /[,;:·]/;
   function shown(el) {
     const cs = getComputedStyle(el), lines = parseInt(cs.webkitLineClamp, 10) || 0;
     if (!el.getClientRects().length) return '';
@@ -53,12 +53,15 @@
       text += n.data;
     }
     if (!lines && (!text || range.getBoundingClientRect().right <= right + 0.01)) return '';
-    return { text, cut, from, words: `${text.slice(0, cut)}\u2026` };
+    // a path that gave up its middle (wclip-path, W118a) and still runs past its box shows "…/" and its
+    // last folder cut by CSS: that folder is its first word
+    if (!lines && el.classList.contains('wclip-path') && text.startsWith('\u2026/')) from = 2;
+    return { text, cut, from, id: el.classList.contains('wclip-id'), words: `${text.slice(0, cut)}\u2026` };
   }
   // a first word wider than its box (or than a clamp's last line) has no end to cut at, the one cut
-  // inside a word that is allowed
-  const midWord = ({ text, cut, from }) => cut > 0 && cut < text.length && !SPACE.test(text[cut - 1]) && !SPACE.test(text[cut]) && !AFTER.test(text[cut - 1]) && !TRAIL.test(text[cut])
-    && /[\s/-]/.test(text.slice(from, cut));
+  // inside a word that is allowed; an identifier's (wclip-id, W118a) tokens end after . / - + _ : @ too
+  const midWord = ({ text, cut, from, id }) => cut > 0 && cut < text.length && !SPACE.test(text[cut - 1]) && !SPACE.test(text[cut]) && !(id ? ID_AFTER : AFTER).test(text[cut - 1]) && !TRAIL.test(text[cut])
+    && (id ? /[\s./\-+_:@]/ : /[\s/-]/).test(text.slice(from, cut));
   const mid = root => [root, ...root.querySelectorAll('*')].map(shown).filter(s => s && midWord(s)).map(s => s.words);
   // fill puts words too long for it in el, a name or title under root (the root wordclip watches), waits
   // until wordclip has fitted root as it now is, reads it, and puts el's own words back: whether el

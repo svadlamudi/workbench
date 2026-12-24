@@ -1399,9 +1399,11 @@ const fitted = (keep = kept) => apputil.fitWidths({ room: sideRoom(), left: left
 // its rail, and it comes back once there is room for it again. A Tree the user unfolds while it is
 // tight stays (kept): their choice holds until they fold it, there is room again, or the window gets
 // narrower than it was when they chose. The fold is transient: the Tree's stored state stays the
-// user's, so a reload finds it as they left it and fits it again.
+// user's, so a reload finds it as they left it and fits it again. The left slot asked for (leftAsked:
+// its strip button, a pane opened in it) where its minimum has no room beside the Tree folds the Tree
+// whatever was kept: the newest ask wins, and the slot is not pushed past the window.
 const tree = { open: null, auto: false, kept: false, keptAt: 0, w: 0, busy: false };
-function fitTree() {
+function fitTree(leftAsked = false) {
   const nav = $('#wsnav'), api = CB.wsTree;
   if (tree.busy || !api || typeof api.toggle !== 'function' || nav.classList.contains('hidden') || nav.classList.contains('one')) return;
   if (!placed || right.place !== 'editor' || SLOT_IDS.some(slotMax) || nav.getAnimations().length) return;
@@ -1410,7 +1412,9 @@ function fitTree() {
   if (tree.open === null) tree.open = open; // as the page found it: no choice made yet
   if (open !== tree.open) Object.assign(tree, { open, auto: false, kept: tight, keptAt: innerWidth }); // the user folded or unfolded it
   else if (open && (!tight || innerWidth < tree.keptAt)) tree.kept = false;
-  const fold = tight && !tree.kept;
+  const crowded = leftAsked && open && leftWanted() > 0 && sideRoom() < apputil.SIDE_MIN;
+  if (crowded) tree.kept = false;
+  const fold = (tight && !tree.kept) || crowded;
   const unfold = !open && tree.auto && !apputil.squeezed({ room: sideRoom() + nav.offsetWidth - tree.w, ...ask });
   if (!fold && !unfold) return;
   if (fold) tree.w = nav.offsetWidth;
@@ -1487,7 +1491,7 @@ function splitOf(slot) { return $(slot === 'left' ? '#splitSide' : '#splitRight'
 // (foldEase) and is folded once it has.
 function layoutSizes(keep = '') {
   if (keep) kept = keep;
-  fitTree();
+  fitTree(keep === 'left');
   const maxB = bot.shown && bot.max, asked = { left: Math.max(apputil.SIDE_MIN, want.left), right: rightWanted() };
   // Behind a maximized slot the others keep the widths asked: they are fitted as it is restored; in a
   // window too narrow for both side slots' minimums side by side (a 412px window), where those would
@@ -2327,7 +2331,11 @@ function initRight() {
   $('#toolstrip').addEventListener('click', stripClick, true);
   $('#rstrip').addEventListener('click', stripClick, true);
   addEventListener('resize', () => layoutSizes());
-  new ResizeObserver(() => layoutSizes()).observe($('#wsnav'));
+  // the Tree's width changed (a drag, a fold, an unfold): the slots fit in the next frame, as laying
+  // them out inside the observer's call can fold a slot and so change boxes it has already delivered
+  // to other observers this frame (an observer loop)
+  let navFrame = 0;
+  new ResizeObserver(() => { if (!navFrame) navFrame = requestAnimationFrame(() => { navFrame = 0; layoutSizes(); }); }).observe($('#wsnav'));
   $('#wsnav').addEventListener('transitionend', e => { if (e.target === e.currentTarget) layoutSizes(); });
   addEventListener('keydown', escRestores);
   const observe = el => new MutationObserver(() => syncDash(false)).observe(el, { attributes: true, attributeFilter: ['class'] });

@@ -1,6 +1,11 @@
 {
-  "note": "The made-up GitHub of --github (gh.mjs): how many seconds a PR's CI runs once read, and each PR's reviews and lines, beside what board.json gives it (its ticket, branch, state and CI). PROJ-13's two PRs are approved, api#41's CI running, for a merge run that waits on CI and merges; PROJ-9's api#39 waits on a review, so a merge run there stops at it.",
+  "note": "The made-up GitHub of --github (gh.mjs): how many seconds a PR's CI runs once read, and each PR's reviews and lines, beside what board.json gives it (its ticket, branch, state and CI). PROJ-13's two PRs are approved, api#41's CI running, for a merge run that waits on CI and merges; PROJ-9's api#39 waits on a review, so a merge run there stops at it. The teammates' PRs fill the Review board: api#43 asks your review (To review), web#90 moved on since you asked changes (Re-review, a review of before its head), and api#44 asks no one, for Add PRs to add.",
   "ciSeconds": 20,
+  "teammates": [
+    { "url": "https://github.com/acme/api/pull/43", "author": "dana", "key": "PROJ-21", "title": "Page the invoice export", "ci": "green", "days": 1, "updated": 90, "additions": 86, "deletions": 12, "requested": ["jo-example"] },
+    { "url": "https://github.com/acme/web/pull/90", "author": "lee", "key": "PROJ-22", "title": "Show an overdue banner on invoices", "ci": "green", "days": 3, "updated": 40, "additions": 54, "deletions": 7, "reviews": [{ "login": "jo-example", "state": "CHANGES_REQUESTED", "before": true }] },
+    { "url": "https://github.com/acme/api/pull/44", "author": "lee", "key": "PROJ-23", "title": "Log slow invoice queries", "ci": "running", "days": 0, "updated": 25, "additions": 31, "deletions": 2 }
+  ],
   "prs": {
     "https://github.com/acme/api/pull/41": { "additions": 64, "deletions": 18, "reviews": [{ "login": "dana", "state": "APPROVED" }] },
     "https://github.com/acme/web/pull/88": { "additions": 22, "deletions": 9, "reviews": [{ "login": "lee", "state": "APPROVED" }] },

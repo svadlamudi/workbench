@@ -203,7 +203,7 @@
       const why = (action && action.disabled && typeof spec.reason === 'function' && spec.reason()) || '';
       const note = typeof spec.note === 'function' ? spec.note() : spec.note;
       const words = String(why || (off ? '' : note) || (spec.done ? note : '') || '');
-      const want = words ? `<span class="wm-fnote">${icon('alert', 12)}<span>${esc(words)}</span></span>` : '';
+      const want = words ? `<span class="wm-fnote" title="${esc(words)}">${icon('alert', 12)}<span>${esc(words)}</span></span>` : '';
       if (fl.dataset.words !== words) { fl.dataset.words = words; fl.innerHTML = want; }
     }
 

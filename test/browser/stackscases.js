@@ -205,7 +205,42 @@
       check('the groups bar: a part per state, its label line in words', [qa('.pa-tally .pa-stack i').map(i => i.className), q('.pa-tally .pa-lbl').textContent], [['run', 'open'], '1 CI running1 no PR']);
       check('the chain as rows: the ticket\'s space, then the groups', qa('.sk-chain .pa-row').map(r => [r.dataset.id, r.querySelector('.tp-tx').textContent, r.querySelector('.tp-ev').textContent]),
         [['@space', 'The ticket\'s space', 'main'], ['G2', 'Cache tokens', 'here · api#251 · CI running'], ['G10', 'widget-sync', '3 behind']]); // a3-38: the PR's title, not the slug; no PR is said by the bar, once
+      { // W118a: a Folder, a path too long for its row, keeps its end (the part that names it) and gives up its
+        // middle, the whole path in its title (wordclip.js, wclip-path): the space row's Folder line as
+        // paneutil.kv draws it (clip 'path', as spaceRowHTML asks), in this pane, under its styles
+        const LONG = '~/.local/state/workbench-redesign/qa/o-home/w117-n412d/workbench/spaces/nt-make-the-csv-export-page';
+        const host = document.createElement('div');
+        host.innerHTML = paneutil.kv('Folder', LONG, { mono: true, clip: 'path' });
+        q('.tp-body').append(host);
+        const v = host.querySelector('.v');
+        await until(() => wordclip.settled(pane), 4000, 'the Folder fitted');
+        const shown = v.textContent, r = document.createRange();
+        r.selectNodeContents(v);
+        const fits = r.getBoundingClientRect().right <= v.getBoundingClientRect().right + 0.5;
+        check('W118a: a Folder too long for its row keeps its end and gives up its middle ("~/…/spaces/nt-make-the-csv-export-page"), whole in its title',
+          [/^(~\/)?…\/(.+\/)?nt-make-the-csv-export-page$/.test(shown), shown.length < LONG.length, v.title, fits, v.dataset.wclip || ''], [true, true, LONG, true, 'path']);
+        v.textContent = '~/ws/ACME-12';
+        await until(() => wordclip.settled(pane), 4000, 'the Folder put back');
+        check('W118a: a Folder short enough is whole: no title of wordclip\'s, no mark', [v.textContent, v.hasAttribute('title'), v.dataset.wclip || ''], ['~/ws/ACME-12', false, '']);
+        host.remove();
+      }
       if (!window.WIDE) await HEADFRAMES.run(check, pane, 'Stacks');
+      // w118b: the demo's PROJ-14 at a 380 window, its pane 228px wide. A redraw of the same stack with
+      // motion on patches the head's parts in place, putting each back as drawn (its fit's marks off,
+      // no word changed): it is fitted again before it paints, every part of the head whole or gone
+      if (!window.WIDE) {
+        const was = pane.style.cssText;
+        pane.style.cssText = `${was};flex:none;width:228px`;
+        await until(() => q('.tp-head .tp-chip') && q('.tp-head .tp-chip').dataset.gone != null);
+        CB.motion.reduced(false);
+        try {
+          const h0 = q('.tp-head');
+          CB.rpTabs.stacks.show();
+          await null;
+          check('w118b: a 228px pane drawn again (its head patched in place) is fitted before it paints: the same head, its chip gone into its tooltip, every part of it whole or gone',
+            [q('.tp-head') === h0, q('.tp-head .tp-chip').dataset.gone != null, q('.tp-head').title, HEADFRAMES.cut(pane, HEADFRAMES.HEAD)], [true, true, '2 groups', []]);
+        } finally { CB.motion.reduced(null); pane.style.cssText = was; }
+      }
       // pa-scale (D43): a case per tier, by the pane's own size
       const size = async (w, hgt) => { pane.style.cssText = `flex:none;width:${w}px${hgt ? `;height:${hgt}px;max-height:${hgt}px` : ''}`; dispatchEvent(new Event('resize')); await sleep(80); };
       const view = () => q('.pa-view'), detail = () => q('.pa-detail');

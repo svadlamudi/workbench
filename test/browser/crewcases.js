@@ -626,10 +626,15 @@
           if (!firstShows(cd)) lone.push(w);
         }
         titleEl.style.minWidth = minWas;
+        const folded = !!$1('#wshead .wh-right.wh-fold');
         headEl.style.width = '1280px';
         CB.wsHeader.fit();
+        // W118a: the first fit at the wider line, before the header's ResizeObserver fits it again
+        const firstFit = [!!$1('#wshead .wh-right > .sc .cd:not(.cd-gone)'), $1('#wshead .wh-right').style.getPropertyValue('--wh-side')];
         await settle();
         const shownAgain = !!$1('#wshead .wh-right > .sc .cd:not(.cd-gone)');
+        check('W118a: widening the line from 904, where the tools fold into ⋯, the first fit measures them unfolded: the detail shows again, the room the same as a later fit\'s',
+          [folded, ...firstFit], [true, true, $1('#wshead .wh-right').style.getPropertyValue('--wh-side')]);
         for (let i = 0; i < 4 && text('#wshead .sc .cd') !== askWas; i++) { $1('#wshead [data-chip-step="1"]').click(); await settle(); }
         check('narrowing the line from 1280 to 904 with a short ask ("Tax?"), the detail shows its first word whole or is dropped, never a lone "…"; dropped, its words are in the chip\'s tooltip, and with the room back it shows again',
           [lone, dropped.length > 0, tipped.every(Boolean), shownAgain], [[], true, true, true]);

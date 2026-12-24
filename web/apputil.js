@@ -404,6 +404,9 @@ const apputil = (() => {
       const give = keep === 'left' ? 'right' : 'left', hold = give === 'left' ? 'right' : 'left';
       if (w[give] && w[hold]) { w[give] = 0; w.fold = give; }
       for (const slot of ['left', 'right']) if (w[slot]) w[slot] = Math.max(0, Math.min(w[slot], Math.floor(room)));
+      // the left slot alone has no room under its minimum (its panes' heads do not fit, and its CSS
+      // keeps it from narrowing past it): it folds, the room the editor's
+      if (w.left && !w.right && !w.fold && w.left < SIDE_MIN) { w.left = 0; w.fold = 'left'; }
     }
     return w;
   }

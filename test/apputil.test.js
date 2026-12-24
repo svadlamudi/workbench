@@ -415,6 +415,10 @@ test('the side slots fit the window: the editor keeps its width and nothing pass
   assert.deepStrictEqual(u.fitWidths({ room: 260, left: 340, right: 486, keep: 'left' }), { left: u.SIDE_MIN, right: 0, fold: 'right' }, 'the left kept (its strip button), the right folds, the left at its minimum');
   assert.deepStrictEqual(u.fitWidths({ room: 260, left: 340, right: 486, keep: 'right' }), { left: 0, right: 260, fold: 'left' }, 'the slot just opened stays, under its minimum to fit the room; the other folds');
   assert.deepStrictEqual(u.fitWidths({ room: 228, left: 0, right: 486 }), { left: 0, right: 228 }, 'a slot alone takes the room, under its minimum, and folds nothing');
+  // the Tree kept open in a 412px window leaves 130 between the strips: the left slot's minimum does not fit
+  assert.deepStrictEqual(u.fitWidths({ room: 130, left: 340 }), { left: 0, right: 0, fold: 'left' }, 'the left slot alone with no room for its minimum folds, the room the editor\'s');
+  assert.deepStrictEqual(u.fitWidths({ room: 130, left: 340, keep: 'left' }), { left: 0, right: 0, fold: 'left' }, 'kept too: never drawn under its minimum (the Tree gives for it, app.js fitTree)');
+  assert.deepStrictEqual(u.fitWidths({ room: 200, left: 340 }), { left: 160, right: 0 }, 'with room for its minimum it shows, at its minimum');
   for (const room of [228, 260, 300, 439]) {
     for (const keep of ['', 'left', 'right']) assert.ok(total(u.fitWidths({ room, left: 340, right: 486, keep })) <= room, `nothing passes a room of ${room} (keep ${keep || 'none'})`);
   }

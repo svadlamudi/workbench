@@ -36,7 +36,7 @@ committing them: the leak guard (`tools/leakcheck`) passes an image only once it
 | `tix.mjs` | the ticket tool (`ticket_cli`): the ledger of the world, in the protocol of `docs/contracts.md` |
 | `agent.mjs` | what runs wherever an agent would: it notes what it was asked, in `<out>/logs/agent.log`, and does nothing |
 | `walk.mjs` | what runs where claude writes a walkthrough (`walkthrough_cmd`): a short walkthrough of the branch's changes, in claude's stream-json, and exit 0 |
-| `gh.mjs`, `github.json` | the made-up GitHub of `--github`: `gh` as Workbench runs it, over the board's PRs, their reviews and how long CI runs as `github.json` has them |
+| `gh.mjs`, `github.json` | the made-up GitHub of `--github`: `gh` as Workbench runs it, over the board's PRs and the teammates', their reviews and how long CI runs as `github.json` has them |
 
 The world, all of it in `--out`:
 
@@ -89,7 +89,7 @@ The world has no GitHub unless asked: `world --github` (once the world is built,
 same) or `serve --github` (a world built before too) puts `gh.mjs` on the world's `PATH` as `bin/gh`,
 as the Go tests put their stand-ins for gh (`internal/testkit`), and Workbench, finding gh, turns
 GitHub on at its next start. It reads nothing from the network: its PRs are those the board's ledger
-entries record, in `github/prs.json`.
+entries record and the teammates' that `github.json` lists, in `github/prs.json`.
 
     node testdata/demo/demo.mjs world --out /tmp/workbench-demo --workbench /tmp/workbench --github
     node testdata/demo/demo.mjs serve --out /tmp/workbench-demo --workbench /tmp/workbench
@@ -99,6 +99,9 @@ entries record, in `github/prs.json`.
   CI, which turns green 20 seconds (`ciSeconds`) after GitHub is first asked, merges it, waits on the
   next PR's CI, which a merge starts again as on a new base, and merges that: done in about a minute.
 - A run that stops: `PROJ-9`'s `api#39` waits on a review, so a merge run there stops at it.
+- The Review board: `dana`'s `api#43` asks your review (To review), `lee`'s `web#90` moved on since
+  you asked changes (Re-review), and `lee`'s `api#44` asks no one: Add PRs with its link puts it on
+  the board, read. A link of yours (`api#39`) is not for review: Add PRs says so, with Open.
 - CI by hand: `HOME=<out>/home <out>/home/bin/gh demo ci <PR address> running|green|red` sets a PR's CI
   (running: green `ciSeconds` later); `gh demo show` lists the PRs as they stand.
 

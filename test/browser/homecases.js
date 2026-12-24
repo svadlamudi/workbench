@@ -348,6 +348,8 @@
       check('1900: wide without the reader, the detail under its row', [at1900, home('.hm-reader').hidden, !!home('.hm-needs .hm-detail')], ['wide', true, true]);
       check('1900: the stage lanes: an empty lane is only its label, the lanes with workspaces share the width',
         [!!home('.hm-lanes'), homes('.hm-lane[data-empty]').length > 0, Math.max(0, ...lw('.hm-lane[data-empty]')) < Math.min(...lw('.hm-lane:not([data-empty])'))], [true, true, true]);
+      check('W118a: 1900: a stage lane\'s workspace name too long for its chip is cut where a word ends',
+        home('.hm-chip > span') ? await WORDCUT.fill(home('.hm'), home('.hm-chip > span'), 'nt-make-the-csv-export-page-stream-the-csv-rows-with-their-totals') : 'no chip', { wclip: true, mid: [], cut: true });
       const shippedAt = () => [/^in 30 days/.test(text('.hm-trend .hm-headsub')), !!home('.hm-trend .hm-axis-x') && home('.hm-trend .hm-axis-x').getBoundingClientRect().width > 0];
       const shipped = [['2560', shippedAt()]];
       check('1440: 7 + 5, the fleet as lines', await layout(1378), ['mid', 'side by side', 0, 0, false, true]);
@@ -468,6 +470,10 @@
       check('1280: a 300-character ask is its question on at most two lines, the age on one, the name cut clean',
         [long.querySelector('.hm-text').textContent, long.getBoundingClientRect().height <= 64, long.querySelector('.hm-age').getBoundingClientRect().height <= 24, long.querySelector('.hm-text').scrollWidth <= long.querySelector('.hm-text').clientWidth + 1],
         ['Should the new index go in with this change or in its own?', true, true, true]);
+      check('W118a: 1280: a fleet line\'s workspace name and a section\'s sub-head, too long for them, are cut where a word ends ("nt-make-the-…", "your open PRs by…")',
+        [home('.hm-line b') ? await WORDCUT.fill(home('.hm'), home('.hm-line b'), 'nt-make-the-csv-export-page-stream-the-csv-rows-with-their-totals') : 'no fleet line',
+          home('.hm-ladder .hm-headsub') ? await WORDCUT.fill(home('.hm'), home('.hm-ladder .hm-headsub'), 'your open PRs by distance to merge, the nearest first and the blocked ones after them '.repeat(3)) : 'no ladder sub-head'],
+        [{ wclip: true, mid: [], cut: true }, { wclip: true, mid: [], cut: true }]);
       check('W117b K5: a Home row\'s name and its sentence, too long for them, are cut where a word ends',
         [await WORDCUT.fill(long.closest('.hm'), long.querySelector('.hm-text'), 'Remind customers of overdue invoices by email before the statement closes for the month '.repeat(6)), await WORDCUT.fill(long.closest('.hm'), long.querySelector('.hm-name'), 'Remind customers of overdue invoices by email before the statement closes for the month')], [{ wclip: true, mid: [], cut: true }, { wclip: true, mid: [], cut: true }]);
       CB.home.select('s-long');

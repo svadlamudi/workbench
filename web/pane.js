@@ -381,7 +381,9 @@
   // fitHead keeps every word of a pane head whole (K3: a phone's pane cut its key, chip and state word):
   // short of room it gives way a step at a time until nothing in it is cut: 1 the key's compact form
   // (paneutil.head keyShort, its whole words its tooltip), 2 the chip, 3 the age, 4 the state's word,
-  // its mark kept. What gave way is said in the head's tooltip, the state's word in its mark's.
+  // its mark kept, 5 the key's words (its button keeps its icon and caret, the words its name). What
+  // gave way is said in the head's tooltip, the state's word in its mark's: down to a 160px pane every
+  // part of a head is whole or gone.
   function fitHead(h) {
     if (!h.getClientRects().length) return;
     const k = h.querySelector('.pa-keyt'), box = k && k.closest('.tp-key');
@@ -392,6 +394,7 @@
       k.removeAttribute('title');
     }
     for (const e of [chip, age]) if (e) delete e.dataset.gone;
+    if (k && k.dataset.gone != null) { delete k.dataset.gone; if (box) box.removeAttribute('aria-label'); }
     if (st && st.dataset.bare != null) { delete st.dataset.bare; st.title = st.dataset.tipWas; delete st.dataset.tipWas; if (!st.title) st.removeAttribute('title'); }
     if (h.dataset.tipWas != null) { h.title = h.dataset.tipWas; delete h.dataset.tipWas; if (!h.title) h.removeAttribute('title'); }
     // cut: e's contents pass its content box by any part of a pixel, measured as laid out (the browser
@@ -410,6 +413,7 @@
       () => { if (!chip) return false; chip.dataset.gone = ''; gone.push(chip.textContent); return true; },
       () => { if (!age) return false; age.dataset.gone = ''; gone.push(age.title || age.textContent); return true; },
       () => { if (!st) return false; st.dataset.tipWas = st.title || ''; st.dataset.bare = ''; st.title = st.textContent; return true; },
+      () => { if (!k || !(cut(k) || cut(box))) return false; const w = k.dataset.l || k.textContent; k.dataset.gone = ''; gone.unshift(w); if (box) box.setAttribute('aria-label', w); return true; },
     ];
     for (const step of steps) if (step() && !short()) break;
     if (gone.length) { h.dataset.tipWas = h.title || ''; h.title = gone.join(' · '); }
@@ -570,11 +574,13 @@
     // ResizeObserver's after the frame's layout, before its paint; fitTabs changes nothing of host's
     // own box, so the observer's delivery ends there. Only the heads and rows of tabs are read again: a
     // drawing that adds one or changes what is in one (shape), or its words changed in place, an age or
-    // a state word (words: on the heads and rows themselves). The pane's body, its rows' clocks and
-    // words, never costs a fit. The words fitTabs puts back are its own changes, not a drawing to read.
+    // a state word, or a part's fit taken off by a redraw that patches the head's parts in place
+    // (data-gone, data-bare: Stacks, w118b) (words: on the heads and rows themselves). The pane's
+    // body, its rows' clocks and words, never costs a fit. The words fitTabs puts back are its own
+    // changes, not a drawing to read.
     const HEADS = '.tp-head, .tp-tabs';
     let shape = null, words = null;
-    const watch = () => { if (!words) return; words.disconnect(); for (const e of host.querySelectorAll(HEADS)) words.observe(e, { characterData: true, subtree: true }); };
+    const watch = () => { if (!words) return; words.disconnect(); for (const e of host.querySelectorAll(HEADS)) words.observe(e, { characterData: true, subtree: true, attributes: true, attributeFilter: ['data-gone', 'data-bare'] }); };
     const run = () => { if (host.isConnected) { FITS += 1; fitTabs(host); } if (shape) shape.takeRecords(); if (words) words.takeRecords(); watch(); };
     const holds = n => n.nodeType === 1 && (n.matches(HEADS) || !!n.querySelector(HEADS));
     const drawn = rs => rs.some(r => !!r.target.closest(HEADS) || [...r.addedNodes].some(holds));

@@ -1,8 +1,9 @@
 // gh.mjs stands in for gh in a demo world built or served with --github: a made-up GitHub of the
-// board's pull requests, kept in $DEMO_GH_STATE (github/prs.json of the world), as the Go tests' gh
-// stand-ins (internal/testkit) stand in for it, with no network. Workbench finds it on the login PATH
-// and turns GitHub on. It answers what Workbench asks of gh: gh api graphql (a PR by owner, repo and
-// number; the searches, by alias; viewer, rateLimit, nodes), gh api repos/O/R/pulls/N, gh pr list,
+// board's pull requests and the teammates' (one asking your review, one you asked changes of that
+// moved on since, one asking no one), kept in $DEMO_GH_STATE (github/prs.json of the world), as the
+// Go tests' gh stand-ins (internal/testkit) stand in for it, with no network. Workbench finds it on
+// the login PATH and turns GitHub on. It answers what Workbench asks of gh: gh api graphql (a PR by
+// owner, repo and number; PRs by link and the searches, by alias; viewer, rateLimit, nodes), gh api repos/O/R/pulls/N, gh pr list,
 // view, merge, ready, comment, edit and review, gh run rerun, gh config get user and gh auth status;
 // anything else it refuses as gh refuses an unknown command. A PR whose CI runs goes green ciSeconds
 // after it is first read; a merge makes the ticket's other open PRs' CI run again, on their new base.
@@ -83,21 +84,28 @@ function mergeState(p) {
 
 const actor = login => ({ __typename: 'User', login });
 
+// authorOf is who opened a PR: a teammate's PR names them (author), the rest are the viewer's.
+export const authorOf = p => p.author || ME;
+const byMe = r => r.login === ME;
+
 function node(p) {
   const run = `https://github.com/${p.owner}/${p.repo}/actions/runs/${p.number}00`;
   const check = { __typename: 'CheckRun', name: 'test', conclusion: p.ci === 'green' ? 'SUCCESS' : p.ci === 'red' ? 'FAILURE' : null, detailsUrl: run, url: run };
-  const reviews = (p.reviews || []).map(r => ({ state: r.state, submittedAt: r.at || p.updatedAt, author: actor(r.login), commit: { oid: p.sha } }));
+  const reviews = (p.reviews || []).map(r => ({ state: r.state, submittedAt: r.at || p.updatedAt, author: actor(r.login), commit: { oid: r.sha || p.sha } }));
+  const mine = reviews.filter((r, i) => byMe(p.reviews[i])).at(-1);
   return {
     url: p.url, number: p.number, title: p.title, state: p.state, isDraft: !!p.draft,
     createdAt: p.createdAt, updatedAt: p.updatedAt, mergedAt: p.mergedAt || null, closedAt: p.state === 'OPEN' ? null : p.mergedAt || p.updatedAt,
     reviewDecision: decision(p), additions: p.additions || 0, deletions: p.deletions || 0,
     headRefOid: p.sha, headRefName: p.head, baseRefName: p.base || 'main',
     repository: { nameWithOwner: `${p.owner}/${p.repo}`, name: p.repo },
-    author: actor(ME), viewerDidAuthor: true, viewerLatestReview: null, viewerLatestReviewRequest: null,
+    author: actor(authorOf(p)), viewerDidAuthor: authorOf(p) === ME,
+    viewerLatestReview: mine ? { state: mine.state, submittedAt: mine.submittedAt, commit: mine.commit } : null,
+    viewerLatestReviewRequest: (p.requested || []).includes(ME) ? { asCodeOwner: false } : null,
     mergeable: p.state === 'OPEN' ? 'MERGEABLE' : 'UNKNOWN', mergeStateStatus: mergeState(p),
     commits: { nodes: [{ commit: { oid: p.sha, statusCheckRollup: ROLLUP[p.ci] ? { state: ROLLUP[p.ci], contexts: { nodes: [check] } } : null } }] },
     latestReviews: { nodes: reviews },
-    reviews: { totalCount: reviews.length, nodes: reviews.map((r, i) => ({ id: `PRR_${p.number}_${i}`, url: `${p.url}#pullrequestreview-${p.number}${i}`, state: r.state, body: '', submittedAt: r.submittedAt, viewerDidAuthor: false, author: r.author })) },
+    reviews: { totalCount: reviews.length, nodes: reviews.map((r, i) => ({ id: `PRR_${p.number}_${i}`, url: `${p.url}#pullrequestreview-${p.number}${i}`, state: r.state, body: '', submittedAt: r.submittedAt, viewerDidAuthor: r.author.login === ME, author: r.author })) },
     reviewRequests: { nodes: (p.requested || []).map(login => ({ requestedReviewer: actor(login) })) },
     comments: { totalCount: 0, nodes: [] },
     reviewThreads: { totalCount: 0, pageInfo: { hasNextPage: false, endCursor: null }, nodes: [] },
@@ -105,9 +113,12 @@ function node(p) {
   };
 }
 
-// matches is GitHub's search of q over the world's PRs, all of them the viewer's: the qualifiers
-// Workbench searches by, the rest of its words in a PR's title.
-const NOBODY = ['review-requested', 'user-review-requested', 'reviewed-by', 'commenter', 'mentions', 'assignee', 'team-review-requested'];
+// matches is GitHub's search of q over the world's PRs: the qualifiers Workbench searches by (a
+// leading - negates one), the rest of its words in a PR's title. Of the people qualifiers, author,
+// involves, review-requested and reviewed-by know the viewer (@me) and a PR's author; nobody else
+// is asked of anyone.
+const NOBODY = ['commenter', 'mentions', 'assignee', 'team-review-requested'];
+const isMe = v => v === '@me' || v === ME;
 function compare(value, cond) {
   const m = /^(>=|<=|>|<)?(.+)$/.exec(cond);
   if (!value) return false;
@@ -116,14 +127,18 @@ function compare(value, cond) {
 }
 export function matches(p, q) {
   for (const tok of String(q).match(/"[^"]*"|\S+/g) || []) {
-    const [k, ...rest] = tok.split(':'), v = rest.join(':');
+    const [k0, ...rest] = tok.split(':'), v = rest.join(':');
     if (!v || tok.startsWith('"')) { if (!p.title.toLowerCase().includes(tok.replace(/"/g, '').toLowerCase())) return false; continue; }
+    const not = k0.startsWith('-'), k = not ? k0.slice(1) : k0;
+    if (['author', 'involves', 'review-requested', 'user-review-requested', 'reviewed-by'].includes(k)) {
+      if (people(p, k, v) === not) return false;
+      continue;
+    }
     switch (k) {
       case 'is':
         if (v === 'issue' || (v === 'open' && p.state !== 'OPEN') || (v === 'merged' && p.state !== 'MERGED') ||
           (v === 'closed' && p.state === 'OPEN') || (v === 'draft' && !p.draft)) return false;
         break;
-      case 'author': case 'involves': if (v !== '@me' && v !== ME) return false; break;
       case 'head': if (p.head !== v) return false; break;
       case 'base': if ((p.base || 'main') !== v) return false; break;
       case 'repo': if (`${p.owner}/${p.repo}`.toLowerCase() !== v.toLowerCase()) return false; break;
@@ -135,6 +150,17 @@ export function matches(p, q) {
     }
   }
   return true;
+}
+
+// people answers a people qualifier of a search for p: who opened it, asked for or gave a review.
+function people(p, k, v) {
+  const who = isMe(v) ? ME : v, asked = (p.requested || []).includes(who), reviewed = (p.reviews || []).some(r => r.login === who);
+  switch (k) {
+    case 'author': return authorOf(p) === who;
+    case 'involves': return authorOf(p) === who || asked || reviewed;
+    case 'reviewed-by': return reviewed;
+    default: return asked;
+  }
 }
 
 function graphql(s, vars) {
@@ -149,6 +175,10 @@ function graphql(s, vars) {
       throw new Refusal(`gh: Could not resolve to a PullRequest with the number of ${vars.number}.`, 1, JSON.stringify(body));
     }
     data.repository = { pullRequest: node(p) };
+  }
+  for (const m of q.matchAll(/(\w+)\s*:\s*resource\(url:\s*\$(\w+)\)/g)) {
+    const p = findURL(s, String(vars[m[2]] || '').replace(/\/$/, ''));
+    data[m[1]] = p ? node(p) : null;
   }
   for (const m of q.matchAll(/(?:(\w+)\s*:\s*)?search\(([^)]*)\)(\s*@include\(if:\s*\$(\w+)\))?/g)) {
     if (m[4] && vars[m[4]] !== 'true') continue;
@@ -176,7 +206,7 @@ const pick = (o, list) => (list ? Object.fromEntries(String(list).split(',').map
 function summary(p) {
   return { number: p.number, url: p.url, title: p.title, state: p.state, isDraft: !!p.draft, createdAt: p.createdAt, updatedAt: p.updatedAt,
     mergedAt: p.mergedAt || null, closedAt: p.state === 'OPEN' ? null : p.mergedAt || p.updatedAt, headRefName: p.head, baseRefName: p.base || 'main',
-    headRefOid: p.sha, author: { login: ME }, mergeCommit: p.state === 'MERGED' ? { oid: p.mergeSha } : null, reviewDecision: decision(p) };
+    headRefOid: p.sha, author: { login: authorOf(p) }, mergeCommit: p.state === 'MERGED' ? { oid: p.mergeSha } : null, reviewDecision: decision(p) };
 }
 
 // target is the PR a gh pr command names: a number with -R OWNER/REPO, or its address.

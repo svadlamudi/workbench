@@ -602,6 +602,40 @@ test('addEnd: an add ends once no step runs, in one notice; its key renewed by a
   assert.deepStrictEqual([slackFailed.kind, slackFailed.failed.map(f => [f.index, f.name])], ['failed', [[null, 'The Slack thread']]]);
 });
 
+test('a PR of yours is never promised nor counted: Add PRs… finds it no card and adds nothing of it; the add\'s end leaves it out', () => {
+  const url = n => `${GH}web/pull/${n}`, rows = rs => new Map(rs.map(r => [r.url.toLowerCase(), r]));
+  const mine = n => ({ url: url(n), mine: true, section: 'mine', key: 'PROJ-9' }), theirs = n => ({ url: url(n), mine: false, section: 'requested', key: 'PROJ-21' });
+  const found = [
+    { name: 'your one PR', groups: [{ key: '', urls: [url(39)] }], rows: [mine(39)], want: { n: 1, cards: 0, yours: [url(39)] }, why: 'Nothing to add: that PR is yours, not for review' },
+    { name: 'yours beside a teammate\'s, one card each', groups: [{ key: 'PROJ-9', urls: [url(39)] }, { key: 'PROJ-21', urls: [url(43)] }], rows: [mine(39), theirs(43)], want: { n: 2, cards: 1, yours: [url(39)] }, why: '' },
+    { name: 'yours on a card beside a teammate\'s: the card stays', groups: [{ key: 'PROJ-9', urls: [url(39), url(43)] }], rows: [mine(39), theirs(43)], want: { n: 2, cards: 1, yours: [url(39)] }, why: '' },
+    { name: 'two of yours', groups: [{ key: '', urls: [url(39), url(41)] }], rows: [mine(39), { ...mine(41), mine: false }], want: { n: 2, cards: 0, yours: [url(39), url(41)] }, why: 'Nothing to add: those PRs are yours, not for review' },
+    { name: 'not read yet: promised as asked', groups: [{ key: '', urls: [url(39)] }], rows: [], want: { n: 1, cards: 1, yours: [] }, why: '' },
+  ];
+  for (const c of found) {
+    assert.deepStrictEqual(u.foundCounts(c.groups, rows(c.rows)), c.want, c.name);
+    assert.strictEqual(u.yoursWhy(c.groups, rows(c.rows)), c.why, c.name);
+  }
+  const items = [{ key: 'PROJ-9', kind: 'review', path: '/ws/review-proj-9' }, { key: 'PROJ-9', kind: 'ticket', path: '/ws/PROJ-9' }, { key: 'PROJ-13', kind: 'ticket', path: '/ws/PROJ-13' }];
+  const paths = [
+    { name: 'its ticket\'s workspace, not its review space', key: 'proj-9', want: '/ws/PROJ-9' },
+    { name: 'no workspace of the key', key: 'PROJ-21', want: '' },
+    { name: 'no key', key: '', want: '' },
+  ];
+  for (const c of paths) assert.strictEqual(u.workspaceOf(items, c.key), c.want, c.name);
+  const ends = [
+    { name: 'Add only, yours alone', a: addJob('y1', [addCard('PROJ-9', 'yours', [[39, 'yours', true]])]), want: ['done', 'Nothing added: that PR is yours, not for review'] },
+    { name: 'Add only, yours beside a teammate\'s', a: addJob('y2', [addCard('PROJ-9', 'read', [[39, 'yours', true], [43, 'read', true]])]), want: ['done', 'Added 1 PR to the review board · 1 of yours left out'] },
+    { name: 'a review started, two of yours left out', a: addJob('y3', [addCard('PROJ-2', 'started', [[39, 'yours', true], [43, 'read', true]], { path: '/ws/2' }), addCard('PROJ-3', 'yours', [[41, 'yours', true]])], { start: true }),
+      want: ['done', "Started PROJ-2's review · 2 of yours left out"] },
+    { name: 'started, every PR yours', a: addJob('y4', [addCard('PROJ-4', 'yours', [[39, 'yours', true], [41, 'yours', true]])], { start: true }), want: ['done', 'Nothing added: those PRs are yours, not for review'] },
+  ];
+  for (const c of ends) assert.deepStrictEqual([u.addEnd(c.a).kind, u.addEnd(c.a).text], c.want, c.name);
+  const parts = addJob('y5', [addCard('PROJ-9', 'yours', [[39, 'yours', true]]), addCard('PROJ-21', 'reading', [[43, 'reading'], [39, 'yours', true]])]);
+  assert.deepStrictEqual(u.addParts(parts).map(p => [p.name, p.words]), [['PROJ-9', 'Yours · not for review'], ['PROJ-21', 'Reading 1 PR…']]);
+  assert.strictEqual(u.addLine(parts).what, 'Adding 1 PR', 'the job line counts the PRs that will show');
+});
+
 test('addParts and addLine: the add\'s dialog lists its cards, each landing as it ends, under its job line', () => {
   const a = addJob('a1', [addCard('NEW-1', 'started', [[1, 'read', true]], { terminal: 'r' }), addCard('NEW-2', 'reading', [[2, 'read', true], [3, 'reading'], [4, 'reading']]),
     addCard('NEW-3', 'gone', []), addCard('', 'failed', [[5, 'failed']], { step: 'read', error: 'GitHub did not answer for web#5: 502' })], { start: true });

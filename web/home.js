@@ -214,7 +214,7 @@
   function needsHTML(m) {
     const n = m.needs, f = ui.filter, segOf = id => m.segments.find(s => s.id === id) || {};
     const sub = [n.stopped ? `${n.stopped} stopped agent${n.stopped === 1 ? '' : 's'}` : '', n.asks ? 'ranked by what is blocked' : ''].filter(Boolean).join(' · ');
-    const head = `<div class="hm-head"><h2>Needs you</h2><b class="hm-n" data-count="asks" title="${esc(needing().tip)}: the same number as the Home badge">${needing().n}</b><span class="hm-dim hm-headsub">${esc(sub)}</span>`
+    const head = `<div class="hm-head"><h2>Needs you</h2><b class="hm-n" data-count="asks" title="${esc(needing().tip)}: the same number as the Home badge">${needing().n}</b><span class="hm-dim hm-headsub wclip">${esc(sub)}</span>`
       + (f ? `<button class="hm-filter hit" data-act="unfilter" title="Show every state again">Only ${esc(segOf(f).label || H.STATE_WORDS[f])} ${CB.icon('x', 12)}</button>` : '')
       + `<span class="hm-keys" aria-hidden="true"><span class="kd">j</span><span class="kd">k</span> move <span class="kd">↵</span> go <span class="kd">⌘↵</span> send</span></div>`;
     const status = ui.status ? `<div class="hm-sent" data-status="${esc(ui.status.status)}">${esc(statusWords(ui.status))}</div>` : '';
@@ -235,25 +235,25 @@
 
   function fleetHTML(m, wide) {
     const f = m.fleet;
-    const head = `<div class="hm-head"><h2>Fleet</h2><b class="hm-n" data-count="fleet">${f.total}</b><span class="hm-dim hm-headsub">by stage${f.parked ? ` · ${H.restWords(f.rest)} not shown` : ''}${ui.reader && f.lanes.some(l => l.chips.some(c => c.state === 'parked')) ? ' · parked and quiet ones dashed' : ''}${f.done ? ` · ${f.done} merged below` : ''}</span>`
+    const head = `<div class="hm-head"><h2>Fleet</h2><b class="hm-n" data-count="fleet">${f.total}</b><span class="hm-dim hm-headsub wclip">by stage${f.parked ? ` · ${H.restWords(f.rest)} not shown` : ''}${ui.reader && f.lanes.some(l => l.chips.some(c => c.state === 'parked')) ? ' · parked and quiet ones dashed' : ''}${f.done ? ` · ${f.done} merged below` : ''}</span>`
       + `<span class="hm-legend" aria-hidden="true">${['fail', 'you', 'work', 'wait', 'idle'].map(t => `<span><i class="st" data-st="${t}"></i>${{ fail: 'stopped', you: 'you', work: 'working', wait: 'blocked', idle: 'idle' }[t]}</span>`).join('')}`
       + '<span title="A ring pulses round the dot while the workspace\'s agent runs"><i class="hm-chip-dot hm-legend-run"></i>agent running</span><span title="The open asks of the workspace"><b class="hm-chip-n">2</b>asks</span></span></div>';
     if (!f.total) return head + '<div class="hm-empty">No workspaces yet.</div>';
     if (wide) {
       return head + `<div class="hm-lanes" style="grid-template-columns:${f.lanes.map(l => (l.chips.length ? 'minmax(0, 1fr)' : 'max-content')).join(' ')}">${f.lanes.map(l => `<div class="hm-lane" data-lane="${l.id}"${l.chips.length ? '' : ' data-empty title="No workspace at this stage"'}><div class="hm-lane-h"><span>${esc(l.label)}</span><b>${l.chips.length || ''}</b></div>`
         + `<div class="hm-lane-chips">${l.chips.map(c => `<button class="hm-chip" data-path="${esc(c.path)}" data-tone="${c.tone}" data-state="${c.state}"${c.working ? ' data-working' : ''}${dim(c)} title="${esc(chipTip(c))}" aria-label="${esc(chipTip(c))}">`
-          + `<i class="hm-chip-dot"></i><span>${esc(c.name)}</span>${c.asks ? `<b class="hm-chip-n">${c.asks}</b>` : ''}</button>`).join('')}</div></div>`).join('')}</div>`;
+          + `<i class="hm-chip-dot"></i><span class="wclip">${esc(c.name)}</span>${c.asks ? `<b class="hm-chip-n">${c.asks}</b>` : ''}</button>`).join('')}</div></div>`).join('')}</div>`;
     }
     const at = id => H.LANES.findIndex(([x]) => x === id);
     const lines = f.lanes.flatMap(l => l.chips).map(c => `<button class="hm-line" data-path="${esc(c.path)}" data-tone="${c.tone}" data-state="${c.state}"${c.working ? ' data-working' : ''}${dim(c)} title="${esc(chipTip(c))}" aria-label="${esc(chipTip(c))}">`
-      + `<i class="hm-chip-dot"></i><b>${esc(c.name)}</b><span class="hm-stagebar" title="${esc(H.LANES[at(c.lane)][1])}">${H.LANES.map(([id], i) => `<i${i < at(c.lane) ? ' data-done' : i === at(c.lane) ? ' data-cur' : ''}></i>`).join('')}</span>`
+      + `<i class="hm-chip-dot"></i><b class="wclip">${esc(c.name)}</b><span class="hm-stagebar" title="${esc(H.LANES[at(c.lane)][1])}">${H.LANES.map(([id], i) => `<i${i < at(c.lane) ? ' data-done' : i === at(c.lane) ? ' data-cur' : ''}></i>`).join('')}</span>`
       + `<span class="hm-line-stage">${esc(H.LANES[at(c.lane)][1])}</span><span class="hm-line-now">${esc(c.brief)}</span></button>`).join('');
     return head + `<div class="hm-lines" style="--now:${Math.max(8, ...f.lanes.flatMap(l => l.chips).map(c => c.brief.length))}">${lines}</div>`;
   }
 
   function ladderHTML(m) {
     const l = m.ladder, ib = inbox();
-    const head = `<div class="hm-head"><h2>Merge ladder</h2><b class="hm-n" data-count="prs">${l.open}</b><span class="hm-dim hm-headsub">your open PRs by distance to merge</span>`
+    const head = `<div class="hm-head"><h2>Merge ladder</h2><b class="hm-n" data-count="prs">${l.open}</b><span class="hm-dim hm-headsub wclip">your open PRs by distance to merge</span>`
       + `<span class="hm-legend" aria-hidden="true"><span><i class="hm-pip-c" data-k="green"></i>checks</span><span><i class="hm-pip-r" data-k="approved"></i>review</span></span></div>`;
     const done = m.done.map(it => `<button class="hm-chip" data-path="${esc(it.path)}" data-tone="done" data-state="done"${ui.filter && ui.filter !== 'done' ? ' data-dim' : ''} title="${esc(H.nowLine(it, m.now))}. Click opens ${esc(it.key || it.name)}, whose header cleans it up.">`
       + `<i class="hm-chip-dot"></i><span>${esc(it.key || it.name)}</span></button>`).join('');
@@ -280,7 +280,7 @@
     // tall plot round one spike.
     const sparse = ui.reader && t.active < H.SPARSE_DAYS;
     const dots = sparse ? t.points.map((p, i) => (p.n ? `<i class="hm-dot-day" style="left:${(i / (t.points.length - 1) * 100).toFixed(1)}%" title="${esc(dayWords(p.day))}: ${p.n} shipped"><b>${p.n}</b></i>` : '')).join('') : '';
-    return `<div class="hm-head"><h2>Shipped</h2><b class="hm-n" data-count="shipped">${t.total}</b><span class="hm-dim hm-headsub">in ${t.points.length} days · today ${last.n} · most in a day ${t.max}</span>`
+    return `<div class="hm-head"><h2>Shipped</h2><b class="hm-n" data-count="shipped">${t.total}</b><span class="hm-dim hm-headsub wclip">in ${t.points.length} days · today ${last.n} · most in a day ${t.max}</span>`
       + `<button class="hm-filter hm-tostats hit" data-act="stats" title="Opens Stats: the history">History</button></div>`
       + (sparse ? `<div class="hm-chart" data-sparse><div class="hm-dots" role="img" aria-label="Tickets shipped per day, ${t.points.length} days, ${t.total} in all">${dots}</div>${axisX}</div>` : '')
       + (sparse ? '' : `<div class="hm-chart"><span class="hm-axis-y" aria-hidden="true"><b>${t.max}</b><b>0</b></span>`
@@ -477,8 +477,8 @@
     const detail = root.querySelector('.hm-needs .hm-detail:not(.mo-ghost)'), cur = m.flat.find(x => x.row.id === ui.sel);
     const head = document.createElement('div');
     head.className = 'hm-head';
-    head.innerHTML = detail && cur ? `<h2>${esc(cur.row.name)}</h2><span class="hm-dim hm-headsub">${esc(cur.row.verb)}</span>`
-      : `<h2>${cur ? esc(cur.row.name) : 'Nothing needs you'}</h2><span class="hm-dim hm-headsub">${cur ? '' : 'An ask opens here as it arrives'}</span>`;
+    head.innerHTML = detail && cur ? `<h2>${esc(cur.row.name)}</h2><span class="hm-dim hm-headsub wclip">${esc(cur.row.verb)}</span>`
+      : `<h2>${cur ? esc(cur.row.name) : 'Nothing needs you'}</h2><span class="hm-dim hm-headsub wclip">${cur ? '' : 'An ask opens here as it arrives'}</span>`;
     const also = document.createElement('div');
     also.className = 'hm-alsos';
     also.innerHTML = cur ? alsoHTML(cur, m) : '';

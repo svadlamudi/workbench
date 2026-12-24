@@ -68,6 +68,7 @@
   const RESIZE_SETTLE = 150;        // ms the tab's width stays before the gallery draws again for it
 
   const pane = $('#rpArtifacts'), strip = $('#rstrip [data-rtool="artifacts"]');
+  if (window.wordclip) wordclip.watch(pane); // a row's words cut where a word ends (wordclip.js)
   const tickets = new Map();       // a ticket's key → what the tool has of it (ticketOf)
   const natural = new Map();       // a capture's url → its width and height, read once it loaded (WebP and videos)
   let lastFolders = null; // artifact_dirs as the listings read them (U.sharedFolders), which the first listing of a ticket names; the profile's before any

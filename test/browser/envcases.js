@@ -84,6 +84,19 @@
         [[['Main', 'e1-web.example.test'], ['Mail', 'e1-mail.example.test']], 'https://e1-web.example.test/', '_blank']);
       check('its build and who set it over the ledger\'s', [rowOf(rows('dep')[0]), /ago$/.test(words(rows('dep')[0].querySelector('.pa-age'))), words(q('#rpEnv .en-foot'))],
         [['api', 'abc1234 · main'], true, 'Set by ticket 1h ago (replaces the ticket tool\'s values)']);
+      { // W118a: a host, a URL or a build is an identifier: cut where a token ends (after . / - + _ : @), never
+        // inside one; a bare token with none is left to CSS (wordclip.js, wclip-id)
+        const root = document.getElementById('rpEnv'), link = rows('link')[0].querySelector('.en-v'), dep = rows('dep')[0].querySelector('.en-v');
+        check('W118a: a page\'s host and a build too long for their rows are cut where a token ends ("e7-web.example.…", "4c1d9e2 +…"), not inside one',
+          [await WORDCUT.fill(root, link, 'e7-web-preview.example.test.internal.acme-invoices.example.com/invoices/export?month=2026-11'),
+            await WORDCUT.fill(root, dep, '4c1d9e2 + uncommitted changes to the invoice export and its tests')],
+          [{ wclip: true, mid: [], cut: true }, { wclip: true, mid: [], cut: true }]);
+        const was = [...link.childNodes];
+        link.textContent = '4c1d9e2f0b7a6c5d4e3f2a1b0c9d8e7f6a5b4c3d2e1f0a9b8c7d6e5f4a3b2c1d0e9f8a7b6c5d4e3f2a1b0';
+        await until(() => wordclip.settled(root), 4000, 'the bare hash fitted');
+        check('W118a: a bare token too long for its row (a whole hash) is left to CSS: no mark, cut at its edge', [link.dataset.wclip || '', !!WORDCUT.shown(link), WORDCUT.mid(link)], ['', true, []]);
+        link.replaceChildren(...was);
+      }
       check('Details and Commands are fold lines, closed, each its name and count', ['Details', 'Commands'].map(id => [fold(id).open, words(fold(id).querySelector('summary'))]),
         [[false, 'Details5'], [false, 'Commands1']]);
       check('the foot says when in the shared format, its tooltip the moment whole', [/^Set by \S+ (now|\d+[mh] ago|[A-Z][a-z]{2} \d\d:\d\d|[A-Z][a-z]{2} \d{1,2})/.test(words(q('#rpEnv .en-foot'))), !!q('#rpEnv .en-foot').title], [true, true]);
@@ -317,6 +330,11 @@
       check('an env being made: its tab says so, and the bar has a part per step (the count is the bar\'s, not said again)', [headOf(), qa('#rpEnv .pa-meta .tp-segi').map(i => i.dataset.st)], [['Sandbox e2', '', 'creating', 'run'], ['ok', 'ok', 'run', 'open']]);
       check('its steps are rows, the one at work picked and saying so', steps().map(r => [r.dataset.st, words(r.querySelector('.tp-tx')), words(r.querySelector('.tp-ev')), r.classList.contains('sel')]),
         [['ok', 'Environment', 'Sandbox e2', false], ['ok', 'Links', '', false], ['run', 'Logins', 'creating', true], ['open', 'Builds', '', false]]);
+      { // W118a: Env step rows' words cut where a word ends: the pane is watched (wordclip.js)
+        const pn = document.querySelector('#rpEnv'), r = pn && [...pn.querySelectorAll('.tp-tx.wclip')].find(e => e.getClientRects().length && e.getBoundingClientRect().width > 0);
+        check('W118a: a Env step row too long for it is cut where a word ends ("Name the support…", not "Name the support requ…")',
+          r ? await WORDCUT.fill(pn, r, 'Name the support request that asks for the export and the reply it gets when the month has no invoices at all') : 'no row shown', { wclip: true, mid: [], cut: true });
+      }
       check('what is still to come shows as loading lines', [qa('#rpEnv .pa-sks').length, rows('link').length], [2, 1]);
       q('#rpEnv .pa-meta .tp-segi[data-pa-seg="logins"]').click();
       check('a part of the bar goes to its step', document.activeElement === steps()[2].querySelector('.tp-cr'), true);

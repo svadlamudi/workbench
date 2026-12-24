@@ -541,8 +541,14 @@ button.wsj-fk:disabled { opacity: .5; cursor: default; }
 .rail .rail-home .av-badge { right: calc(4px * var(--k, 1)); top: calc(4px * var(--k, 1)); }
 .rail > .rail-search { margin-top: -2px; }
 [data-anvil-home][data-hov-open] { background: var(--hover-bg); }
-#wsnav .wn-head .wn-dash { flex: none; height: var(--h-btn, 28px); margin: 0 4px 0 -6px; padding: 0 8px 0 4px; gap: 8px; font-weight: 600; }
+#wsnav .wn-head .wn-dash { flex: none; height: var(--h-btn, 28px); margin: 0 0 0 -6px; padding: 0 8px 0 4px; gap: 8px; font-weight: 600; }
 #wsnav .wn-head .wn-dash .ws-badge { margin-left: 0; }
+/* the head in a pane too narrow for its row (wstree.js fitHead): Home's name goes, then the buttons
+   take a row of their own under Home, at its right, its name back */
+#wsnav .wn-head.fit-1 .wn-dash-name { display: none; }
+#wsnav .wn-head.fit-2 { flex-wrap: wrap; justify-content: flex-end; height: auto; min-height: 36px; padding-block: 4px; row-gap: 2px; }
+#wsnav .wn-head.fit-2::after { content: ''; flex: 0 0 100%; order: 1; }
+#wsnav .wn-head.fit-2 > .ib { order: 2; }
 #wsnav.one .wn-head .wn-dash-name { display: none; }
 #wsnav.one .wn-head .wn-dash { padding-right: 4px; margin-right: 2px; }
 #wsbar .ws-dash { margin-left: 6px; padding: 0 6px 0 4px; gap: 6px; }

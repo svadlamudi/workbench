@@ -155,6 +155,11 @@
       check('a failed round opens on Checks, the failing chip marked', chips(), [['Note', 'false'], ['Comments1', 'false'], ['Changes', 'false'], ['Checks3', 'true']]);
       check('its checks: one row each, the failing output open in place', [qa('#rpRounds .rd-ck').map(r => [r.dataset.st, words(r.querySelector('.tp-id')), words(r.querySelector('.tp-tx')), words(r.querySelector('.tp-ev'))]), q('#rpRounds .rd-ck[data-open] .rd-tout').textContent.split('\n')[0]],
         [[['fail', 'go test', '41 passed · 1 failed', '14s'], ['ok', 'vitest', '63 passed', '9s'], ['fail', 'QA', 'empty month: the download fails', '2m']], '--- FAIL: TestExportEmpty (0.02s)']);
+      { // W118a: Rounds check rows' words cut where a word ends: the pane is watched (wordclip.js)
+        const pn = document.querySelector('#rpRounds'), r = pn && [...pn.querySelectorAll('.tp-tx.wclip')].find(e => e.getClientRects().length && e.getBoundingClientRect().width > 0);
+        check('W118a: a Rounds check row too long for it is cut where a word ends ("Name the support…", not "Name the support requ…")',
+          r ? await WORDCUT.fill(pn, r, 'Name the support request that asks for the export and the reply it gets when the month has no invoices at all') : 'no row shown', { wclip: true, mid: [], cut: true });
+      }
       check('the pushed detail at 404: nothing runs off the edge', spill(), []);
 
       const chip = id => q(`#rpRounds .pa-drill-bar [data-pa-dv="${id}"]`);

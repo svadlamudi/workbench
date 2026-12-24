@@ -161,6 +161,11 @@
       await until(() => !approach().hasAttribute('data-open'));
       check('Esc closes the open row', approach().hasAttribute('data-open'), false);
       check('a row without comments has no chip and is not drawn as open', [!!rowOf('.pl-ocol', 'Steps').querySelector('.pl-oc'), rowOf('.pl-ocol', 'Steps').hasAttribute('data-open')], [false, false]);
+      { // W118a: Plan rows' words cut where a word ends: the pane is watched (wordclip.js)
+        const pn = document.querySelector('#rpPlan'), r = pn && [...pn.querySelectorAll('.tp-tx.wclip')].find(e => e.getClientRects().length && e.getBoundingClientRect().width > 0);
+        check('W118a: a Plan row too long for it is cut where a word ends ("Name the support…", not "Name the support requ…")',
+          r ? await WORDCUT.fill(pn, r, 'Name the support request that asks for the export and the reply it gets when the month has no invoices at all') : 'no row shown', { wclip: true, mid: [], cut: true });
+      }
       const first = shown('#rpPlan .pl-ocol .pa-row')[0];
       first.querySelector('.tp-cr').focus();
       key(document.activeElement, 'j');

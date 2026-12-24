@@ -270,3 +270,77 @@ func TestReviewAddJobStopAfterTheLastStepLandsDone(t *testing.T) {
 	}
 	wantState(t, ra, j.ID, "PROJ-1 started | api#301 read (a) → /ws/review-proj-1 ")
 }
+
+// A PR of yours is left out of an add as the board leaves it off: never counted, never in a review
+// started, a card of only those no card; the end says what was left out, or that nothing was added.
+func TestReviewAddLeavesYoursOut(t *testing.T) {
+	yours := func(url string) addReply {
+		return addReply{rows: []review.ReviewsPR{{URL: url, Title: "y", Mine: true}}}
+	}
+	theirs := func(url string) addReply { return addReply{rows: []review.ReviewsPR{addRow(url, "t")}} }
+	type step struct {
+		kind, arg string
+		reply     addReply
+	}
+	cases := []struct {
+		name   string
+		in     addRequest
+		steps  []step
+		cards  []string
+		end    string
+		opened []addStartReq
+	}{
+		{
+			name:  "Add only, your one PR",
+			in:    addRequest{Groups: []addAsk{{addGroup: addGroup{Key: "PROJ-9", URLs: []string{addAPI}}}}},
+			steps: []step{{"pr", addAPI, yours(addAPI)}},
+			cards: []string{"PROJ-9 yours | api#301 yours (y)"},
+			end:   "done | Nothing added: that PR is yours, not for review | PROJ-9: Yours · not for review",
+		},
+		{
+			name:  "Add only, yours beside a teammate's",
+			in:    addRequest{Groups: []addAsk{{addGroup: addGroup{Key: "PROJ-41", URLs: []string{addAPI, addWeb}}}}},
+			steps: []step{{"pr", addAPI, yours(addAPI)}, {"pr", addWeb, theirs(addWeb)}},
+			cards: []string{"PROJ-41 read | api#301 yours (y) | web#88 read (t)"},
+			end:   "done | Added 1 PR to the review board · 1 of yours left out | PROJ-41: On the review board",
+		},
+		{
+			name: "Add & start review: the review holds theirs alone, a card of yours starts none",
+			in: addRequest{Start: true, Groups: []addAsk{{addGroup: addGroup{Key: "PROJ-2", URLs: []string{addAPI, addWeb}}},
+				{addGroup: addGroup{Key: "PROJ-3", URLs: []string{addLib}}}}},
+			steps: []step{{"pr", addAPI, yours(addAPI)}, {"pr", addWeb, theirs(addWeb)}, {"open", "PROJ-2", addReply{out: "/ws/review-proj-2"}},
+				{"pr", addLib, yours(addLib)}},
+			cards:  []string{"PROJ-2 started | api#301 yours (y) | web#88 read (t) → /ws/review-proj-2 ", "PROJ-3 yours | lib#5 yours (y)"},
+			end:    "done | Started PROJ-2's review · 2 of yours left out | ## | PROJ-2: Review started | PROJ-3: Yours · not for review",
+			opened: []addStartReq{{Key: "PROJ-2", URLs: []string{addWeb}}},
+		},
+		{
+			name:  "Add & start review, every PR yours",
+			in:    addRequest{Start: true, Groups: []addAsk{{addGroup: addGroup{Key: "PROJ-4", URLs: []string{addAPI, addWeb}}}}},
+			steps: []step{{"pr", addAPI, yours(addAPI)}, {"pr", addWeb, yours(addWeb)}},
+			cards: []string{"PROJ-4 yours | api#301 yours (y) | web#88 yours (y)"},
+			end:   "done | Nothing added: those PRs are yours, not for review | PROJ-4: Yours · not for review",
+		},
+	}
+	for _, c := range cases {
+		t.Run(c.name, func(t *testing.T) {
+			ra, st, ended := jobAdds(t, filepath.Join(t.TempDir(), "activity.json"))
+			j, err := ra.add(c.in, addBody(t, c.in))
+			if err != nil {
+				t.Fatal(err)
+			}
+			for _, s := range c.steps {
+				st.answer(t, s.kind, s.arg, s.reply)
+			}
+			st.settle(t, j.ID)
+			waitRecord(t, ended, j.Record)
+			wantState(t, ra, j.ID, c.cards...)
+			if got := line(record(t, ra, j.Record)); got != c.end {
+				t.Errorf("the end:\n%s\nwant:\n%s", got, c.end)
+			}
+			if !reflect.DeepEqual(st.opened, c.opened) {
+				t.Errorf("opened %+v, want %+v", st.opened, c.opened)
+			}
+		})
+	}
+}

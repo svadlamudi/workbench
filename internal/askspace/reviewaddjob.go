@@ -196,15 +196,46 @@ func addLiveCards(j *addJob) []*addCard {
 	return out
 }
 
-// addPRCount is how many pull requests an add's cards hold.
+// addPRCount is how many pull requests an add's cards hold, those of yours left out.
 func addPRCount(j *addJob) int {
+	return addCount(j, func(p *addPR) bool { return p.State != addYours })
+}
+
+// addYoursCount is how many pull requests of yours an add left out.
+func addYoursCount(j *addJob) int {
+	return addCount(j, func(p *addPR) bool { return p.State == addYours })
+}
+
+func addCount(j *addJob, counts func(*addPR) bool) int {
 	seen := map[string]bool{}
 	for _, c := range addLiveCards(j) {
 		for _, p := range c.PRs {
-			seen[addNormURL(p.URL)] = true
+			if counts(p) {
+				seen[addNormURL(p.URL)] = true
+			}
 		}
 	}
 	return len(seen)
+}
+
+// addYoursLeft says what an add left out of yours, after what it did: addEnd's words.
+func addYoursLeft(j *addJob) string {
+	if n := addYoursCount(j); n > 0 {
+		return fmt.Sprintf(" · %d of yours left out", n)
+	}
+	return ""
+}
+
+// addNothing says an add that held only PRs of yours added nothing, "" for one that added some.
+func addNothing(j *addJob) string {
+	n := addYoursCount(j)
+	if n == 0 || addPRCount(j) > 0 {
+		return ""
+	}
+	if n == 1 {
+		return "Nothing added: that PR is yours, not for review"
+	}
+	return "Nothing added: those PRs are yours, not for review"
 }
 
 // addKeyOf is the key an add's record is about: its first card's.
@@ -278,6 +309,8 @@ func addParts(j *addJob) []activity.Part {
 			}
 		case addFailed:
 			words = addCardError(c)
+		case addYours:
+			words = "Yours · not for review"
 		}
 		out = append(out, activity.Part{Key: addCardName(c), Text: words, State: c.State})
 	}
@@ -369,20 +402,23 @@ func addResult(j *addJob, stopped bool) (activity.Result, error) {
 		}
 		res.Text = lead + addCardName(failed[0]) + ": " + addCardError(failed[0])
 		return res, errors.New(res.Text)
+	case addNothing(j) != "":
+		res.Text = addNothing(j)
 	case !j.Start:
-		res.Text = "Added " + addPlural(addPRCount(j), "PR") + " to the review board"
+		res.Text = "Added " + addPlural(addPRCount(j), "PR") + " to the review board" + addYoursLeft(j)
 	case len(started) == 1:
 		res.Text = "Started " + addCardName(started[0]) + "'s review"
 		if started[0].Terminal != "" {
 			res.Text += ", its reviewer running"
 		}
+		res.Text += addYoursLeft(j)
 		res.Go = &activity.Go{Label: "Open review space", View: "workspace", Args: mustJSON(map[string]string{"path": started[0].Path})}
 	default:
 		names := make([]string, len(started))
 		for i, c := range started {
 			names[i] = addCardName(c)
 		}
-		res.Text = "Started " + addPlural(len(started), "review") + ": " + strings.Join(names, ", ")
+		res.Text = "Started " + addPlural(len(started), "review") + ": " + strings.Join(names, ", ") + addYoursLeft(j)
 	}
 	return res, nil
 }

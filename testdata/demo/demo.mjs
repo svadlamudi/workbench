@@ -238,7 +238,7 @@ function team(w) {
 // fakeGitHub puts gh.mjs in the world's bin as gh, which turns Workbench's GitHub on at its next
 // start, and writes its state, github/prs.json, unless the world has one: a PR for each the board's
 // ledger entries record, its ticket, branch, state and CI as board.json has them, its reviews as
-// github.json does, and how long a PR's CI runs.
+// github.json does, the teammates' PRs github.json lists, and how long a PR's CI runs.
 function fakeGitHub(w) {
   const state = w.env.DEMO_GH_STATE;
   if (!existsSync(state)) {
@@ -256,6 +256,14 @@ function fakeGitHub(w) {
           additions: more.additions || 0, deletions: more.deletions || 0, requested: more.requested || [],
           reviews: (more.reviews || []).map(v => ({ ...v, at: minutesAgo(t.updated + 30) })) });
       }
+    }
+    for (const t of gh.teammates || []) {
+      const [, owner, repo, number] = /^https:\/\/github\.com\/([^/]+)\/([^/]+)\/pull\/(\d+)$/.exec(t.url);
+      const sha = createHash('sha1').update(t.url).digest('hex'), before = createHash('sha1').update(t.url + ' before').digest('hex');
+      prs.push({ url: t.url, owner, repo, number: Number(number), author: t.author, ticket: t.key, title: `${t.key}: ${t.title}`, state: 'OPEN', draft: false,
+        ci: t.ci, head: `${t.author}/${t.key}`, base: 'main', sha, createdAt: minutesAgo(t.days * 1440 + t.updated), updatedAt: minutesAgo(t.updated), mergedAt: null,
+        additions: t.additions, deletions: t.deletions, requested: t.requested || [],
+        reviews: (t.reviews || []).map(({ before: old, ...v }) => ({ ...v, at: minutesAgo(t.updated + 60), ...(old ? { sha: before } : {}) })) });
     }
     mkdirSync(dirname(state), { recursive: true });
     writeFileSync(state, JSON.stringify({ ciSeconds: gh.ciSeconds, prs }, null, 2) + '\n');

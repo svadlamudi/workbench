@@ -404,6 +404,8 @@
       [keyBoxes.filter(k => k.getBoundingClientRect().height > lineOf(k) * 1.5).map(k => k.textContent), keyBoxes.filter(k => k !== longKey && k.scrollWidth > k.clientWidth + 1).map(k => k.textContent),
         !!longKey && longKey.scrollWidth > longKey.clientWidth, !!longKey && longKey.getBoundingClientRect().right <= longKey.closest('.bcard').getBoundingClientRect().right, !!longKey && longKey.title.startsWith(LONG_KEY)],
       [[], [], true, true, true]);
+    check('W118a: a no-ticket key too long for its card is cut where a word ends ("nt-make-the-csv-…", not "nt-make-the-csv-e…")',
+      longKey ? await WORDCUT.fill($('#dash'), longKey, LONG_KEY) : 'no long key', { wclip: true, mid: [], cut: true });
     const small = [];
     for (const sel of ['.bc-more', '.lane-add', '.lane-more', '.bf-pr', '.bc-pill']) {
       const e = [...document.querySelectorAll('#host ' + sel)].find(x => x.getClientRects().length);
@@ -1302,6 +1304,8 @@
     const adhoc = $('#host .bcard[data-id="s:adhoc-1"]'), adhocDot = $('.bc-state .cb-dot', adhoc), adhocWord = $('.bc-state .bs-state', adhoc);
     check('polish1 C3: a session card at its turn: the dot filled orange, no ring, and the words Your turn',
       [adhocDot.dataset.state, getComputedStyle(adhocDot).backgroundColor === you, getComputedStyle(adhocDot).boxShadow, adhocWord.textContent], ['turn', true, 'none', 'Your turn']);
+    check('W118a: a session card\'s meta too long for it (its agent and folder) is cut where a word ends ("~/.local/…", not "~/.local/stat…")',
+      await WORDCUT.fill($('#dash'), $('.bc-meta', adhoc), 'claude · ~/.local/state/workbench-redesign/qa/o-home/w117-n412d/workbench/spaces/nt-make-the-csv-export-page'), { wclip: true, mid: [], cut: true });
     const markOf = c => (c.classList.contains('drop-ok') ? 'ok' : c.classList.contains('drop-refused') ? 'refused' : c.classList.contains('drop-no') ? 'no' : '');
     const left = () => [document.querySelectorAll('#host .drop-ok, #host .drop-refused, #host .drop-no, #host .drop-over').length, document.querySelectorAll('#host [data-drop]').length,
       document.querySelectorAll('#host .lane-head[data-drop-title]').length];

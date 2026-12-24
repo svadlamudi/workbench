@@ -83,6 +83,9 @@ body > .modal-back:has(~ .modal.wm), body > .modal.wm ~ .modal-back { background
 :root .modal.wm .btn[data-wm="danger"] { background: none; color: var(--wm-fail-ink); box-shadow: inset 0 0 0 1px color-mix(in srgb, var(--fail) 42%, transparent); }
 :root .modal.wm .btn[data-wm="danger"]:hover:not(:disabled) { background: color-mix(in srgb, var(--overlay) 8%, transparent); }
 :root .modal.wm .btn:disabled { opacity: .4; cursor: default; }
+/* an action that is off takes the plain button's fill and ink, dimmed alike: its colour says it can
+   be pressed, which it cannot. Its weight stays, so its box keeps its size while it is busy */
+:root .modal.wm .btn[data-wm="action"]:disabled { background: color-mix(in srgb, var(--overlay) 6%, transparent); color: var(--g-e0); box-shadow: inset 0 0 0 1px color-mix(in srgb, var(--overlay) 10%, transparent); }
 :root .modal.wm .btn:focus-visible, :root .modal.wm .btn:focus { outline: none; box-shadow: 0 0 0 1.5px color-mix(in srgb, var(--overlay) 45%, transparent); }
 :root .modal.wm .btn[data-wm="danger"]:focus { box-shadow: inset 0 0 0 1px color-mix(in srgb, var(--fail) 42%, transparent), 0 0 0 1.5px color-mix(in srgb, var(--overlay) 45%, transparent); }
 /* the key chip is the button's ::before, put last (order): its ::after is its 24px area (app.css, .hit) */

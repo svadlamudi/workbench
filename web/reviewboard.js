@@ -584,7 +584,13 @@
     bar.addEventListener('keydown', e => { if (!page.contains(bar)) onKey(e); });
     st.parts = Object.fromEntries(['chips', 'shown', 'notes', 'when', 'cleanup', 'refresh', 'lanes', 'drafts', 'unreviewed', 'addprs', 'filters', 'fbtn', 'teamsnote', 'popchips'].map(n => [n, bar.querySelector('.rb-' + n) || page.querySelector('.rb-' + n)]));
     st.parts.bar = bar;
-    if (typeof ResizeObserver === 'function') new ResizeObserver(() => fitBar()).observe(bar);
+    watchBusy(bar);
+    // a width the bar was not left at by its own fit measures again (a fit that moves it to a row of its
+    // own widens it: that is no reason to measure again), in the next frame: a fit that changes the bar's
+    // size inside its own observer's call would leave that observer a change it cannot deliver (an
+    // observer loop). A resize of the window fits it at once, before the frame is drawn.
+    let fitFrame = 0;
+    if (typeof ResizeObserver === 'function') new ResizeObserver(() => { if (bar.clientWidth !== st.barW && !fitFrame) fitFrame = requestAnimationFrame(() => { fitFrame = 0; fitBar(); }); }).observe(bar);
     addEventListener('resize', fitBar);
     st.parts.search = bar.querySelector('.rb-search-in');
     st.parts.searchX = bar.querySelector('.rb-search-x');
@@ -611,7 +617,7 @@
     if (el !== st.host) { st.host = el; el.replaceChildren(st.page); } else if (!el.contains(st.page)) el.replaceChildren(st.page);
     // one toolbar: the bar goes in the Board's header, beside the mode switch, where the header has a place for it
     const slot = CB.dash && typeof CB.dash.reviewBarHost === 'function' ? CB.dash.reviewBarHost() : null;
-    if (slot && st.parts.bar.parentElement !== slot) { slot.replaceChildren(st.parts.bar); fitBar(); }
+    if (slot && st.parts.bar.parentElement !== slot) { slot.replaceChildren(st.parts.bar); watchBusy(slot.closest('.bd-head') || slot); fitBar(); }
     return true;
   }
 
@@ -622,10 +628,18 @@
   // the ones before), the words a reader needs to know what a button does going last: when it fetched
   // goes; the filters fold behind Filters with the teams pressed alone in the row; Refresh shows its
   // icon alone; then Ask a question; then the mode switch; then Clean up; then the tabs; then Add PRs
-  // says Add; then its icon alone; last, the bar wraps to a second row.
+  // says Add; then its icon alone; last, the bar takes a row of its own under the rest of the header and
+  // wraps there, its buttons' words back while they fit its rows.
   // A button down to its icon keeps its name (aria-label) and its tooltip. Each render, resize and
   // move measures again from none.
   const FIT_STEPS = 10;
+  const busyIn = root => !!root.querySelector('[aria-busy="true"], .is-busy');
+  // fitHeld: a fit that waited on a busy button runs once none is busy in the bar or its header
+  const busyWatch = typeof MutationObserver === 'function' ? new MutationObserver(() => {
+    const bar = st.parts && st.parts.bar;
+    if (st.fitHeld && bar && !busyIn(bar.closest('.bd-head') || bar)) fitBar();
+  }) : null;
+  const watchBusy = root => { if (busyWatch) busyWatch.observe(root, { subtree: true, attributes: true, attributeFilter: ['aria-busy', 'class'] }); };
   function fitBar() {
     const bar = st.parts && st.parts.bar;
     if (!bar || !bar.isConnected) return;
@@ -633,11 +647,29 @@
     const head = bar.closest('.bd-head');
     const set = n => { for (let i = 1; i <= FIT_STEPS; i++) { bar.classList.toggle('fit-' + i, i <= n); if (head) head.classList.toggle('rb-fit-' + i, i <= n); } };
     const over = () => bar.scrollWidth > bar.clientWidth + 1;
+    // a busy button keeps its box (CB.busy), not its words': while one is busy the fit only folds, from
+    // the steps it has, and only while the bar runs past its room (a real loss of room, the busy box at
+    // the width it keeps); nothing is given back. Once the work ends the whole fit runs (fitHeld), so
+    // that a busy state alone never changes a step and nothing moves for it.
+    if (busyIn(head || bar)) {
+      st.fitHeld = true;
+      for (let i = 1; i <= FIT_STEPS && over(); i++) if (!bar.classList.contains('fit-' + i)) { bar.classList.add('fit-' + i); if (head) head.classList.add('rb-fit-' + i); }
+      st.barW = bar.clientWidth;
+      return;
+    }
+    st.fitHeld = false;
     let fit = 0;
     set(0);
     while (fit < FIT_STEPS && over()) set(++fit);
     // folding the filters may free the room when it fetched needed
     if (fit > 1) { bar.classList.remove('fit-1'); if (over()) bar.classList.add('fit-1'); if (head) head.classList.toggle('rb-fit-1', bar.classList.contains('fit-1')); }
+    // on a row of its own the bar may have room for its buttons' words again: each comes back while
+    // the bar keeps as many rows
+    if (fit === FIT_STEPS) {
+      const rows = () => new Set([...bar.children].filter(c => c.getClientRects().length).map(c => c.offsetTop)).size, had = rows();
+      for (const n of [9, 8, 6, 3]) { bar.classList.remove('fit-' + n); if (rows() > had) bar.classList.add('fit-' + n); }
+    }
+    st.barW = bar.clientWidth;
   }
 
   // sync draws the board as it shows, reading the list when it has none or it is a minute old (else
@@ -1375,9 +1407,11 @@
   // (waiting) is a read row's two lines with bars where GitHub's words go, so that its answer lands in
   // place; while every row is, the list says Reading the pull requests…, and from 3s (still) Still
   // reading… under it. wait is the line's data-wait: all hides the whole list and bars its bars alone,
-  // through the quiet start (READ_AFTER), their room kept.
-  function foundHTML(groups, off, rows = new Map(), { waiting = () => false, still = false, wait = '', missed = false } = {}) {
-    const n = groups.reduce((sum, p) => sum + p.urls.length, 0), keyed = groups.length > 1;
+  // through the quiet start (READ_AFTER), their room kept. A PR of yours (u.isYoursRow) is not for
+  // review: its tick off and disabled, its second line saying so, with Open where its ticket's
+  // workspace is (pathOf); it is no card, nor added.
+  function foundHTML(groups, off, rows = new Map(), { waiting = () => false, still = false, wait = '', missed = false, pathOf = () => '' } = {}) {
+    const { n, cards } = u.foundCounts(groups, rows), keyed = groups.length > 1;
     const facts = (p, f) => [keyed && p.key ? `<span class="rb-fk">${h(p.key)}</span>` : '', f.author ? `<span class="rb-fa">${h(f.author)}</span>` : '',
       `<span class="rb-fs" data-state="${f.state}">${f.state}</span>`, `<span class="rb-fz"><span class="rb-add">+${f.add}</span> <span class="rb-del">−${f.del}</span></span>`,
       `<span class="rb-fci" data-tone="${f.ciTone}">${h(f.ci)}</span>`].filter(Boolean).join(' <i aria-hidden="true">·</i> ');
@@ -1390,11 +1424,14 @@
           '<small class="rb-f2 pa-skl" aria-hidden="true"><i></i></small></span></label></div>';
       }
       const none = `<span class="rb-fnone">${missed ? 'No details from GitHub' : 'Not found on GitHub'} <i aria-hidden="true">·</i> added as a link</span>`;
-      return `<div class="rb-fw" data-k="pr:${h(url)}"><label class="wm-ck rb-found rb-read${f ? '' : ' rb-none'}" data-url="${h(url)}"><input type="checkbox"${off.has(url) ? '' : ' checked'}>` +
+      const got = rows.get(url.toLowerCase()), yours = u.isYoursRow(got), path = yours ? pathOf((got && got.key) || p.key) : '';
+      const second = yours ? `<span class="rb-fyours">${h(u.YOURS)}</span>${path ? ` <i aria-hidden="true">·</i> <button type="button" class="rb-fopen" data-pa="open" data-path="${h(path)}" title="${h(`Goes to ${String((got && got.key) || p.key).toUpperCase()}'s workspace`)}">Open</button>` : ''}`
+        : f ? facts(p, f) : none;
+      return `<div class="rb-fw" data-k="pr:${h(url)}"><label class="wm-ck rb-found rb-read${f ? '' : ' rb-none'}${yours ? ' rb-yours' : ''}" data-url="${h(url)}"${yours ? ` title="${h(u.YOURS)}"` : ''}><input type="checkbox"${yours ? ' disabled' : off.has(url) ? '' : ' checked'}>` +
         `<span class="wm-ckt"><span class="rb-f1">${CB.icon ? CB.icon('pr', 14) : ''}<b>${h(prName(url))}</b><span class="wm-t">${h((f && f.title) || card || 'The card takes its name')}</span></span>` +
-        `<small class="rb-f2">${f ? facts(p, f) : none}</small></span></label></div>`;
+        `<small class="rb-f2">${second}</small></span></label></div>`;
     };
-    const head = reading ? 'Reading the pull requests…' : `Found<span class="wm-r">${n} pull request${n === 1 ? '' : 's'} · ${groups.length} card${groups.length === 1 ? '' : 's'}</span>`;
+    const head = reading ? 'Reading the pull requests…' : `Found<span class="wm-r">${n} pull request${n === 1 ? '' : 's'} · ${cards} card${cards === 1 ? '' : 's'}</span>`;
     return `<div class="rb-rl" data-k="found"${wait ? ` data-wait="${wait}"` : ''}${reading ? ' aria-busy="true"' : ''}><div class="wm-lbl">${head}</div>` +
       `<div class="wm-cks" data-wm-fit="rows">${groups.map(p => p.urls.map(url => row(p, url)).join('')).join('')}</div>` +
       (still && urls.some(waiting) ? '<div class="wm-hint rb-still" role="status">Still reading…</div>' : '') + '</div>';
@@ -1451,7 +1488,10 @@
     const slackOf = () => (slackOn() ? u.slackLinkOf(box.value) : '');
     const keyOf = () => { const slack = slackOf(), urls = slack ? [] : u.pastesOf(box.value).flatMap(p => p.urls); return slack ? `slack ${slack}` : urls.length ? `prs ${urls.join(' ')}` : ''; };
     const current = () => (rd && rd.key === keyOf() ? rd : null);
-    const picked = () => groups.map(p => ({ ...p, urls: p.urls.filter(url => !off.has(url)) })).filter(p => p.urls.length);
+    const pathOf = key => u.workspaceOf(CB.inventory ? CB.inventory.all() : [], key);
+    const yours = url => u.isYoursRow(seen.get(url.toLowerCase()));
+    const picked = () => groups.map(p => ({ ...p, urls: p.urls.filter(url => !off.has(url) && !yours(url)) })).filter(p => p.urls.length);
+    const readRows = () => new Map([...seen].filter(([, row]) => row));
     // readFor reads what the box holds, the read of the same key kept reused; at is when it landed,
     // which the stages count from. It answers the read once done.
     function readFor(at = Date.now()) {
@@ -1502,13 +1542,17 @@
       if (dressed) dressed.refresh();
     };
     // whyOff is the footer's reason while nothing can be added: none before anything is typed (the
-    // hint under the box says what to paste), so an empty dialog never opens on a warning.
-    const whyOff = () => (m.dataset.job || !box.value.trim() ? '' : !keyOf() ? 'No PR link in it' : !can() ? 'Tick a pull request to add' : '');
+    // hint under the box says what to paste), so an empty dialog never opens on a warning; none when
+    // every PR is yours, which yoursLine says whole under what was found.
+    const whyOff = () => (m.dataset.job || !box.value.trim() ? '' : !keyOf() ? 'No PR link in it' : !can() && !u.yoursWhy(groups, readRows()) ? 'Tick a pull request to add' : '');
     // detailsMissed is the footer's line while GitHub did not answer: the add reads them again
     const detailsMissed = () => { const r = current(); return !m.dataset.job && !!r && !r.promise && !!r.missed && picked().length > 0 ? 'Add without details' : ''; };
     const HINT = `Paste the message that announces the pull requests, ${slackOn() ? 'just their links, or a Slack message link' : 'or just their links'}.`;
     // noStart says in full, under what was found, why Add & start review is off while Add only works.
     const noStart = () => (whyNoStart() ? line('no-start', `<div class="wm-hint">${h(whyNoStart())}.</div>`) : '');
+    // yoursLine says in full, under what was found, why neither button adds: every PR is yours (the
+    // footer's line is too short to hold it whole).
+    const yoursLine = rows => { const why = u.yoursWhy(groups, rows); return why ? line('yours', `<div class="wm-hint rb-yourswhy">${h(why)}</div>`) : ''; };
     const again = tip => `<div class="rb-again">${paneutil.btn('Try again', { act: 'retry', tip })}</div>`;
     // readingHTML is a Slack message's read under way: what it reads, the skeleton of its rows, and from
     // 3s "Still reading…"; through its quiet start (quiet) it keeps their room, drawing nothing
@@ -1519,7 +1563,7 @@
       groups = slack ? (r && r.groups) || [] : u.pastesOf(box.value);
       // reading: what it holds is being read and nothing of it was before (a Slack message is read whole)
       const reading = !!keyOf() && (!r || !!r.promise) && (!!slack || !groups.some(p => p.urls.some(url => seen.has(url.toLowerCase()))));
-      const rows = new Map([...seen].filter(([, row]) => row));
+      const rows = readRows();
       // the pull requests GitHub is being asked about: rows waiting for their words, through the quiet
       // start drawn as room alone
       const asking = !slack && inFlight(), quiet = !r || r.stage === 'quiet';
@@ -1529,8 +1573,8 @@
       paintRead((!box.value.trim() ? line('hint', `<div class="wm-hint">${h(HINT)}</div>`)
         : r && r.failed ? line('failed', `<div class="wm-hint" data-tone="bad">${h(r.failed)}</div>${again('Reads the message in Slack again now')}`)
         : reading && slack ? readingHTML(!!slack, !!r && r.stage === 'still', quiet)
-        : groups.length ? foundHTML(groups, off, rows, { waiting, still: !!r && r.stage === 'still', wait: !asking || !quiet ? '' : reading ? 'all' : 'bars', missed: !!r && !!r.missed })
-          + (r && r.missed ? line('missed', `<div class="wm-hint">GitHub did not say more of them: ${h(r.missed)}</div>${again('Asks GitHub again now')}`) : '') + noStart()
+        : groups.length ? foundHTML(groups, off, rows, { waiting, still: !!r && r.stage === 'still', wait: !asking || !quiet ? '' : reading ? 'all' : 'bars', missed: !!r && !!r.missed, pathOf })
+          + (r && r.missed ? line('missed', `<div class="wm-hint">GitHub did not say more of them: ${h(r.missed)}</div>${again('Asks GitHub again now')}`) : '') + noStart() + yoursLine(rows)
         : '') + (refused ? line('refused', `<div class="wm-hint" data-tone="bad">${h(refused)}</div>`) : ''));
       ready();
       if (toOk && !ok.disabled && document.activeElement === box) { toOk = false; ok.focus({ preventScroll: true }); }
@@ -1617,6 +1661,8 @@
       ready();
     });
     read.addEventListener('click', e => {
+      const open = e.target.closest('[data-pa="open"]');
+      if (open) { e.preventDefault(); close(); if (CB.direct) CB.direct.toWorkspace(open.dataset.path); else CB.inventory.activate(open.dataset.path); return; }
       if (!e.target.closest('[data-pa="retry"]')) return;
       const r = current();
       if (r) kept.delete(r.key);

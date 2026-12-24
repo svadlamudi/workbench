@@ -971,7 +971,6 @@
     // least is the lead that leaves the chip CLEAR after the left group (the line's own gap counts)
     const least = Math.max(0, chiputil.CLEAR - (parseFloat(getComputedStyle(line1).columnGap) || 0));
     right.style.setProperty('--wh-lead', least + 'px');
-    const tools = tsep ? right.getBoundingClientRect().right - tsep.getBoundingClientRect().left + parseFloat(getComputedStyle(tsep).marginRight || 0) : 0;
     if (cd) cd.classList.remove('cd-gone');
     if (cw) cw.classList.remove('cw-gone');
     const seg = sc.querySelector('.cseg'), act = chip.action, back = line1.querySelector(':scope > .tab-back');
@@ -982,6 +981,9 @@
     line1.removeAttribute('title');
     if (title) title.classList.remove('wh-gone');
     if (seg && act && seg.dataset.short) { seg.textContent = act.label; seg.title = seg.dataset.tipWas || ''; delete seg.dataset.short; delete seg.dataset.tipWas; }
+    // the tools are measured unfolded (a fit at a phone's width folds them into ⋯, and the next fit, wider,
+    // measured them folded: its chip's room an icon short, its detail dropped until a later fit, W118a)
+    const tools = tsep ? right.getBoundingClientRect().right - tsep.getBoundingClientRect().left + parseFloat(getComputedStyle(tsep).marginRight || 0) : 0;
     if (cd && chip.long) cd.textContent = chip.detail;
     sc.style.flexShrink = '0';
     sc.style.maxWidth = 'none';

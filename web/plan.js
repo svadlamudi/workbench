@@ -29,6 +29,7 @@
   const TEXTS_KEPT = 6;     // the plans read kept, for a plan or a workspace shown again
 
   const pane = $('#rpPlan'), strip = $('#rstrip [data-rtool="plan"]');
+  if (window.wordclip) wordclip.watch(pane); // a row's words cut where a word ends (wordclip.js)
   if (CB.pane && CB.pane.tabsFit) CB.pane.tabsFit(pane);
   const tickets = new Map(); // ticket key → {plans: null until listed, at, err, ask}: its plans as listed
   const texts = new Map();   // ticket key, plan name → {sig, markdown, tooLarge, size, err}: the plans read, the TEXTS_KEPT read last

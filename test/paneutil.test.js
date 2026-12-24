@@ -106,6 +106,8 @@ test('the media row, key and value, the fold line and the back line', () => {
   assert.match(mr, /^<div class="pa-mr x sel" role="button" tabindex="-1" data-name="a\.png"><span class="th one"><i><\/i><\/span>/);
   assert.match(mr, /<span>invoices overview<\/span><span class="pa-cmt"><svg.*<\/svg>2<\/span><\/span><span class="l2"><span>After<\/span><\/span><\/span><\/div>$/);
   assert.strictEqual(u.kv('Ran', '2d ago', { mono: true }), '<div class="pa-kv"><span class="k">Ran</span><span class="v mono">2d ago</span></div>');
+  // W118a: clip cuts the value as wordclip.js cuts a path or an identifier
+  assert.strictEqual(u.kv('Folder', '~/ws/ACME-12', { mono: true, clip: 'path' }), '<div class="pa-kv"><span class="k">Folder</span><span class="v mono wclip wclip-path">~/ws/ACME-12</span></div>');
   assert.match(u.fold('Findings', '0', { open: true, body: 'none' }), /^<details class="tp-fold pa-fold" open><summary><svg class="pa-ic tp-ic".*<b>Findings<\/b><span class="m">0<\/span><\/summary><div class="tp-folded">none<\/div><\/details>$/);
   const crumb = u.crumb({ back: 'Captures', name: 'invoices overview', pos: '2 of 4' });
   assert.match(crumb, /<button class="bk" data-pa="back" title="Back to Captures \(Esc\)">/);

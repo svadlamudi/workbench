@@ -32,7 +32,7 @@
     const width = cs.boxSizing === 'border-box' ? f('width') - f('borderLeftWidth') - f('borderRightWidth') - f('paddingLeft') - f('paddingRight') : f('width');
     return { left: el.getBoundingClientRect().left + f('borderLeftWidth') + f('paddingLeft'), width };
   };
-  function best(el) {
+  function best(el, after = AFTER) {
     const keep = el.style.paddingRight;
     el.style.paddingRight = '';
     const cs = getComputedStyle(el), room = inner(el).width;
@@ -46,10 +46,11 @@
     let got = null;
     for (let i = 1; i < text.length; i++) {
       const a = text[i - 1], b = text[i];
-      if (SPACE.test(a) || !(SPACE.test(b) || (AFTER.test(a) && !SPACE.test(b)))) continue;
+      if (SPACE.test(a) || !(SPACE.test(b) || (after.test(a) && !SPACE.test(b)))) continue;
       let e = i;
-      while (e > 1 && TRAIL.test(text[e - 1]) && !SPACE.test(text[e - 2])) e--;
-      if (!TRAIL.test(text[e - 1]) && right(e) + dots + 0.25 <= room) got = `${text.slice(0, e)}…`;
+      // an identifier's (W118a) separators stay: "e7-web.example.…"
+      while (after === AFTER && e > 1 && TRAIL.test(text[e - 1]) && !SPACE.test(text[e - 2])) e--;
+      if ((after !== AFTER || !TRAIL.test(text[e - 1])) && right(e) + dots + 0.25 <= room) got = `${text.slice(0, e)}…`;
     }
     el.style.paddingRight = keep;
     return over ? got : null;
@@ -287,6 +288,44 @@
         [narrow, row.dataset.wclip || '', +(first - words).toFixed(2), Math.abs(row.getBoundingClientRect().width - words) < 0.02, loops], [mark, '', 0, true, []]);
       flex.remove();
       plainFlex.remove();
+    }
+
+    // ---- W118a: identifiers (wclip-id) cut where a token ends, after . / - + _ : @, and paths (wclip-path)
+    // keep their end and give up their middle, at every width
+    {
+      const IDS = ['e7-web.example.test', 'https://e7-web.example.test/invoices/export?month=2026-11', '4c1d9e2 + uncommitted', 'me/ACME-12-token-cache', 'deploy@e7:api_v2.1'];
+      const PATHS = ['~/.local/state/workbench-redesign/qa/o-home/workbench', '/home/me/ws/ACME-12-stack/G10'];
+      const box = document.createElement('div');
+      box.innerHTML = IDS.map(t => `<div class="row wclip wclip-id">${t}</div>`).join('') + PATHS.map(t => `<div class="row wclip wclip-path">${t}</div>`).join('');
+      document.body.append(box);
+      wordclip.watch(box);
+      const ids = [...box.querySelectorAll('.wclip-id')], paths = [...box.querySelectorAll('.wclip-path')];
+      const midIds = [], idsNotMost = [], pathsBad = [];
+      for (let w = 40; w <= 420; w += 7) {
+        box.style.width = `${w}px`;
+        const t0 = performance.now();
+        while (!wordclip.settled(box) && performance.now() - t0 < 3000) await sleep(10);
+        midIds.push(...WORDCUT.mid(box).map(x => `${w}px: ${x}`));
+        for (const el of ids) {
+          const shown = WORDCUT.shown(el), want = el.dataset.wclip === 'cut' ? best(el, /[./\-+_:@]/) : null;
+          if (want && shown !== want) idsNotMost.push(`${w}px: ${shown} for ${want}`);
+        }
+        for (const [i, el] of paths.entries()) {
+          const full = PATHS[i], last = full.split('/').pop(), shown = el.textContent, r = document.createRange();
+          r.selectNodeContents(el);
+          const fits = r.getBoundingClientRect().right <= el.getBoundingClientRect().right - parseFloat(getComputedStyle(el).paddingRight) - parseFloat(getComputedStyle(el).borderRightWidth) + 0.5;
+          const ok = shown === full ? !el.dataset.wclip : (shown.endsWith(`/${last}`) && /…\//.test(shown) && el.title === full && (fits || shown === `…/${last}`));
+          if (!ok) pathsBad.push(`${w}px: ${shown} (${el.title})`);
+        }
+      }
+      check('W118a: at every width an identifier is cut where a token ends, never inside one', midIds, []);
+      check('W118a: an identifier cut shows the most tokens that fit with "…"', idsNotMost, []);
+      check('W118a: a path too long keeps its end after "…/", fitting, whole in its title; one that fits is whole', pathsBad, []);
+      box.style.width = '600px';
+      const t0 = performance.now();
+      while (!wordclip.settled(box) && performance.now() - t0 < 3000) await sleep(10);
+      check('W118a: wide enough again, each path is whole, its title and mark gone', paths.map(el => [el.textContent, el.hasAttribute('title'), el.dataset.wclip || '']), PATHS.map(t => [t, false, '']));
+      box.remove();
     }
 
     // ---- W117b: the cost of 300 observed rows (200 one-line, 100 two-line, every one cut), a frame being 16.7ms

@@ -73,7 +73,8 @@
 
   function headHTML(ctx, m) {
     const st = U.statusOf(ctx.status, { working: !!(m && m.working) }), key = h(ctx.key);
-    const keyEl = ctx.url ? `<a class="tp-key" href="${h(ctx.url)}" target="_blank" rel="noopener noreferrer" title="Open ${key} in Jira">${key}${ic('ext', 11)}</a>` : `<span class="tp-key">${key}</span>`;
+    // the key's words in their own span, so that a head short of room gives them way (pane.js fitHead)
+    const keyEl = ctx.url ? `<a class="tp-key" href="${h(ctx.url)}" target="_blank" rel="noopener noreferrer" title="Open ${key} in Jira"><span class="pa-keyt">${key}</span>${ic('ext', 11)}</a>` : `<span class="tp-key"><span class="pa-keyt">${key}</span></span>`;
     return `${keyEl}<span class="tp-chip" title="${ctx.noTicket ? 'A local item: its brief stands in for a Jira issue' : 'A Jira issue'}">${U.sourceOf(ctx.noTicket)}</span>` +
       `<span class="tp-status" data-tone="${st.tone}" title="${h(st.tip)}">${h(st.word)}</span>` +
       `<h2 class="tp-title" title="${h(ctx.title)}">${h(ctx.title)}</h2><span class="tp-sp"></span>${ctx.loading ? '<span class="ld-spin" title="Loading"></span>' : ''}` +

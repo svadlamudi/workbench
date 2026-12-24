@@ -188,7 +188,8 @@ const paneutil = (() => {
       + `<span class="tt"><span class="l1"><span>${esc(name)}</span>${cmt(comments)}</span><span class="l2">${meta}</span></span></div>`;
   }
 
-  const kv = (k, v, { mono = false, action = '' } = {}) => `<div class="pa-kv"><span class="k">${esc(k)}</span><span class="v${mono ? ' mono' : ''}">${v}</span>${action ? `<span class="a">${action}</span>` : ''}</div>`;
+  // clip 'id' or 'path' cuts the value as wordclip.js cuts an identifier or a path (W118a)
+  const kv = (k, v, { mono = false, action = '', clip = '' } = {}) => `<div class="pa-kv"><span class="k">${esc(k)}</span><span class="v${mono ? ' mono' : ''}${clip ? ` wclip wclip-${clip}` : ''}">${v}</span>${action ? `<span class="a">${action}</span>` : ''}</div>`;
   // fold is the fold line (28): the chevron only folds (closed ›, open ⌄), a bold name, a dim summary.
   const fold = (label, meta = '', { open = false, body = '', id = '', tip = '' } = {}) => `<details class="tp-fold pa-fold"${attrs({ open, 'data-fold': id || null })}><summary${tip ? ` title="${esc(tip)}"` : ''}>${ic('chevr', 13, 'tp-ic')}<b>${esc(label)}</b><span class="m">${meta}</span></summary><div class="tp-folded">${body}</div></details>`;
   const btn = (label, { key = '', quiet = false, icon = '', act = '', data = {}, tip = '', disabled = false } = {}) => {

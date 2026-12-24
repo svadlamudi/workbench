@@ -33,6 +33,7 @@
   const CREDS_FRESH = 60000; // ms the logins read stay fresh
 
   const pane = $('#rpEnv'), strip = $('#rstrip [data-rtool="env"]');
+  if (window.wordclip) wordclip.watch(pane); // a row's words cut where a word ends (wordclip.js)
   const reads = new Map(); // workspace → {data, err, at, ask}
   const creds = new Map(); // `${workspace}#${env}` → {data, err, at, ask}; data.logins hold the passwords, never drawn but revealed
   const revealed = new Set(); // `${workspace}#${env}#${i}`: the logins whose password shows
@@ -231,7 +232,7 @@
   // addrVal is a login's address: one line, cut in its middle where the row is short (fitAddrs), all
   // of it in the tooltip and to a screen reader; the button copies all of it.
   const addrVal = user => `<button class="ev-val en-val ev-user" data-pa="copy-user" title="${h(user)} · Copy the user" aria-label="Copy the user ${h(user)}"><span class="ev-v en-addr" data-addr="${h(user)}">${h(user)}</span><span class="ev-cp">${ICON.copy}${ICON.check}</span></button>`;
-  const monoV = (text, title) => `<span class="en-v" title="${h(title || text)}">${text}</span>`;
+  const monoV = (text, title) => `<span class="en-v wclip wclip-id" title="${h(title || text)}">${text}</span>`;
   const sec = (id, label, n, rows) => `<section class="en-sec" data-sec="${id}">${P.sectionHead(label, n)}${rows}</section>`;
 
   function linksHTML(c) {
@@ -270,7 +271,7 @@
   function deployedHTML(c) {
     if (!c.deployed.length) return '';
     return sec('deployed', 'Deployed', c.deployed.length, c.deployed.map((d, j) => kvRow('dep', j, d.app,
-      `<span class="en-v${d.here ? '' : ' gone'}" title="${h([d.commit, d.ref].filter(Boolean).join(' · '))}">${h([d.commit, d.ref].filter(Boolean).join(' · '))}</span>`,
+      `<span class="en-v wclip wclip-id${d.here ? '' : ' gone'}" title="${h([d.commit, d.ref].filter(Boolean).join(' · '))}">${h([d.commit, d.ref].filter(Boolean).join(' · '))}</span>`,
       { mono: true, action: d.at ? P.age(P.when(d.at), { tip: P.whenTip(d.at) }) : '' })).join(''));
   }
 
@@ -281,9 +282,9 @@
   function foldsHTML(c, cols = false) {
     const parts = U.cardSections(c.fields, c.commands);
     const sub = (s, top) => (s.title === top ? '' : P.sectionHead(s.title, s.rows.length));
-    const fields = parts.fields.map(s => sub(s, 'Details') + s.rows.map(r => kvRow('field', r.j, r.label, `<span class="en-v" title="${h(r.value)}">${affixed(r)}</span>`,
+    const fields = parts.fields.map(s => sub(s, 'Details') + s.rows.map(r => kvRow('field', r.j, r.label, `<span class="en-v wclip wclip-id" title="${h(r.value)}">${affixed(r)}</span>`,
       { mono: true, action: (r.cmds || []).map(m => termBtn(m.j, m.label, m.cmd)).join('') })).join('')).join('');
-    const cmds = parts.commands.map(s => sub(s, 'Commands') + s.rows.map(r => kvRow('cmd', r.j, r.label, `<span class="en-v" title="${h(r.cmd)}">${affixed(r)}</span>`, { mono: true, action: termBtn(r.j, '', r.cmd) })).join('')).join('');
+    const cmds = parts.commands.map(s => sub(s, 'Commands') + s.rows.map(r => kvRow('cmd', r.j, r.label, `<span class="en-v wclip wclip-id" title="${h(r.cmd)}">${affixed(r)}</span>`, { mono: true, action: termBtn(r.j, '', r.cmd) })).join('')).join('');
     return (fields ? P.fold('Details', h(U.foldSummary(parts.fields)), { open: cols || unfolded.has('Details'), body: fields, id: 'Details' }) : '')
       + (cmds ? P.fold('Commands', h(U.foldSummary(parts.commands)), { open: cols || unfolded.has('Commands'), body: cmds, id: 'Commands' }) : '');
   }

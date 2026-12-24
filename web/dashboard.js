@@ -1192,7 +1192,7 @@
     const stepNote = step ? `<span class="bc-status bc-step" title="${h(step.tip)}">${h(step.word)}</span>` : '';
     return `<article class="${cls.join(' ')} dock" data-id="t:${h(t.key)}" tabindex="0" draggable="${t.status && t.status !== 'starting' && !onItsWay(t.key) ? 'true' : 'false'}">${moreButton('t:' + t.key)}` +
       `<div class="bc-title wclip" data-act="details" data-key="${h(t.key)}" title="${h(title)}">${h(title)}</div>${parentRow(t)}${cleanupLine(t)}` +
-      `<div class="bc-foot"><span class="bc-id">${kindIcon(t)}<span class="bc-key${dashutil.isNoTicket(t) ? ' bc-nt' : ''}" title="${h(keyTip(t))}">${h(t.key)}</span>${move ? '<span class="ld-spin"></span>' : ''}${note}${stepNote}` +
+      `<div class="bc-foot"><span class="bc-id">${kindIcon(t)}<span class="bc-key${dashutil.isNoTicket(t) ? ' bc-nt wclip' : ''}" title="${h(keyTip(t))}">${h(t.key)}</span>${move ? '<span class="ld-spin"></span>' : ''}${note}${stepNote}` +
       `${time(t.lastActivity, 'rel', 'Last activity')}</span></div>${dockOf(t, prs, state)}</article>`;
   }
 
@@ -1501,7 +1501,7 @@
     const placed = dashutil.placeTip(place, mark && mark.at ? when(mark.at) : '');
     const gone = place === dashutil.SESSION_HIDDEN ? `<span class="bc-status" title="${h(placed)}">dismissed</span>` : '';
     return `<article class="${cls.join(' ')}" data-id="${h(id)}" tabindex="0" draggable="${boardOn() && !moving}" title="${h([sessionTip(s), placed].filter(Boolean).join('\n'))}">${moreButton(id)}` +
-      `<div class="bc-title wclip" title="${h(title)}">${h(title)}</div><div class="bc-meta">${h(meta)}</div>` +
+      `<div class="bc-title wclip" title="${h(title)}">${h(title)}</div><div class="bc-meta wclip">${h(meta)}</div>` +
       `<div class="bc-state"><span class="cb-dot" data-state="${h(st)}"></span>${name ? `<span class="bs-name">${h(name)}</span>` : ''}` +
       `<span class="bs-state" data-state="${h(st)}">${h(upFirst(dashutil.stateLabel(st)))}</span><span class="bs-detail">${h(detailOf(s, st))}</span></div>` +
       createLine(s) +

@@ -106,11 +106,13 @@
     if (!on()) { stale = true; return; }
     renderBadges();
     if (isFolded()) { stale = true; renderRail(); return; }
+    fitHead();
     if (dragging) return; // a redraw would drop what is dragged; dragend draws
     dashRow.classList.toggle('active', CB.shell.home.active());
     byBtn.textContent = `${BY[by].label} ▾`;
     byBtn.title = `Grouped by ${BY[by].name.toLowerCase()}: pick how to group the workspaces`;
     newGroupBtn.classList.toggle('hidden', by !== 'groups' || scope() === 'reviews');
+    fitHead();
     const listed = rowCards(), every = U.listedCards(CB.inventory ? CB.inventory.all() : []);
     counted = countNow();
     // the tabs count every workspace the Tree lists, its Parked and Quiet folds too, as the Map's do
@@ -225,6 +227,37 @@
     return `<div class="wn-sec loose parked${hidden ? ' hidden-sec' : ''}" data-sec="${id}">${head}<div class="wn-rows" role="group" data-mo>${rows}</div></div>`;
   }
 
+  // fitHead keeps the head's row inside the pane, whose width the user sets (down to MIN_W, or half a
+  // narrow window): while it runs past the pane's edge, Home's name goes (fit-1); while it still does,
+  // the buttons take a row of their own under Home, its name back (fit-2). Each render and each change
+  // of the pane's width measures again from none.
+  const head = $('.wn-head', el);
+  let headW = -1, headHeld = false;
+  const busyIn = () => !!head.querySelector('[aria-busy="true"], .is-busy');
+  function fitHead() {
+    if (!head.getClientRects().length) return;
+    const over = () => head.scrollWidth > head.clientWidth + 1;
+    // a busy button keeps its box (CB.busy), not its words': while one is busy the fit only folds, from
+    // the step it has, and only while the row runs past the pane (a real loss of room); nothing is
+    // given back. Once the work ends the whole fit runs (headHeld), so that a busy state alone never
+    // changes a step and nothing moves for it.
+    if (busyIn()) {
+      headHeld = true;
+      if (over() && !head.classList.contains('fit-2')) head.classList.add('fit-1');
+      if (over()) head.classList.replace('fit-1', 'fit-2');
+      return;
+    }
+    headHeld = false;
+    head.classList.remove('fit-1', 'fit-2');
+    if (!over()) return;
+    head.classList.add('fit-1');
+    if (over()) head.classList.replace('fit-1', 'fit-2');
+  }
+  // a change of the pane's width measures again. The pane is observed, not the head: a fit changes the
+  // head's height, and a change to an observed box inside its own observer's call is an observer loop
+  if (typeof ResizeObserver === 'function') new ResizeObserver(() => { const w = head.clientWidth; if (w !== headW) { headW = w; fitHead(); } }).observe(el);
+  if (typeof MutationObserver === 'function') new MutationObserver(() => { if (headHeld && !busyIn()) fitHead(); }).observe(head, { subtree: true, attributes: true, attributeFilter: ['aria-busy', 'class'] });
+
   // renderBadges puts the Needs you count on the Home row (CB.shell.home) and, on the rail, the
   // workspaces that need you.
   function renderBadges() {
@@ -238,6 +271,7 @@
     needs.textContent = you || '';
     needs.title = you ? `${you} workspace${you === 1 ? ' needs' : 's need'} you: unfold the pane` : '';
     needs.classList.toggle('hidden', !you);
+    fitHead();
   }
 
   const focusKey = n => {

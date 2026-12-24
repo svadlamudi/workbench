@@ -35,6 +35,7 @@
   const SPIN = '<span class="ld-spin"></span>';
 
   const pane = $('#rpStacks'), strip = $('#rstrip [data-rtool="stacks"]');
+  if (window.wordclip) wordclip.watch(pane); // a row's words cut where a word ends (wordclip.js)
   if (CB.pane && CB.pane.tabsFit) CB.pane.tabsFit(pane);
   const stacks = new Map();  // parent path → {data, err, at, ask}: GET /api/stacks' answer and why it failed
   const details = new Map(); // PR address → {row, at, error}: GET /api/prs' rows
@@ -411,7 +412,7 @@
   // spaceRowHTML is the ticket's own space, first on the rail.
   function spaceRowHTML(w, data, open) {
     const on = !w.group, base = (list(data.groups).flatMap(g => list(g.prs)).find(p => p && p.base && !list(data.groups).some(g => g.branch === p.base)) || {}).base || 'main';
-    const detail = P.kv('Folder', h(tilde(data.parent)), { mono: true })
+    const detail = P.kv('Folder', h(tilde(data.parent)), { mono: true, clip: 'path' })
       + `<div class="tp-btns">${on ? '' : P.btn('Show', { act: 'switch', key: '↵' })}${canBreakUp(w) ? P.btn('Break up changes…', { act: 'breakup' }) : ''}</div>`;
     return P.row({ id: SPACE_ROW, st: 'none', glyph: `<i class="pa-g sk-home" data-st="none">${ICON.home}</i>`, text: 'The ticket\'s space', ev: `<span class="sk-mono">${h(on ? `here · ${base}` : base)}</span>`,
       open, detail, cls: `sk-row${on ? ' sk-here' : ''}`, tip: tilde(data.parent) });

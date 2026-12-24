@@ -769,15 +769,19 @@ const reviewboardutil = (() => {
   const plural = (n, word) => `${n} ${n === 1 ? word : word + 's'}`;
   const cardName = c => upper(c.key) || str(c.title) || prNameOf(list(c.prs)[0] && c.prs[0].url);
   const cardsOf = a => list(a && a.cards).map((c, index) => ({ c, index })).filter(({ c }) => c && c.state !== 'gone');
-  const prsOf = a => new Set(cardsOf(a).flatMap(({ c }) => list(c.prs).map(p => normURL(p && p.url)))).size;
+  // prsOf counts an add's PRs, those of yours left out (yours, as the board leaves them off);
+  // yoursOf counts those.
+  const isYours = p => !!p && p.state === 'yours';
+  const countOf = (a, pick) => new Set(cardsOf(a).flatMap(({ c }) => list(c.prs).filter(pick).map(p => normURL(p && p.url)))).size;
+  const prsOf = a => countOf(a, p => !isYours(p)), yoursOf = a => countOf(a, isYours);
 
   // addParts are an add's cards as its dialog lists them, each landing as it ends: {index, name,
-  // title, state (reading, starting, read, started, failed), words}.
+  // title, state (reading, starting, read, started, failed, yours: a card of only your PRs), words}.
   function addParts(a) {
     return cardsOf(a).map(({ c, index }) => {
       const reading = list(c.prs).filter(p => p && p.state === 'reading').length;
       const words = c.state === 'reading' ? `Reading ${plural(reading || list(c.prs).length, 'PR')}…` : c.state === 'starting' ? 'Starting the review…'
-        : c.state === 'started' ? (c.terminal ? 'Review started, its reviewer running' : 'Review started') : c.state === 'failed' ? addError(c) : 'On the review board';
+        : c.state === 'started' ? (c.terminal ? 'Review started, its reviewer running' : 'Review started') : c.state === 'failed' ? addError(c) : c.state === 'yours' ? YOURS : 'On the review board';
       return { index, name: cardName(c), title: str(c.title), state: str(c.state), words };
     });
   }
@@ -794,8 +798,38 @@ const reviewboardutil = (() => {
     return { what, step, n: of ? parts.filter(p => !['reading', 'starting'].includes(p.state)).length : null, of };
   }
 
+  // YOURS is what Add PRs… says of a PR of yours: the board leaves it off, as shownBy does.
+  const YOURS = 'Yours · not for review';
+
+  // isYoursRow says a row GitHub answered is a PR of yours.
+  const isYoursRow = row => !!row && (!!row.mine || row.section === 'mine');
+
+  // foundCounts are what Add PRs… found in a message (groups), by the rows GitHub answered (rows,
+  // by link in lower case): its pull requests (n), the cards that will show (a card of only yours
+  // none), and the links of yours.
+  function foundCounts(groups, rows) {
+    const mine = url => isYoursRow(rows.get(String(url).toLowerCase()));
+    const urls = [...new Set(list(groups).flatMap(g => list(g.urls)))];
+    return { n: urls.length, cards: list(groups).filter(g => list(g.urls).some(url => !mine(url))).length, yours: urls.filter(mine) };
+  }
+
+  // yoursWhy is why Add PRs… adds nothing when every PR it found is yours, '' otherwise: the dialog
+  // says it whole under what it found, as addEnd says an add of only those ended.
+  function yoursWhy(groups, rows) {
+    const f = foundCounts(groups, rows);
+    return !f.n || f.yours.length < f.n ? '' : `Nothing to add: ${f.n === 1 ? 'that PR is' : 'those PRs are'} yours, not for review`;
+  }
+
+  // workspaceOf is the path of the workspace of a ticket's key among items (CB.inventory's), its
+  // review spaces left out, as Home's merge ladder finds it; '' for none.
+  function workspaceOf(items, key) {
+    const k = upper(key), it = k && list(items).find(i => i && upper(i.key) === k && i.kind !== 'review' && i.kind !== 'review-request' && i.path);
+    return it ? it.path : '';
+  }
+
   // addEnd is how an add ended, null while a step runs: kind done, failed (a card, or its Slack read,
-  // stopped), or empty (its thread named no PR); the words that say it, the reviews it started
+  // stopped), or empty (its thread named no PR); the words that say it (a PR of yours left out, as
+  // the board leaves it off), the reviews it started
   // ({index, name, path, run}), what stopped ({index (null for the Slack read), name, text}), and its
   // key, which a retry (tries) renews, so that each end it comes to is told once, in any tab.
   function addEnd(a) {
@@ -806,11 +840,13 @@ const reviewboardutil = (() => {
       ? [{ index: null, name: 'The Slack thread', text: slackFailure({ ok: false, json: { error: sl.error, mcp: sl.mcp }, text: sl.error }) }]
       : parts.filter(({ c }) => c.state === 'failed').map(({ c, index }) => ({ index, name: cardName(c), text: addError(c) }));
     const started = parts.filter(({ c }) => c.state === 'started').map(({ c, index }) => ({ index, name: cardName(c), path: str(c.path), run: !!c.terminal }));
+    const own = yoursOf(a), left = own ? ` · ${own} of yours left out` : '';
     let text;
     if (failed.length) text = `${failed.length === 1 ? '' : `${failed.length} of ${parts.length} cards stopped. `}${failed[0].name}: ${failed[0].text}`;
-    else if (!a.start) text = `Added ${plural(prsOf(a), 'PR')} to the review board`;
-    else if (started.length === 1) text = `Started ${started[0].name}'s review${started[0].run ? ', its reviewer running' : ''}`;
-    else text = `Started ${plural(started.length, 'review')}: ${started.map(s => s.name).join(', ')}`;
+    else if (own && !prsOf(a)) text = `Nothing added: ${own === 1 ? 'that PR is' : 'those PRs are'} yours, not for review`;
+    else if (!a.start) text = `Added ${plural(prsOf(a), 'PR')} to the review board${left}`;
+    else if (started.length === 1) text = `Started ${started[0].name}'s review${started[0].run ? ', its reviewer running' : ''}${left}`;
+    else text = `Started ${plural(started.length, 'review')}: ${started.map(s => s.name).join(', ')}${left}`;
     return { key, id: a.id, kind: failed.length ? 'failed' : 'done', text, start: !!a.start, started, failed };
   }
 
@@ -852,6 +888,7 @@ const reviewboardutil = (() => {
     reviewed, pasteOf, pastesOf, pastedOf, addPaste, unpaste, prunePasted, pasteMark, slackLinkOf,
     MERGED_REFUSAL, dropRule, place, unplace, placedOf, placedLane, prunePlaced, startRequest, startError, slackFailure, prFacts, ntKeyOf,
     addRows, addStubs, addOf, addSlacks, addFolds, addHolding, addRuns, addParts, addLine, addEnd, addError, addAsk, prNameOf,
+    YOURS, isYoursRow, foundCounts, yoursWhy, workspaceOf,
     doneWhy, cleanupCandidates, cleanupLabel, CLEANUP_WHAT, CLEANUP_GOES, CLEANUP_KEEPS, cleanupWhy, cleanupPlan, cleanupOutcome, CLEANUP_LOST, cleanupSummary,
   };
 })();
