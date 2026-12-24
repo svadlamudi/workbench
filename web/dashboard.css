@@ -280,6 +280,10 @@ button.dk-st:focus-visible { outline: 1px solid var(--accent); outline-offset: 1
 /* a title wraps to two lines, then ends in an ellipsis, the whole of it in its tooltip (Z5-14) */
 .bc-title { padding-right: 16px; color: var(--text); font-size: var(--fs-base, 13px); line-height: 1.45; overflow-wrap: anywhere; display: -webkit-box; -webkit-line-clamp: 2; -webkit-box-orient: vertical; overflow: hidden; }
 .bc-meta { margin-top: -4px; color: var(--text-dim); font-size: var(--fs-xs, 11.5px); white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+/* a session card's: its program, then its folder, which keeps its end (wclip-path, W119e) */
+.bc-meta:has(> .bc-mp) { display: flex; }
+.bc-meta > .bc-mh { flex: none; white-space: pre; }
+.bc-meta > .bc-mp { min-width: 0; overflow: hidden; text-overflow: ellipsis; }
 /* Actions, on hover in the corner */
 .bc-more { position: absolute; top: 5px; right: 5px; z-index: 1; width: var(--h-ctl, 24px); height: var(--h-ctl, 24px); border-radius: 4px; display: grid; place-items: center; background: var(--card-hover); color: var(--text-dim); opacity: 0; }
 .bcard:hover .bc-more, .bcard:focus-within .bc-more, .bc-more:focus-visible { opacity: 1; }

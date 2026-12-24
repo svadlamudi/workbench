@@ -491,6 +491,18 @@
     check('r14 read: a row per pull request, repo#n and title over its author, state, size (+/−) and CI, each ticked; the reading section gone',
       [foundRows(), qa('.modal.rb-paste .rb-found').map(r => [r.querySelector('.rb-fs').dataset.state, r.querySelector('.rb-fci').dataset.tone]), !!gd.querySelector('[data-k="reading"]:not(.mo-ghost)')],
       [[['api#90 Migrate the ledger', 'dana · draft · +120 −4 · CI failing', true], ['web#91 Show the ledger', 'erin · merged · +8 −2 · CI passing', true]], [['draft', 'bad'], ['merged', 'ok']], false]);
+    { // W119c: a found PR's title and its facts too long for the row are cut where a word ends, at the
+      // dialog's width in a 1440px window and at a 412px phone's (396px, the dialog edge to edge)
+      const row = gd.querySelector(`.rb-found[data-url="${API90}"]`), t = row.querySelector('.rb-f1 .wm-t'), f2 = row.querySelector('.rb-f2');
+      const TITLE = 'PROJ-9: Remind customers of overdue invoices by email once a week until they pay', widthWas = gd.style.width, at = {};
+      for (const [name, w] of [['1440', ''], ['412', '396px']]) {
+        gd.style.width = w;
+        at[name] = [await WORDCUT.fill(gd, t, TITLE), await WORDCUT.fill(gd, f2, 'PROJ-9 · dana-the-reviewer · draft · +1200 −400 · CI failing on the ledger migration tests')];
+      }
+      gd.style.width = widthWas;
+      check('W119c: in Add PRs, a found PR\'s title and its facts too long for the row are cut where a word ends ("PROJ-9: Remind customers of overdue…", not "…overdue i…"), at 1440 and at 412',
+        at, { 1440: [{ wclip: true, mid: [], cut: true }, { wclip: true, mid: [], cut: true }], 412: [{ wclip: true, mid: [], cut: true }, { wclip: true, mid: [], cut: true }] });
+    }
     check('r14 the guidance for the reviewer shows with Run the reviewer: empty, one line high, saying what it is for', [guide.closest('.rb-rl').classList.contains('hidden'), guide.value, guide.placeholder,
       Math.round(guide.getBoundingClientRect().height) <= 34, guide.getAttribute('aria-label')],
       [false, '', 'Optional guidance for the reviewer, e.g. focus on the migration', true, 'Guidance for the reviewer, optional']);

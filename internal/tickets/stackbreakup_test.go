@@ -39,6 +39,7 @@ type breakupEnv struct {
 func newBreakupEnv(t *testing.T) *breakupEnv {
 	t.Helper()
 	e := &breakupEnv{TicketEnv: jira.NewTicketEnv(t)}
+	endsOf(e.Srv) // hears every job's end from the first
 	e.space, e.stack = filepath.Join(e.Spaces, "ACME-12"), filepath.Join(e.Spaces, "ACME-12-stack")
 	for _, repo := range []string{"api", "web"} {
 		testkit.Git(t, filepath.Join(e.Src, repo), "worktree", "add", "-q", "-b", "me/ACME-12", filepath.Join(e.space, repo))

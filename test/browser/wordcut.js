@@ -3,8 +3,9 @@
 // draws text-overflow: ellipsis, and a line clamp's on its last line, after the last letter whose
 // right edge leaves room for the "…";
 // WORDCUT.shown(el) is what an element so cut shows (its words up to there, and "…"), '' for one not
-// cut, and WORDCUT.mid(root) lists what root and each element under it, cut inside a word, shows. A cut after
-// a space, a hyphen or a slash, or before the punctuation ending a word, ends a word; a first word
+// cut or gone (W119f), and WORDCUT.mid(root) lists what root and each element under it, cut inside a word or with a
+// space or a word's punctuation left before its "…" (W119e), shows. A cut before a space, after a
+// hyphen or a slash, or before the punctuation ending a word, ends a word; a first word
 // wider than its box, with no end to cut at, is not counted. WORDCUT.fill(root, el, words) reads how a
 // name or title cuts words too long for it, its own put back.
 (() => {
@@ -22,10 +23,11 @@
     DOTS.set(font, w);
     return w;
   }
-  const SPACE = /\s/, AFTER = /[-/]/, ID_AFTER = /[./\-+_:@]/, TRAIL = /[,;:·]/;
+  const SPACE = /\s/, AFTER = /[-/]/, ID_AFTER = /[./\-+_:@]/, TRAIL = /[,;:·.!?]/;
   function shown(el) {
     const cs = getComputedStyle(el), lines = parseInt(cs.webkitLineClamp, 10) || 0;
-    if (!el.getClientRects().length) return '';
+    // a row that gave way (wordclip's data-wclip="gone", W119d) draws nothing, so shows no cut
+    if (!el.getClientRects().length || el.dataset.wclip === 'gone') return '';
     // a line overflows by a fraction of a pixel as surely as by one: scrollWidth, rounded, misses it
     if (lines ? el.scrollHeight <= el.clientHeight + 0.5 : cs.textOverflow !== 'ellipsis') return '';
     // the content box unrounded, from the computed width (clientWidth rounds, and a box whose words fit
@@ -53,6 +55,8 @@
       text += n.data;
     }
     if (!lines && (!text || range.getBoundingClientRect().right <= right + 0.01)) return '';
+    // a clamp's last line wraps at a space, which hangs past its end, not drawn: its "…" follows the word
+    while (lines && cut > from && SPACE.test(text[cut - 1])) cut--;
     // a path that gave up its middle (wclip-path, W118a) and still runs past its box shows "…/" and its
     // last folder cut by CSS: that folder is its first word
     if (!lines && el.classList.contains('wclip-path') && text.startsWith('\u2026/')) from = 2;
@@ -60,9 +64,15 @@
   }
   // a first word wider than its box (or than a clamp's last line) has no end to cut at, the one cut
   // inside a word that is allowed; an identifier's (wclip-id, W118a) tokens end after . / - + _ : @ too
-  const midWord = ({ text, cut, from, id }) => cut > 0 && cut < text.length && !SPACE.test(text[cut - 1]) && !SPACE.test(text[cut]) && !(id ? ID_AFTER : AFTER).test(text[cut - 1]) && !TRAIL.test(text[cut])
+  // a cut before the punctuation ending a word (one followed by a space, or an identifier's separator)
+  // ends a word: its "…" stands in for it
+  const beforeTrail = (text, cut, id) => { let j = cut; while (j < text.length && TRAIL.test(text[j])) j++; return j > cut && (j === text.length || SPACE.test(text[j]) || (id && ID_AFTER.test(text[j - 1]))); };
+  const midWord = ({ text, cut, from, id }) => cut > 0 && cut < text.length && !SPACE.test(text[cut - 1]) && !SPACE.test(text[cut]) && !(id ? ID_AFTER : AFTER).test(text[cut - 1]) && !beforeTrail(text, cut, id)
     && (id ? /[\s./\-+_:@]/ : /[\s/-]/).test(text.slice(from, cut));
-  const mid = root => [root, ...root.querySelectorAll('*')].map(shown).filter(s => s && midWord(s)).map(s => s.words);
+  // dangling is a cut that leaves a space or a word's punctuation before its "…" ("the …", "end.…",
+  // W119e): the "…" follows a word, a hyphen or slash it ends after the only mark kept
+  const dangling = ({ text, cut }) => cut > 0 && cut < text.length && (SPACE.test(text[cut - 1]) || TRAIL.test(text[cut - 1]));
+  const mid = root => [root, ...root.querySelectorAll('*')].map(shown).filter(s => s && (midWord(s) || dangling(s))).map(s => s.words);
   // fill puts words too long for it in el, a name or title under root (the root wordclip watches), waits
   // until wordclip has fitted root as it now is, reads it, and puts el's own words back: whether el
   // is fitted (class wclip), what of it is cut inside a word, and whether it is cut at all

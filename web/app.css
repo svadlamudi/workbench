@@ -286,6 +286,7 @@ kbd { font: var(--fs-sm, 12px) var(--ui-font); color: var(--text-dim); }
 .panel-head { height: 38px; display: flex; align-items: center; justify-content: space-between; padding: 0 6px 0 8px; flex: none; }
 .proj-btn { display: flex; align-items: center; gap: 6px; font-weight: 600; height: var(--h-row-lg, 26px); padding: 0 6px; border-radius: 4px; max-width: 75%; }
 #projBtnName { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; } /* by id: a busy spinner (busy.js) goes first */
+#projBtnName.pb-gone { display: none; } /* no whole word of it fits (app.js fitSideHead): the button's name and tooltip keep it */
 .proj-btn:hover { background: var(--hover); }
 .panel-actions { display: flex; gap: 2px; }
 .icon-btn { width: 24px; height: 24px; border-radius: 4px; display: grid; place-items: center; color: var(--text-dim); }
@@ -307,10 +308,13 @@ kbd { font: var(--fs-sm, 12px) var(--ui-font); color: var(--text-dim); }
 .trow.ign .tn { color: var(--text-dimmer); }
 .trow.root .tn { font-weight: 600; }
 /* a row's name keeps its room: the branch label after it gives way first (it shrinks to nothing before the name is cut) */
-.trow .tbranch { color: var(--text-dimmer); font-size: var(--fs-sm, 12px); margin-left: 4px; overflow: hidden; text-overflow: ellipsis; min-width: 0; flex: 0 100000 auto; }
+.trow .tbranch { display: inline-flex; color: var(--text-dimmer); font-size: var(--fs-sm, 12px); margin-left: 4px; overflow: hidden; min-width: 0; flex: 0 100000 auto; }
 .trow.root .tn { flex: none; }
-.trow .tbranch::before { content: "["; }
-.trow .tbranch::after { content: "]"; }
+.trow .tbranch::before { content: "["; flex: none; }
+.trow .tbranch::after { content: "]"; flex: none; }
+/* the branch shows whole, cut where a token ends, or not at all, its brackets with it (app.js gitBadge) */
+.trow .tbranch > .tbn { min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.trow .tbranch:has(> .tbn[data-wclip="gone"]) { clip-path: inset(50%); user-select: none; }
 .trow .tdirty { width: 6px; height: 6px; border-radius: 50%; background: var(--warn); margin-left: 6px; flex: none; }
 /* the root row: the branch its repos share comes after its name and gives way to nothing (it ends in
    an ellipsis only when it alone is wider than the row); the path takes only the room left, dim, cut
@@ -799,6 +803,9 @@ kbd { font: var(--fs-sm, 12px) var(--ui-font); color: var(--text-dim); }
 /* The left slot's head floats over the sidebar view's own header row, which leaves it room */
 #app #sidebar > #lpHead { height: var(--pane-head-h); gap: 0; }
 #app #sidebar > .sview > .panel-head, #app #sidebar > #bottom > .bhead { height: var(--pane-head-h); padding-right: 92px; }
+#app #sidebar > .sview > .panel-head.ph-two { height: auto; min-height: var(--pane-head-h); flex-wrap: wrap; align-content: flex-start; row-gap: 2px; padding-block: 3px 4px; }
+#app #sidebar > .sview > .panel-head.ph-two > .proj-btn { max-width: 100%; }
+#app #sidebar > .sview > .panel-head.ph-two > .panel-actions { flex-basis: 100%; }
 #app #sidebar > #bottom #bClose { display: none; } /* the head's minimize (and Esc) closes Find */
 /* A pane docked on the left gets the head every slot has, with its tabs */
 #app #sidebar.left-docked > #lpHead { position: static; padding: 0 4px 0 10px; gap: 4px; background: var(--toolwin-bg); border-bottom: 1px solid var(--divider); }

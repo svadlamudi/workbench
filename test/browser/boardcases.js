@@ -1292,7 +1292,7 @@
     DASHBOARD.todo.issues.push({ key: 'SBX-27', summary: 'Drag me to see why', type: 'Story', status: 'To Do', category: 'new', mine: true });
     Object.assign(DASHBOARD.tickets.find(t => t.key === 'SBX-16'), { repos: [{ name: 'api', branch: 'me/SBX-16', pr: { url: 'https://github.example.test/o/api/pull/16', number: 16, state: 'OPEN' } }] });
     DASHBOARD.sessionBoard = {};
-    DASHBOARD.sessions.push({ id: 'adhoc-1', agent: 'claude', state: 'idle', detail: 'your turn', since: ago(5), lastActive: ago(5) });
+    DASHBOARD.sessions.push({ id: 'adhoc-1', agent: 'claude', state: 'idle', detail: 'your turn', since: ago(5), lastActive: ago(5), cwd: '/Users/me/scratch' });
     width(2560); resized();
     CB.dash.refresh();
     const ids = ['j:SBX-27', 't:SBX-12', 't:SBX-16', 's:adhoc-1'];
@@ -1304,8 +1304,21 @@
     const adhoc = $('#host .bcard[data-id="s:adhoc-1"]'), adhocDot = $('.bc-state .cb-dot', adhoc), adhocWord = $('.bc-state .bs-state', adhoc);
     check('polish1 C3: a session card at its turn: the dot filled orange, no ring, and the words Your turn',
       [adhocDot.dataset.state, getComputedStyle(adhocDot).backgroundColor === you, getComputedStyle(adhocDot).boxShadow, adhocWord.textContent], ['turn', true, 'none', 'Your turn']);
-    check('W118a: a session card\'s meta too long for it (its agent and folder) is cut where a word ends ("~/.local/…", not "~/.local/stat…")',
-      await WORDCUT.fill($('#dash'), $('.bc-meta', adhoc), 'claude · ~/.local/state/workbench-redesign/qa/o-home/w117-n412d/workbench/spaces/nt-make-the-csv-export-page'), { wclip: true, mid: [], cut: true });
+    { // W119e: a session card's meta keeps its folder's end: its program whole, then the path giving up its
+      // middle ("claude · ~/…/spaces/nt-make-the-csv-export-page", not "claude · ~/.local/…"), whole in its title
+      const meta = $('.bc-meta', adhoc), path = $('.bc-mp', meta), was = path && path.textContent;
+      const LONG = '~/.local/state/workbench-redesign/qa/o-home/w117-n412d/workbench/spaces/nt-make-the-csv-export-page';
+      let got = 'no path in the meta';
+      if (path) {
+        path.textContent = LONG;
+        const t0 = performance.now();
+        while (!wordclip.settled($('#dash')) && performance.now() - t0 < 4000) await sleep(20);
+        got = [/^claude · (~\/)?…\/(.+\/)?nt-make-the-csv-export-page$/.test(meta.textContent), path.title, path.getBoundingClientRect().right <= meta.getBoundingClientRect().right + 0.5, path.dataset.wclip || ''];
+        path.textContent = was;
+      }
+      check('W119e: a session card\'s meta keeps its folder\'s end: its program, then the path giving up its middle ("claude · ~/…/spaces/nt-make-the-csv-export-page"), whole in its title',
+        got, [true, LONG, true, 'path']);
+    }
     const markOf = c => (c.classList.contains('drop-ok') ? 'ok' : c.classList.contains('drop-refused') ? 'refused' : c.classList.contains('drop-no') ? 'no' : '');
     const left = () => [document.querySelectorAll('#host .drop-ok, #host .drop-refused, #host .drop-no, #host .drop-over').length, document.querySelectorAll('#host [data-drop]').length,
       document.querySelectorAll('#host .lane-head[data-drop-title]').length];

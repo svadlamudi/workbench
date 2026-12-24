@@ -87,9 +87,13 @@ body.eg-resizing-v, body.eg-resizing-v * { cursor: row-resize !important; user-s
 .eg-bin-state p { margin: 0; }
 .eg-bin-why { color: var(--text-dimmer); font-size: var(--fs-sm, 12px); }
 .eg-bin-btns { display: flex; gap: 8px; margin-top: 10px; }
-.eg-empty { position: absolute; inset: 0; z-index: 2; display: grid; place-items: center; color: var(--text-dim); background: var(--bg); }
-.eg-empty-inner { display: grid; gap: 10px; }
-.eg-empty-inner div { display: flex; gap: 24px; justify-content: space-between; min-width: 280px; }
+/* The empty editor's list wraps inside its pane, a line breaking between words, and is not shown
+   where its longest word may have no room (under 88px inside its padding, a pane under 112px; its words
+   fit down to 68px): never a word cut by the pane's edge */
+.eg-empty { position: absolute; inset: 0; z-index: 2; display: grid; place-items: center; padding: 0 12px; color: var(--text-dim); background: var(--bg); container-type: inline-size; }
+.eg-empty-inner { display: grid; gap: 10px; max-width: 100%; }
+.eg-empty-inner div { display: flex; flex-wrap: wrap; column-gap: 24px; row-gap: 2px; justify-content: space-between; min-width: min(280px, 100%); }
+@container (width < 88px) { .eg-empty-inner { display: none; } }
 .eg-empty-inner kbd { color: var(--text-strong); }
 .eg-split .eg-empty-inner { display: none; }
 

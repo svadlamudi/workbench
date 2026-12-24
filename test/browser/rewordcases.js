@@ -246,6 +246,31 @@
     check('it lists the agents\' drafts, ticked, In my voice picked', [words($('.dc-title', m)), $$('.rw-row input', m).map(i => [i.value, i.checked]), $('input[name="rwPreset"]:checked', m).value, words($('[data-rw="go"]', m))],
       ['2 drafts by reviewer', [['r1', true], ['r2', true]], 'voice', 'Reword 2']);
     check('the keyboard on the preset picked', document.activeElement && document.activeElement.value, 'voice');
+    { // W119f: a draft's file:line too long for its row keeps its file's name and line and gives up its folders
+      // ("…/board/reviewadd.go:41", not "internal/asks…"), whole in its tooltip, at the dialog's width in a
+      // 1440px window and at a 412px phone's (396px, the dialog edge to edge); its file put back, it is whole.
+      // The draft's own file is changed, as the dialog draws its rows again when a reword's job moves
+      const c = CB.reviews.state(WS).comments.find(x => x.id === 'r1'), file = c.file, widthWas = m.style.width, form = $('.form', m);
+      const fname = () => { const i = $('.rw-row input[value="r1"]', m); return i && i.closest('.rw-row').querySelector('.rs-fname'); };
+      const text = fname().textContent, line = text.slice(file.length);
+      const LONG = 'internal/askspace/reviewadd/handlers/deep/nested/package/for/the/review/board/reviewadd.go';
+      const look = async (w, put) => {
+        m.style.width = w;
+        if (put != null) { c.file = put; CB.emit('reword', { workspace: WS }); }
+        await until(() => !!fname() && wordclip.settled(m), 4000, 'the draft\'s file:line fitted');
+        const el = fname(), r = document.createRange();
+        r.selectNodeContents(el);
+        const shown = el.textContent;
+        return [el.getBoundingClientRect().right <= form.getBoundingClientRect().right + 0.5, shown.length < (LONG + line).length && /^(internal\/)?…\/(.+\/)?reviewadd\.go:/.test(shown) && shown.endsWith(line),
+          el.title, r.getBoundingClientRect().right <= el.getBoundingClientRect().right + 0.5, el.dataset.wclip || '', WORDCUT.mid(el)];
+      };
+      const at = { 1440: await look('', LONG) };
+      at[412] = await look('396px', null);
+      const back = await look('', file);
+      m.style.width = widthWas;
+      check('W119f: a draft\'s file:line too long for its row keeps its file name and line, its folders given up, whole in its tooltip, inside the dialog at 1440 and at 412; its file put back, it is whole',
+        [at, back[2], back[4], fname().textContent === text], [{ 1440: [true, true, LONG + line, true, 'path', []], 412: [true, true, LONG + line, true, 'path', []] }, '', '', true]);
+    }
     REWORDS.push({ text: 'This retries with no cap.' }, { text: 'Name it `retryAll`.' });
     const before = rewordCalls().length;
     $('[data-rw="go"]', m).click();

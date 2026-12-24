@@ -9,7 +9,6 @@ import (
 	"os"
 	"path/filepath"
 	"slices"
-	"syscall"
 	"testing"
 	"time"
 
@@ -65,36 +64,19 @@ func NewTicketEnv(t *testing.T) *TicketEnv {
 	e.O.SrcDir = e.Src
 	// the server's own goroutines (the terminals' first Ready writes the tmux config under
 	// XDG_CACHE_HOME) end before root is removed: cleanups run last first
-	t.Cleanup(func() { e.Srv.StopFeatures(time.Now().Add(10 * time.Second)) })
+	t.Cleanup(func() { testkit.StopFeatures(t, e.Srv.StopFeatures) })
 	return e
 }
 
-// OpenGate makes the stand-in's board wait until release is called.
+// OpenGate makes the stand-in's board wait until release is called, which fails the test unless
+// board came to the gate first.
 func (e *TicketEnv) OpenGate(t *testing.T) (release func()) {
 	t.Helper()
-	if err := syscall.Mkfifo(e.gate, 0o600); err != nil {
-		t.Fatal(err)
-	}
+	h := testkit.NewHold(t, e.gate)
 	return func() {
 		t.Helper()
-		done := make(chan error, 1)
-		go func() {
-			f, err := os.OpenFile(e.gate, os.O_WRONLY, 0) // blocks until board opens it
-			if err == nil {
-				_, err = f.WriteString("go\n")
-				f.Close()
-			}
-			done <- err
-		}()
-		select {
-		case err := <-done:
-			if err != nil {
-				t.Fatal(err)
-			}
-		case <-time.After(30 * time.Second):
-			t.Fatal("board never read the gate")
-		}
-		_ = os.Remove(e.gate)
+		h.WaitReached(t, 30*time.Second)
+		h.Let(t)
 	}
 }
 

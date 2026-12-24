@@ -495,6 +495,7 @@
     m.setAttribute('aria-labelledby', 'rbPasteHead');
     m.innerHTML = `<div class="form"><h2 id="rbPasteHead">Add PRs to review</h2>${html}</div>`;
     document.body.appendChild(m);
+    if (window.wordclip) wordclip.watch(m); // its rows' titles cut where a word ends (wordclip.js, W119c)
     document.getElementById('modalBack').classList.remove('hidden');
     return m;
   }
@@ -1428,8 +1429,8 @@
       const second = yours ? `<span class="rb-fyours">${h(u.YOURS)}</span>${path ? ` <i aria-hidden="true">·</i> <button type="button" class="rb-fopen" data-pa="open" data-path="${h(path)}" title="${h(`Goes to ${String((got && got.key) || p.key).toUpperCase()}'s workspace`)}">Open</button>` : ''}`
         : f ? facts(p, f) : none;
       return `<div class="rb-fw" data-k="pr:${h(url)}"><label class="wm-ck rb-found rb-read${f ? '' : ' rb-none'}${yours ? ' rb-yours' : ''}" data-url="${h(url)}"${yours ? ` title="${h(u.YOURS)}"` : ''}><input type="checkbox"${yours ? ' disabled' : off.has(url) ? '' : ' checked'}>` +
-        `<span class="wm-ckt"><span class="rb-f1">${CB.icon ? CB.icon('pr', 14) : ''}<b>${h(prName(url))}</b><span class="wm-t">${h((f && f.title) || card || 'The card takes its name')}</span></span>` +
-        `<small class="rb-f2">${second}</small></span></label></div>`;
+        `<span class="wm-ckt"><span class="rb-f1">${CB.icon ? CB.icon('pr', 14) : ''}<b>${h(prName(url))}</b><span class="wm-t wclip">${h((f && f.title) || card || 'The card takes its name')}</span></span>` +
+        `<small class="rb-f2 wclip">${second}</small></span></label></div>`;
     };
     const head = reading ? 'Reading the pull requests…' : `Found<span class="wm-r">${n} pull request${n === 1 ? '' : 's'} · ${cards} card${cards === 1 ? '' : 's'}</span>`;
     return `<div class="rb-rl" data-k="found"${wait ? ` data-wait="${wait}"` : ''}${reading ? ' aria-busy="true"' : ''}><div class="wm-lbl">${head}</div>` +

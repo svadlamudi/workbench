@@ -74,7 +74,7 @@ func NewReviewEnv(t *testing.T) *ReviewEnv {
 	e.Srv.Projects["proj"] = serverpkg.NewProject(&configpkg.ProjectConfig{ID: "proj", Name: "proj", Path: e.Proj}, e.Srv)
 	e.Mux = http.NewServeMux()
 	e.Srv.Routes(e.Mux, http.NotFoundHandler())
-	t.Cleanup(func() { e.Srv.StopFeatures(time.Now().Add(10 * time.Second)) })
+	t.Cleanup(func() { testkit.StopFeatures(t, e.Srv.StopFeatures) })
 	if tickettool.TicketToolOf(e.Srv) == nil {
 		github.RegisterLowTickets(e.Srv, e.Mux)
 	}

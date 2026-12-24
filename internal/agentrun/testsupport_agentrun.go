@@ -76,3 +76,16 @@ func (f *FakeAgentHost) Clock() time.Time { return time.Now() }
 func (f *FakeAgentHost) BaseEnv() []string { return f.Env }
 
 func (f *FakeAgentHost) Launcher() []string { return f.launch }
+
+// StandInJob is a running job of id, kind and project that no program runs, with the context its
+// run would have: cancelling the job cancels the context and ends the job, as a real job's run
+// emits done once cancelled, so that StopJobs returns at once rather than at its deadline.
+func StandInJob(id, kind, project string) (*WalkJob, context.Context) {
+	ctx, cancel := context.WithCancel(context.Background())
+	j := &WalkJob{ID: id, Kind: kind, Project: project, Changed: make(chan struct{})}
+	j.Cancel = func() {
+		cancel()
+		j.Emit(WalkEvent{Type: "done"})
+	}
+	return j, ctx
+}

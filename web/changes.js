@@ -1324,6 +1324,7 @@
       <div class="row-btns"><button class="btn cancel">Cancel</button><button class="btn alt hidden"></button><button class="btn primary ok">Send round</button></div></div>`;
     document.body.appendChild(m);
     back.classList.remove('hidden');
+    if (window.wordclip) wordclip.watch(m); // a picked file's path keeps its name, its middle given up (wordclip.js, W119e)
     const [title, summary, scopeEl, kindsEl, codeEl, scopesEl, filesEl, updateEl, urowsEl, planEl, out, ok, alt, cancel] =
       ['.dc-title', '.rs-summary', '.rs-scope', '.rs-kinds', '.rs-code', '.rs-scopes', '.rs-files', '.rs-update', '.rs-urows', '.rs-plan', '.rs-out', '.ok', '.alt', '.cancel'].map(s => $(s, m));
     CB.attach?.textarea(summary, { kind: 'summary' });
@@ -1422,7 +1423,7 @@
       scopesEl.innerHTML = [scopeRadio(R.COVERS_ALL, under() ? 'All code' : 'Everything', counted(under() ? choices.kinds.code : choices.all)),
         ...(gs.length ? [...choices.repos.filter(r => approve || anyOpen || r.open || (choice.code === R.COVERS_REPO && choice.repo === r.repo)).map(r => scopeRadio(repoValue(r.repo), repoLabel(r.repo), counted(r))), scopeRadio(R.COVERS_FILES, 'Picked files', '')] : [])].join('');
       filesEl.innerHTML = choices.files.map(g => `<div class="rs-frepo">${esc(repoLabel(g.repo))}</div>` + g.files.map(f =>
-        `<label class="rs-f"><input type="checkbox" value="${esc(f.rel)}"${choice.files.has(f.rel) ? ' checked' : ''}><span class="rs-fname">${esc(wbutil.inRepo(f.rel, g.repo))}</span>`
+        `<label class="rs-f"><input type="checkbox" value="${esc(f.rel)}"${choice.files.has(f.rel) ? ' checked' : ''}><span class="rs-fname wclip wclip-path">${esc(wbutil.inRepo(f.rel, g.repo))}</span>`
         + (f.open ? `<span class="rs-n">${esc(R.planText(f))}</span>` : '') + (f.reviewed ? '<span class="rs-ok" title="All its changes are marked reviewed">✓</span>' : '') + '</label>').join('')).join('');
       for (const r of scopesEl.querySelectorAll('input')) r.checked = r.value === (choice.code === R.COVERS_REPO ? repoValue(choice.repo) : choice.code);
       filesEl.classList.toggle('hidden', choice.code !== R.COVERS_FILES);

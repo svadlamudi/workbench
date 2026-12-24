@@ -9,12 +9,10 @@ import (
 	"fmt"
 	"net/http"
 	"net/http/httptest"
-	"os"
 	"os/exec"
 	"path/filepath"
 	"slices"
 	"strings"
-	"syscall"
 	"testing"
 	"time"
 
@@ -159,26 +157,17 @@ func TestBreakupCreateStopsBetweenGroups(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	held, gate := filepath.Join(e.Root, "held"), filepath.Join(e.Root, "gate")
-	for _, f := range []string{held, gate} {
-		if err := syscall.Mkfifo(f, 0o600); err != nil {
-			t.Fatal(err)
-		}
-	}
-	// git, as the making runs it, holds G1's worktree of api: it says so on held and waits on gate
-	textx.WriteScript(t, filepath.Join(e.Bin, "git"), "#!/bin/sh\ncase \"$*\" in *'worktree add'*'/G1/api '*) echo > HELD; read x < GATE ;; esac\nexec GIT \"$@\"\n",
-		"HELD", held, "GATE", gate, "GIT", git)
+	hold := testkit.NewHold(t, filepath.Join(e.Root, "gate"))
+	// git, as the making runs it, holds G1's worktree of api at the hold
+	textx.WriteScript(t, filepath.Join(e.Bin, "git"), "#!/bin/sh\ncase \"$*\" in *'worktree add'*'/G1/api '*) "+testkit.HoldSh("HOLD")+" ;; esac\nexec GIT \"$@\"\n",
+		"HOLD", hold.Path(), "GIT", git)
 	_, r := e.started(t, "/api/stacks/breakup", map[string]any{"ws": e.space, "mode": "stacked", "pieces": []any{piece("Cache", "api/cache.go"), piece("UI", "web/ui.js")}})
-	if _, err := os.ReadFile(held); err != nil {
-		t.Fatal(err)
-	}
+	hold.WaitReached(t, 30*time.Second)
 	if rec := testkit.Call(t, e.Mux, "POST", "/api/activity/"+r.ID+"/stop", nil); rec.Code >= 300 {
 		t.Fatalf("stop: %d %s", rec.Code, rec.Body)
 	}
 	stepped := testkit.Eventually(10*time.Second, func() bool { got, _, _ := ends.js.Get(r.ID); return got.Job.Step == "Stopping after G1…" })
-	if err := os.WriteFile(gate, []byte("go\n"), 0o600); err != nil {
-		t.Fatal(err)
-	}
+	hold.Let(t)
 	r = ends.wait(t, r.ID)
 	var ans breakupAnswer
 	_ = json.Unmarshal(r.Job.Result, &ans)
@@ -236,23 +225,14 @@ func TestBreakupCreateRefusedNamesTheMaking(t *testing.T) {
 				if err != nil {
 					t.Fatal(err)
 				}
-				held, gate := filepath.Join(e.Root, "held"), filepath.Join(e.Root, "gate")
-				for _, f := range []string{held, gate} {
-					if err := syscall.Mkfifo(f, 0o600); err != nil {
-						t.Fatal(err)
-					}
-				}
-				textx.WriteScript(t, filepath.Join(e.Bin, "git"), "#!/bin/sh\ncase \"$*\" in *'worktree add'*'/G1/api '*) echo > HELD; read x < GATE ;; esac\nexec GIT \"$@\"\n",
-					"HELD", held, "GATE", gate, "GIT", git)
+				hold := testkit.NewHold(t, filepath.Join(e.Root, "gate"))
+				textx.WriteScript(t, filepath.Join(e.Bin, "git"), "#!/bin/sh\ncase \"$*\" in *'worktree add'*'/G1/api '*) "+testkit.HoldSh("HOLD")+" ;; esac\nexec GIT \"$@\"\n",
+					"HOLD", hold.Path(), "GIT", git)
 				_, r := e.started(t, "/api/stacks/breakup", two)
-				if _, err := os.ReadFile(held); err != nil {
-					t.Fatal(err)
-				}
+				hold.WaitReached(t, 30*time.Second)
 				making = r.ID
 				goOn = func() {
-					if err := os.WriteFile(gate, []byte("go\n"), 0o600); err != nil {
-						t.Fatal(err)
-					}
+					hold.Let(t)
 					ends.wait(t, making)
 				}
 			case "claim":

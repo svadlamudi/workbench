@@ -313,7 +313,7 @@
 .rs-plan li span:first-child { flex: 1; min-width: 0; overflow: hidden; color: var(--text); font: var(--fs-sm, 12px) var(--code-font); text-overflow: ellipsis; white-space: nowrap; }
 .rs-plan .warn { color: var(--warn); }
 /* What a round covers: everything, a repo, or the files picked by repo */
-.rs-scope { display: grid; gap: 6px; }
+.rs-scope { display: grid; grid-template-columns: minmax(0, 1fr); gap: 6px; } /* its column the dialog's width, never a file name's (W119e) */
 /* a ticket's round asking for changes: the kinds of feedback it covers, each with its counts, and under
    Code its part of the code */
 .rs-kinds { display: grid; gap: 1px; }
@@ -322,7 +322,7 @@
 .rs-kname { flex: 0 0 190px; min-width: 0; }
 .rs-k .rs-n { flex: 1; min-width: 0; }
 .rv-submit .form .rs-k.off { color: var(--text-dimmer); cursor: default; }
-.rs-code { display: grid; gap: 6px; }
+.rs-code { display: grid; grid-template-columns: minmax(0, 1fr); gap: 6px; }
 .rs-code.rs-under { margin: 2px 0 6px 21px; }
 .rv-submit .form .rs-v.off { cursor: default; }
 .rv-submit .form .rs-v.off > input, .rv-submit .form .rs-v.off b { opacity: .55; }

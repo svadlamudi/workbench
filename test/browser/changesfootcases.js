@@ -236,6 +236,34 @@
       await until(() => !!dlg() && !!q('.modal.rv-submit .ok'));
       check('the foot opens Send round in place, Approve picked, the panes and the editor where they were', [!!dlg(), verdictNow(), JSON.stringify(layout()) === JSON.stringify(before), where()],
         [true, 'approve', true, { tab: '', ws: SPACE, board: false, events: [] }]);
+      { // W119e: Send round's picked files: a path too long for its row keeps its file's name and gives up its
+        // middle ("…/askspace/reviewadd.go", not "internal/asks…"), whole in its tooltip, at the dialog's
+        // width in a 1440px window and at a 412px phone's (396px, the dialog edge to edge); one that fits is whole
+        const m = dlg(), scope = () => qa('.modal.rv-submit .rs-s input').find(i => i.checked), was = scope();
+        q('.modal.rv-submit .rs-s input[value="files"]').click();
+        await until(() => !!q('.modal.rv-submit .rs-files:not(.hidden) .rs-fname'), 3000);
+        const el = q('.modal.rv-submit .rs-fname'), text = el.textContent, widthWas = m.style.width;
+        const LONG = 'internal/askspace/reviewadd/handlers/deep/nested/package/for/the/review/board/reviewadd.go';
+        const look = async (w, words) => {
+          m.style.width = w;
+          if (words != null) el.textContent = words;
+          await until(() => wordclip.settled(m), 4000, 'the picked file fitted');
+          const r = document.createRange();
+          r.selectNodeContents(el);
+          const shown = el.textContent;
+          return [el.getBoundingClientRect().right <= m.querySelector('.form').getBoundingClientRect().right + 0.5, /^(internal\/)?…\/(.+\/)?reviewadd\.go$/.test(shown) && shown.length < LONG.length, el.title, r.getBoundingClientRect().right <= el.getBoundingClientRect().right + 0.5, el.dataset.wclip || ''];
+        };
+        const at = { 1440: await look('', LONG) }, wide = el.textContent;
+        at[412] = await look('396px', null);
+        const narrow = el.textContent;
+        await look('', null);
+        const widened = [narrow !== wide, el.textContent === wide];
+        const back = await look('', text);
+        m.style.width = widthWas;
+        if (was) was.click();
+        check('W119e: Send round\'s picked file too long for its row stays inside the dialog, keeps its name and gives up its middle, whole in its tooltip, at 1440 and at 412, and at 1440 again as at first; put back, it is whole, no tooltip of ours',
+          [at, widened, back[2], back[4], el.textContent === text], [{ 1440: [true, true, LONG, true, 'path'], 412: [true, true, LONG, true, 'path'] }, [true, true], '', '', true]);
+      }
       // after it goes: the dialog closes to a toast, Show agent in it; nothing moves; the foot takes the next state
       q('.modal.rv-submit .ok').click();
       await until(() => !dlg() && /Approved/.test(words(q('#toast'))), 5000);

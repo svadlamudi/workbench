@@ -80,10 +80,10 @@ func endEnvChat(x *tickets.EndEnv, t *testing.T, key, title string, running bool
 	if err := endAgents(x).save(c); err != nil {
 		t.Fatal(err)
 	}
-	ctx, cancel := context.WithCancel(context.Background())
-	t.Cleanup(cancel)
+	j, ctx := agentrun.StandInJob("turn-"+id[len(id)-2:], "agent", id)
+	t.Cleanup(j.Cancel)
 	if running {
-		endAgents(x).running[id] = &agentrun.WalkJob{ID: "turn-" + id[len(id)-2:], Kind: "agent", Project: id, Cancel: cancel, Changed: make(chan struct{})}
+		endAgents(x).running[id] = j
 	}
 	return id, ctx
 }
@@ -360,12 +360,12 @@ func TestTodoEndsWhatTheTicketLeft(t *testing.T) {
 	space := e.Space(t, "nt-retry")
 	a, _ := agentrun.AgentsBySrv.Load(e.Srv)
 	agents := a.(*agents)
-	ctx, cancel := context.WithCancel(context.Background())
-	defer cancel()
+	j, ctx := agentrun.StandInJob("turn-1", "agent", "")
+	defer j.Cancel()
 	agents.mu.Lock()
 	c := &agentConv{ID: "0e0b1d0a-0000-4000-8000-000000000001", Title: "Plan the retry", Agent: walkthrough.AgentClaude, Scope: "nt-retry", Root: space, Messages: []agentrun.AgentMessage{}}
 	agents.conversations()[c.ID] = c
-	agents.running[c.ID] = &agentrun.WalkJob{ID: "turn-1", Kind: "agent", Cancel: cancel, Changed: make(chan struct{})}
+	agents.running[c.ID] = j
 	agents.mu.Unlock()
 	if _, err := terminal.SessionNamesOf(e.Srv).Next("nt-retry", nil); err != nil {
 		t.Fatal(err)
@@ -444,12 +444,12 @@ func TestFailedCleanSaysWhatItStopped(t *testing.T) {
 	space := e.Space(t, "nt-retry")
 	a, _ := agentrun.AgentsBySrv.Load(e.Srv)
 	agents := a.(*agents)
-	ctx, cancel := context.WithCancel(context.Background())
-	defer cancel()
+	j, ctx := agentrun.StandInJob("turn-1", "agent", "")
+	defer j.Cancel()
 	agents.mu.Lock()
 	agents.conversations()["0e0b1d0a-0000-4000-8000-000000000001"] = &agentConv{ID: "0e0b1d0a-0000-4000-8000-000000000001", Title: "Plan the retry", Agent: walkthrough.AgentClaude,
 		Scope: "nt-retry", Root: space, Messages: []agentrun.AgentMessage{}}
-	agents.running["0e0b1d0a-0000-4000-8000-000000000001"] = &agentrun.WalkJob{ID: "turn-1", Kind: "agent", Cancel: cancel, Changed: make(chan struct{})}
+	agents.running["0e0b1d0a-0000-4000-8000-000000000001"] = j
 	agents.mu.Unlock()
 	testkit.WriteFile(t, filepath.Join(e.Tickets, ".fail-nt-retry"), "ticket: nt-retry not cleaned: web: uncommitted changes\n")
 	todo := testkit.Decode[tickets.TodoResult](t, tickets.PostTodo(e.TicketEnv, t, map[string]any{"key": "nt-retry", "stopBusy": true}))

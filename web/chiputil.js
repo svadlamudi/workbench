@@ -38,6 +38,29 @@ const chiputil = (() => {
     'merge-run': ['Open PRs', 'prs'], 'push-fix': ['Open PRs', 'prs'],
   };
   const DECISIONS = new Set(['gate', 'decision']);
+  // ACT_ICONS is each segment's icon (icons.js), by its action's id (the header's answer-ask by the
+  // action crewutil.askAction picks: answer-ask:<id>), for a header with no room for its words
+  // (wsheader's fitChip, step 7): the words are then its aria-label and tooltip. Two are the app's
+  // own marks, not of icons.js, so an action wears the one icon it has everywhere (MARKS): Clean up's
+  // broom (the Review board's, railpreview.js) and Home's anvil (the rail's and the Tree's,
+  // anvilutil.js). LABEL_ICONS go first where one action says different things (Merge's run pauses
+  // or resumes; an ask on Home is replied to or opened there; a reply decides).
+  const ACT_ICONS = {
+    start: 'play', resume: 'play', 'stop-pending': 'play', 'signin-resume': 'log-in', 'devenv-turn': 'log-in',
+    'send-round': 'send', 'plan-answers': 'send', publish: 'upload', 'publish-kept': 'upload', 'push-fix': 'upload',
+    'merge-run': 'merge', 'reply-pr': 'comment', 'handoff-decide': 'signpost', 'start-review': 'eye', rereview: 'eye',
+    'resume-watch': 'eye', 'move-drafts': 'move', 'approve-gh': 'check', approve: 'check', 'review-cleanup': 'broom',
+    unpark: 'play', 'clean-up': 'broom', 'open-checks': 'pr',
+    'answer-ask:compose': 'comment', 'answer-ask:needs': 'anvil', 'answer-ask:plan': 'signpost', 'answer-ask:handoff': 'eye',
+    'answer-ask:prs': 'pr', 'answer-ask:rounds': 'rounds', 'answer-ask:act': 'pr',
+  };
+  const MARKS = new Set(['broom', 'anvil']);
+  const LABEL_ICONS = [[/^Reply\b/, 'comment'], [/^Pause\b/, 'pause'], [/^Resume merge\b/, 'play'], [/^Decide\b/, 'signpost']];
+  const actIcon = (act, sub = '') => {
+    if (!act || !act.id) return '';
+    const byLabel = LABEL_ICONS.find(([re]) => re.test(str(act.label)));
+    return byLabel ? byLabel[1] : ACT_ICONS[sub ? `${act.id}:${sub}` : act.id] || '';
+  };
 
   // age is how long ago since was, the chip's way: now, 4m, 2h, 3d.
   function age(since, now = Date.now()) {
@@ -195,7 +218,7 @@ const chiputil = (() => {
     if (step.tone === 'done') {
       const pr = c.pr && list(c.pr.prs)[0];
       const ref = pr ? (list(c.pr.prs).length > 1 ? plural(list(c.pr.prs).length, 'PR') : `${str(pr.repo)}#${pr.number || '?'}`) : '';
-      const action = segment(c.primary) || (c.canClean ? { label: 'Clean up…', kind: 'quiet', tip: 'Shows what it removes', disabled: false } : null);
+      const action = segment(c.primary) || (c.canClean ? { id: 'clean-up', label: 'Clean up…', kind: 'quiet', tip: 'Shows what it removes', disabled: false } : null);
       const target = c.primary ? { kind: 'primary' } : action ? { kind: 'cleanup' } : { kind: 'terminal' };
       return out('done', 'done', { icon: 'check', word: /^merged/i.test(str(step.next)) ? 'Merged' : /^approved/i.test(str(step.next)) ? 'Approved' : 'Done', detail: ref, age: since, action: action && { ...action, kind: 'quiet' }, target });
     }
@@ -203,7 +226,7 @@ const chiputil = (() => {
     if (red.length && !c.primary) {
       const where = red.length === 1 ? `${str(red[0].repo)}#${red[0].number || '?'}` : plural(red.length, 'PR');
       return out('ci', 'fail', { icon: 'x', word: 'CI failing', detail: `checks on ${where}`, age: since,
-        action: { label: 'Open checks', kind: 'quiet', tip: 'Opens the PRs pane on the failing checks', disabled: false }, target: { kind: 'checks' } });
+        action: { id: 'open-checks', label: 'Open checks', kind: 'quiet', tip: 'Opens the PRs pane on the failing checks', disabled: false }, target: { kind: 'checks' } });
     }
     const action = segment(c.primary);
     if (step.tone === 'wait') return out('wait', 'wait', { word: step.word === 'Queue' ? 'Queued' : 'Blocked', detail: plain(step.next), age: since, action, target: run(action) });
@@ -289,7 +312,7 @@ const chiputil = (() => {
     return leftEnd + (rightStart - leftEnd - w) / 2;
   }
 
-  return { STATES, TONES, QUIET, RUNS_AFAR, GOES_AFAR, TERMINAL_TIP, CLEAR, age, chipOf, afar, short, verb, stepAsk, askLine, askLong, tipOf, html, place };
+  return { STATES, TONES, QUIET, RUNS_AFAR, GOES_AFAR, ACT_ICONS, MARKS, TERMINAL_TIP, CLEAR, age, actIcon, chipOf, afar, short, verb, stepAsk, askLine, askLong, tipOf, html, place };
 })();
 
 if (typeof module !== 'undefined') module.exports = chiputil;

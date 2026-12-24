@@ -203,6 +203,7 @@ func mGo(changed map[int]string) string {
 func newHunkEnv(t *testing.T) *hunkEnv {
 	t.Helper()
 	e := &breakupEnv{TicketEnv: jira.NewTicketEnv(t)}
+	endsOf(e.Srv) // hears every job's end from the first
 	e.space, e.stack = filepath.Join(e.Spaces, "ACME-12"), filepath.Join(e.Spaces, "ACME-12-stack")
 	srcAPI, srcWeb := filepath.Join(e.Src, "api"), filepath.Join(e.Src, "web")
 	for name, text := range map[string]string{"m.go": mGo(nil), "one.go": "a\nb\nc\n", "blk.go": "a\nz\n", "old.go": "gone\n", "bin.dat": "\x00\x01\n", "run.sh": "echo\n",

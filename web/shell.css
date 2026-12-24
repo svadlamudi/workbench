@@ -218,6 +218,8 @@ input:is([type="checkbox"], [type="radio"], [type="range"]):not(.cu-force input)
 #wshead .tab-back { margin-left: 0; }
 #wshead .tab-back.wh-back-short { padding: 0 6px; }
 #wshead .tab-back.wh-back-short > span { display: none; }
+/* the way back gone (fitChip, step 6: the Tree open, its Home doing the way back's job) */
+#wshead .tab-back.wh-back-gone { display: none; }
 
 /* The left slot's head shares its row with the view's own: Changes folds Refresh / Expand All /
    Collapse All into its ⋮ menu, then drops the All | Uncommitted switch, before they could meet the

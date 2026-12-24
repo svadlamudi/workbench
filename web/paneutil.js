@@ -216,7 +216,7 @@ const paneutil = (() => {
       + `${nav ? `<button class="pa-ib hit" ${attr}="prev" title="Previous (K)" aria-label="Previous">${ic('chevl', 14)}</button><button class="pa-ib hit" ${attr}="next" title="Next (J)" aria-label="Next">${ic('chevr', 14)}</button>` : ''}</div>`;
   }
 
-  const note = (html, action = '') => `<div class="pa-note"><span class="t">${html}</span>${action}</div>`;
+  const note = (html, action = '') => `<div class="pa-note"><span class="t wclip">${html}</span>${action}</div>`;
   // err is a failure: what failed in words, the cause in mono, grey actions; the stale content stays.
   const err = ({ title = '', why = '', actions = '' } = {}) => `<div class="pa-err" role="alert"><div class="l1">${glyph('fail', '')}<b>${esc(title)}</b></div>${why ? `<div class="why">${esc(why)}</div>` : ''}${actions ? `<div class="tp-btns">${actions}</div>` : ''}</div>`;
   // empty is the empty state that teaches: a title, up to three rows (an icon or a key cap + what to

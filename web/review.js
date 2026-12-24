@@ -505,6 +505,7 @@
       + '<div class="row-btns"><button class="btn" data-rw="discard">Discard all</button><span class="spacer"></span><button class="btn cancel" data-rw="close">Close</button><button class="btn" data-rw="accept">Accept all</button><button class="btn primary" data-rw="go">Reword</button></div></div>';
     document.body.appendChild(m);
     back.classList.remove('hidden');
+    if (window.wordclip) wordclip.watch(m); // a draft's file:line keeps its file name and line, its folders given up (wordclip.js, W119f)
     const [title, how, listEl, out, discard, accept, ok] = ['.dc-title', '.rw-how', '.rw-list', '.rs-out', '[data-rw="discard"]', '[data-rw="accept"]', '[data-rw="go"]'].map(sel => m.querySelector(sel));
     const picked = new Set(R.agentDrafts((RV.states.get(ws) || {}).comments).filter(c => !stagedOf(ws, c.id)).map(c => c.id));
     let busy = false;
@@ -520,7 +521,7 @@
       listEl.innerHTML = cs.map(c => {
         const s = stagedOf(ws, c.id), st = stateText(s);
         return `<label class="rs-f rw-row" title="${escHtml(s && s.state === 'failed' ? s.error : String(c.body || ''))}"><input type="checkbox" value="${escHtml(c.id)}"${picked.has(c.id) ? ' checked' : ''}>`
-          + `<span class="rs-fname">${escHtml(c.file)}:${escHtml(R.lineLabel(c.start, c.end).slice(1))}${R.commentSide(c.side) === 'old' ? ' (base)' : ''}</span>`
+          + `<span class="rs-fname wclip wclip-path">${escHtml(c.file)}:${escHtml(R.lineLabel(c.start, c.end).slice(1))}${R.commentSide(c.side) === 'old' ? ' (base)' : ''}</span>`
           + (st ? `<span class="rg-where rw-st" data-st="${escHtml(s.state)}">${s.state === 'running' || s.state === 'accepting' ? '<span class="ld-spin"></span>' : ''}${escHtml(st)}</span>` : '')
           + `<span class="rs-n rg-words">${escHtml(String((s && s.state === 'ready' ? s.text : c.body) || '').split('\n')[0].slice(0, 90))}</span></label>`;
       }).join('') || '<div class="rs-n">Nothing to reword: the agents left no drafts here.</div>';

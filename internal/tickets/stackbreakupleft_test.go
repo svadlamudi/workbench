@@ -13,7 +13,6 @@ import (
 	"reflect"
 	"slices"
 	"strings"
-	"syscall"
 	"testing"
 	"time"
 
@@ -23,32 +22,25 @@ import (
 )
 
 // holdGit has the makings' git hold the worktree add of the group and repo named in which ("G1/api")
-// until stopAt lets it go. Each worktree add notes in trace, with the time, its start, its every open
-// and read of the FIFOs and its exec of git; stopAt notes its own, for a hold never reached.
-func (s *breakupEnv) holdGit(t *testing.T) (which, held, gate, trace string) {
+// until stopAt lets it go. Each worktree add notes in trace, with the time, its start, its coming to
+// the hold and going on, and its exec of git; stopAt notes its own, for a hold never reached.
+func (s *breakupEnv) holdGit(t *testing.T) (which string, hold testkit.Hold, trace string) {
 	t.Helper()
 	git, err := exec.LookPath("git")
 	if err != nil {
 		t.Fatal(err)
 	}
-	hold := filepath.Join(s.Root, "breakup-hold") // apart from the ticket env's own board gate
-	if err := os.MkdirAll(hold, 0o755); err != nil {
+	dir := filepath.Join(s.Root, "breakup-hold") // apart from the ticket env's own board gate
+	if err := os.MkdirAll(dir, 0o755); err != nil {
 		t.Fatal(err)
 	}
-	which, held, gate, trace = filepath.Join(hold, "which"), filepath.Join(hold, "held"), filepath.Join(hold, "gate"), filepath.Join(hold, "git.trace")
-	for _, f := range []string{held, gate} {
-		if testkit.Exists(f) {
-			continue
-		}
-		if err := syscall.Mkfifo(f, 0o600); err != nil {
-			t.Fatal(err)
-		}
-	}
-	textx.WriteScript(t, filepath.Join(s.Bin, "git"), holdGitScript, "TRACE", trace, "WHICH", which, "HELD", held, "GATE", gate, "GIT", git)
-	return which, held, gate, trace
+	which, trace = filepath.Join(dir, "which"), filepath.Join(dir, "git.trace")
+	hold = testkit.NewHold(t, filepath.Join(dir, "gate"))
+	textx.WriteScript(t, filepath.Join(s.Bin, "git"), holdGitScript, "TRACE", trace, "WHICH", which, "HOLD", hold.Path(), "GIT", git)
+	return which, hold, trace
 }
 
-const holdGitScript = `#!/bin/sh
+var holdGitScript = `#!/bin/sh
 case "$*" in *'worktree add'*)
 	note() { echo "$(date +%T) git $$ $*" >> TRACE; }
 	note "start $*"
@@ -56,11 +48,9 @@ case "$*" in *'worktree add'*)
 	note "which $w"
 	if [ -n "$w" ]; then
 		case "$*" in *"/$w "*)
-			note "opening held"
-			echo > HELD
-			note "wrote held, opening gate"
-			read x < GATE
-			note "read gate: $?" ;;
+			note "at the hold"
+			` + testkit.HoldSh("HOLD") + `
+			note "let go" ;;
 		esac
 	fi
 	note "exec git" ;;
@@ -146,40 +136,27 @@ func TestBreakupLeftMade(t *testing.T) {
 // that group is made.
 func (s *breakupEnv) stopAt(t *testing.T, at string, body map[string]any) activity.Record {
 	t.Helper()
-	which, held, gate, trace := s.holdGit(t)
+	which, hold, trace := s.holdGit(t)
 	testkit.WriteFile(t, which, at)
 	defer os.Remove(which)
 	code, r := s.started(t, "/api/stacks/breakup", body)
 	if code != http.StatusAccepted {
 		t.Fatalf("making: %d %+v", code, r)
 	}
-	note(trace, "started "+r.ID+", opening held")
-	reached := make(chan struct{})
-	go func() {
-		_, _ = os.ReadFile(held)
-		note(trace, "read held")
-		close(reached)
-	}()
-	for waited := false; !waited; {
-		select {
-		case <-reached:
-			waited = true
-		case <-time.After(20 * time.Millisecond):
-			if got, _, _ := activity.JobsOf(s.Srv).Get(r.ID); got.State != activity.StateQueued && got.State != activity.StateRunning {
-				_ = os.WriteFile(held, nil, 0o600) // lets the reader go
-				steps, _ := os.ReadFile(trace)
-				t.Fatalf("the making ended before it made %s: %+v %s\nthe hold's steps:\n%s", at, faceOf(got), got.Job.Result, steps)
-			}
+	note(trace, "started "+r.ID+", waiting at the hold")
+	for !hold.Reached() {
+		if got, _, _ := activity.JobsOf(s.Srv).Get(r.ID); got.State != activity.StateQueued && got.State != activity.StateRunning {
+			steps, _ := os.ReadFile(trace)
+			t.Fatalf("the making ended before it made %s: %+v %s\nthe hold's steps:\n%s", at, faceOf(got), got.Job.Result, steps)
 		}
+		time.Sleep(20 * time.Millisecond)
 	}
+	note(trace, "reached the hold")
 	if rec := testkit.Call(t, s.Mux, "POST", "/api/activity/"+r.ID+"/stop", nil); rec.Code >= 300 {
 		t.Fatalf("stop: %d %s", rec.Code, rec.Body)
 	}
-	note(trace, "stopped, opening gate")
-	if err := os.WriteFile(gate, []byte("go\n"), 0o600); err != nil {
-		t.Fatal(err)
-	}
-	note(trace, "wrote gate")
+	note(trace, "stopped, letting go")
+	hold.Let(t)
 	r = endsOf(s.Srv).wait(t, r.ID)
 	if r.State != activity.StateStopped {
 		steps, _ := os.ReadFile(trace)

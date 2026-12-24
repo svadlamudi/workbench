@@ -55,10 +55,14 @@
       const side = q('#sidebar') || q('#tree').parentElement;
       q('#tree').style.width = '276px';
       await sleep(100);
+      await waitFor(() => !window.wordclip || wordclip.settled(q('#tree')));
       const cut = el => el.scrollWidth > el.clientWidth + 1;
-      check('at 276px every repo folder shows its whole name; the long branch label is what gives way',
-        [repos.map(n => cut(trow(n).querySelector('.tn'))), repos.every(n => { const b = trow(n).querySelector('.tbranch'); return !b || cut(b) || b.clientWidth === 0; }), q('#tree').scrollWidth <= 277],
-        [[false, false, false], true, true]);
+      // a branch is an identifier: it shows whole, cut where a token ends, or gives way (W119d), never
+      // cut inside a token by CSS
+      const tagWays = repos.map(n => { const b = trow(n).querySelector('.tbn'); return !b ? 'none' : b.dataset.wclip || (cut(b) ? 'cut by CSS' : 'whole'); });
+      check('at 276px every repo folder shows its whole name; the long branch label is what gives way, whole, cut at a token or gone',
+        [repos.map(n => cut(trow(n).querySelector('.tn'))), tagWays.every(w => w !== 'cut by CSS'), tagWays.some(w => w === 'cut' || w === 'gone'), q('#tree').scrollWidth <= 277],
+        [[false, false, false], true, true, true]);
       q('#tree').style.width = '';
 
       // ---- FA7: the branch every repo shares is named once, on the root row (a ticket's workspace
@@ -100,14 +104,19 @@
       topRows.forEach((e, i) => { e.branch = branchWas[i]; });
       renderTree();
       await sleep(50);
-      const longB = q('#tree .trow.root > .tbranch');
-      check('a branch wider than the row on its own ends in an ellipsis inside it', [getComputedStyle(longB).textOverflow, longB.getBoundingClientRect().right <= q('#tree .trow.root').getBoundingClientRect().right + 0.5], ['ellipsis', true]);
+      const longB = q('#tree .trow.root > .tbranch'), longN = longB.querySelector('.tbn');
+      wordclip.fit(longN);
+      // W119d: a branch is an identifier: wider than the row on its own it is cut where a token ends
+      // (wordclip), or gives way, brackets and all; never cut inside a token
+      check('a branch wider than the row on its own is cut where a token ends, or gives way, inside the row; its tooltip names it',
+        [['cut', 'gone'].includes(longN.dataset.wclip), longB.getBoundingClientRect().right <= q('#tree .trow.root').getBoundingClientRect().right + 0.5, longB.title.includes(longB.textContent)], [true, true, true]);
       pj.path = pathWas;
       q('#tree').style.width = '';
       Object.assign(S.status, rootWas);
       renderTree();
       check('a root with a branch of its own keeps it, and its repos keep theirs', qa('#tree .tbranch').length, 5);
-      check('a teal row says what its colour means', [...new Set(qa('#tree .trow[class*="chg-"]').map(r => `${r.dataset.d ? 'dir' : 'file'} ${[...r.classList].find(c => c.startsWith('chg-'))}: ${r.title}`))].sort(), ['dir chg-M: Holds changes not reviewed yet']);
+      // (its tooltip's first line: a repo row's names its branch on the next, W119d)
+      check('a teal row says what its colour means', [...new Set(qa('#tree .trow[class*="chg-"]').map(r => `${r.dataset.d ? 'dir' : 'file'} ${[...r.classList].find(c => c.startsWith('chg-'))}: ${r.title.split('\n')[0]}`))].sort(), ['dir chg-M: Holds changes not reviewed yet']);
 
       // ---- a3-01 / a3-02: one preview tab from the tree; a double click keeps it
       trow('api').click();

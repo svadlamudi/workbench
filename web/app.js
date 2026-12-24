@@ -183,10 +183,14 @@ function projectColor(name) {
   return colors[h % colors.length];
 }
 // gitBadge is a repo row's git state: its branch in brackets (none where the root row names the
-// branch its repos share, show false; tip its tooltip) and a dot for uncommitted changes.
+// branch its repos share, show false; tip its tooltip, else the branch) and a dot for uncommitted
+// changes. The branch is an identifier: it shows whole, or cut where a token ends ("me/…"), or, with
+// no token end that fits, not at all, brackets and all (wordclip: wclip-id, wclip-gone); its tooltip
+// names it whole.
 const DIRTY_DOT = '<span class="tdirty" role="img" aria-label="Uncommitted changes" title="Uncommitted changes"></span>';
+const branchTag = branch => `<span class="tbn wclip wclip-id wclip-gone">${esc(branch)}</span>`;
 const gitBadge = (branch, dirty, { show = true, tip = '' } = {}) => (branch
-  ? `${show ? `<span class="tbranch"${tip ? ` title="${esc(tip)}"` : ''}>${esc(branch)}</span>` : ''}${dirty ? DIRTY_DOT : ''}` : '');
+  ? `${show ? `<span class="tbranch" title="${esc(tip || branch)}">${branchTag(branch)}</span>` : ''}${dirty ? DIRTY_DOT : ''}` : '');
 // hoistTip is the root row's branch tooltip: how many of the repos are on it.
 const hoistTip = (hoist, entries) => {
   const repos = (entries || []).filter(e => e.dir && e.branch).length, on = repos - hoist.except.length;
@@ -357,12 +361,33 @@ function restoreTabs(pid, skipActive) {
   }).catch(() => {});
 }
 
+// fitSideHead fits a view of the left slot's head row. Where the slot's own buttons, over its right
+// end, leave the row no room for its title and its actions side by side (the slot at its least
+// width), the actions take a second row under the title, so that no action lies under the slot's
+// buttons (ph-two). The project's name then shows whole, or cut where a word ends (wordclip), or,
+// with no whole word that fits, not at all (pb-gone), the caret left; the button's name and tooltip
+// keep the whole of it.
+function fitSideHead(view) {
+  const head = view && view.querySelector(':scope > .panel-head'), acts = head && head.querySelector(':scope > .panel-actions');
+  if (!acts || !head.getClientRects().length) return;
+  const name = head.querySelector('#projBtnName'), clip = () => { if (name && window.wordclip) wordclip.fit(name); };
+  head.classList.remove('ph-two');
+  if (name) name.classList.remove('pb-gone');
+  clip();
+  const room = head.getBoundingClientRect().right - parseFloat(getComputedStyle(head).paddingRight);
+  if (acts.getBoundingClientRect().right > room + 0.5) { head.classList.add('ph-two'); clip(); }
+  if (name && name.dataset.wclip !== 'cut' && name.scrollWidth > name.clientWidth + 1) name.classList.add('pb-gone');
+}
+
 function renderProjectWidgets() {
   const p = proj();
   // Without a project, the workspace tab shown names it: a ticket workspace still to come, or gone
   const ws = !p && CB.ws ? CB.ws.active() : null;
   const name = p ? p.name : ws ? ws.key || basename(ws.path) : 'No project';
   $('#projBtnName').textContent = name;
+  $('#projBtn').setAttribute('aria-label', `${name}: switch or add project`);
+  $('#projBtn').title = `${name}: switch or add project`;
+  fitSideHead($('#viewProject'));
   if (CB.shell && CB.shell.markPage) CB.shell.markPage(); // the title, the heading and the main region
 }
 
@@ -522,10 +547,13 @@ function renderTree() {
   const p = proj();
   const el = $('#tree');
   if (!p) return;
+  if (window.wordclip) wordclip.watch(el); // its branch tags whole, cut where a token ends, or gone (gitBadge)
   const out = [];
   const rootOpen = !S.expanded.has('!root'), top = S.tree.get('') || [], hoist = apputil.sharedBranch(top, S.status.branch);
   const rootBadge = hoist.branch ? gitBadge(hoist.branch, false, { tip: hoistTip(hoist, top) }) : gitBadge(S.status.branch, S.status.dirty);
-  out.push(`<div class="trow root ${rootOpen ? 'open' : ''} ${S.treeSel === '' ? 'sel' : ''}" data-p="" data-d="1" style="padding-left:6px"><span class="tw">${ICON.chev}</span>${ICON.folder}<span class="tn">${esc(p.name)}</span>${rootBadge}<span class="tpath-room"><span class="tpath" title="${esc(p.path)}">\u200E${esc(p.path.replace(/^\/(home|Users)\/[^/]+/, '~'))}\u200E</span></span></div>`);
+  // a row's tooltip names its branch too: a tag that gives way (gitBadge) can no longer be hovered
+  const rootTip = hoist.branch ? hoistTip(hoist, top) : S.status.branch ? `On ${S.status.branch}` : '';
+  out.push(`<div class="trow root ${rootOpen ? 'open' : ''} ${S.treeSel === '' ? 'sel' : ''}" data-p="" data-d="1" style="padding-left:6px"${rootTip ? ` title="${esc(rootTip)}"` : ''}><span class="tw">${ICON.chev}</span>${ICON.folder}<span class="tn">${esc(p.name)}</span>${rootBadge}<span class="tpath-room"><span class="tpath" title="${esc(p.path)}">\u200E${esc(p.path.replace(/^\/(home|Users)\/[^/]+/, '~'))}\u200E</span></span></div>`);
   // a folder asked for and not answered yet shows skeleton rows under it at once (G-02)
   const walk = (dir, depth) => {
     const ents = S.tree.get(dir);
@@ -540,7 +568,8 @@ function renderTree() {
         const open = S.expanded.has(rel);
         if (open) cls.push('open');
         if (S.chgPending.has(rel)) cls.push('chg-M');
-        const tip = e.reason || (S.chgPending.has(rel) ? 'Holds changes not reviewed yet' : ''), show = !!dir || !hoist.branch || hoist.except.includes(e.name);
+        const show = !!dir || !hoist.branch || hoist.except.includes(e.name);
+        const tip = [e.reason || (S.chgPending.has(rel) ? 'Holds changes not reviewed yet' : ''), show && e.branch ? `On ${e.branch}` : ''].filter(Boolean).join('\n');
         out.push(`<div class="${cls.join(' ')}" data-p="${esc(rel)}" data-d="1" style="padding-left:${pad}px" title="${esc(tip)}"><span class="tw">${ICON.chev}</span>${e.ignored ? ICON.folderIgn : ICON.folder}<span class="tn">${esc(e.name)}</span>${gitBadge(e.branch, e.dirty, { show })}${S.chgPending.has(rel) ? '<span class="tmk" aria-hidden="true">•</span>' : ''}</div>`);
         if (open) walk(rel, depth + 1);
       } else {
@@ -577,7 +606,7 @@ function moveBadges(el, was) {
   for (const r of el.querySelectorAll('.trow[data-d]')) {
     const old = was.get(r.dataset.p), b = r.querySelector(':scope > .tbranch'), star = r.querySelector(':scope > .tdirty');
     if (!old) continue;
-    if (b && old.branch != null && old.branch !== b.textContent) { const to = b.textContent; b.textContent = old.branch; b.setAttribute('data-mo', ''); M.text(b, to); }
+    if (b && old.branch != null && old.branch !== b.textContent) { const to = b.textContent; b.innerHTML = branchTag(old.branch); b.setAttribute('data-mo', ''); M.text(b, branchTag(to), { html: true }); }
     if (star && !old.star) M.enter(star, { axis: 'x', dy: 0 });
     if (!star && old.star) { (b || r.querySelector(':scope > .tn')).after(old.star); M.leave(old.star, null, { axis: 'x', dy: 0 }); }
   }
@@ -2337,6 +2366,10 @@ function initRight() {
   let navFrame = 0;
   new ResizeObserver(() => { if (!navFrame) navFrame = requestAnimationFrame(() => { navFrame = 0; layoutSizes(); }); }).observe($('#wsnav'));
   $('#wsnav').addEventListener('transitionend', e => { if (e.target === e.currentTarget) layoutSizes(); });
+  // each view of the left slot is observed, not its head: the fit changes the head's height
+  const sideHeadW = new WeakMap();
+  const sideViews = new ResizeObserver(entries => { for (const { target } of entries) { const w = target.clientWidth; if (w !== sideHeadW.get(target)) { sideHeadW.set(target, w); fitSideHead(target); } } });
+  for (const view of document.querySelectorAll('#sidebar > .sview')) sideViews.observe(view);
   addEventListener('keydown', escRestores);
   const observe = el => new MutationObserver(() => syncDash(false)).observe(el, { attributes: true, attributeFilter: ['class'] });
   observe($('#dash'));

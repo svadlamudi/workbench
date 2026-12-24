@@ -1497,11 +1497,13 @@
     if (moving) cls.push('moving');
     if (flashes.has(id)) cls.push('flash');
     const name = dashutil.sessionName(s), title = tr.title || paneTitle(s) || name || sid(s).slice(0, 8);
-    const meta = [s.agent === 'shell' ? shellName() : s.agent || '', s.host && s.host.app && 'in ' + s.host.app, tilde(s.workspace || s.cwd)].filter(Boolean).join(' · ');
+    // its meta: its program and app, then its folder, a path that keeps its end (wclip-path, W119e)
+    const metaHead = [s.agent === 'shell' ? shellName() : s.agent || '', s.host && s.host.app && 'in ' + s.host.app].filter(Boolean).join(' · '), metaPath = tilde(s.workspace || s.cwd || '');
+    const meta = (metaHead ? `<span class="bc-mh">${h(metaHead)}${metaPath ? ' · ' : ''}</span>` : '') + (metaPath ? `<span class="bc-mp wclip wclip-path">${h(metaPath)}</span>` : '');
     const placed = dashutil.placeTip(place, mark && mark.at ? when(mark.at) : '');
     const gone = place === dashutil.SESSION_HIDDEN ? `<span class="bc-status" title="${h(placed)}">dismissed</span>` : '';
     return `<article class="${cls.join(' ')}" data-id="${h(id)}" tabindex="0" draggable="${boardOn() && !moving}" title="${h([sessionTip(s), placed].filter(Boolean).join('\n'))}">${moreButton(id)}` +
-      `<div class="bc-title wclip" title="${h(title)}">${h(title)}</div><div class="bc-meta wclip">${h(meta)}</div>` +
+      `<div class="bc-title wclip" title="${h(title)}">${h(title)}</div><div class="bc-meta">${meta}</div>` +
       `<div class="bc-state"><span class="cb-dot" data-state="${h(st)}"></span>${name ? `<span class="bs-name">${h(name)}</span>` : ''}` +
       `<span class="bs-state" data-state="${h(st)}">${h(upFirst(dashutil.stateLabel(st)))}</span><span class="bs-detail">${h(detailOf(s, st))}</span></div>` +
       createLine(s) +

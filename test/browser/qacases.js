@@ -369,6 +369,19 @@
           [1, 'Older than the code · round 2 changed it after this run', 'Run QA again']);
         const stale = $1('#rpArtifacts .qa-stale'), pr = pane.getBoundingClientRect();
         check('the line fits the pane', !!stale && stale.getBoundingClientRect().right <= pr.right + 1 && stale.scrollWidth <= stale.clientWidth + 1, true);
+        { // W119e: narrower, its words are cut where a word ends, the "…" after a word ("Older than the…", not "Older than the …")
+          const t = stale && stale.querySelector('.t'), bad = [];
+          if (t) {
+            for (let w = 120; w <= 420; w += 4) {
+              stale.style.width = `${w}px`;
+              const t0 = performance.now();
+              while (!wordclip.settled(pane) && performance.now() - t0 < 3000) await sleep(10);
+              bad.push(...WORDCUT.mid(stale).map(s => `${w}px: ${s}`));
+            }
+            stale.style.width = '';
+          }
+          check('W119e: a pane\'s one-line notice, narrower, is cut where a word ends, its "…" after a word, never a space ("Older than the …")', [!!t && t.classList.contains('wclip'), bad], [true, []]);
+        }
         check('the Report\'s lead rows leave the verdict to the head: said once', $all('#rpArtifacts .qa-sum .pa-kv, #rpArtifacts .qa-sum .tp-kv').map(k => k.textContent).filter(x => /^(Verdict|Criteria)/.test(x)), []);
         if ($1('#rpArtifacts .qa-stale button')) $1('#rpArtifacts .qa-stale button').click();
         check('Run QA again opens the agent\'s message box with the ask written', said, [['/home/me/ws/ACME-12', 'Run QA again on the current code of ACME-12: the last run is older than the changes since.']]);

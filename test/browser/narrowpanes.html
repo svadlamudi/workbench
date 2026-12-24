@@ -1,0 +1,40 @@
+<!doctype html>
+<html lang="en"><head><meta charset="utf-8"><title>Workbench: the sidebar's head at its least width and the empty editor's list in a narrow pane, in a browser</title>
+<!-- The browser test of the left slot's head at its least width and of the empty editor's list in a
+     narrow pane (run.mjs runs it in headless Chrome, and in 412px and 380px frames): web/index.html's
+     own head, markup and scripts as the app ships them, on overviewstub.js's stand-in server (with
+     busyfit's routes), ACME-12's left slot stored at its least width (160) on the Project view, no file
+     open. narrowpanescases.js writes its findings as JSON into #out. -->
+<base href="../../web/">
+<script src="../test/browser/overviewstub.js"></script>
+<script>window.SETUP_DONE = true;</script>
+<script>
+  // after overviewstub.js clears the storage: ACME-12 left with the sidebar shown at its least width
+  localStorage.setItem('cb.rp.v', '2');
+  localStorage.setItem('cb.rp.places', JSON.stringify({ 'ws:/home/me/ws/ACME-12': { left: { tab: 'project', shown: true, w: 160, max: false }, right: { tab: 'ticket', shown: false, w: 0, max: false }, bottom: { tab: 'terminal', shown: false, h: 280, max: false }, at: Date.now() } }));
+</script>
+<script src="../test/browser/setupstub.js"></script>
+<script src="../test/browser/audflowsstub.js"></script>
+<script src="../test/browser/segradiosstub.js"></script>
+<script src="../test/browser/busyfitstub.js"></script>
+<script src="../test/browser/notifyfake.js"></script>
+<script src="../test/browser/activityfake.js"></script>
+<script>
+// INDEX is web/index.html as the app ships it, its web fonts left out: the page reaches no network.
+window.INDEX = (() => {
+  const x = new XMLHttpRequest();
+  x.open('GET', 'index.html', false);
+  x.send();
+  return x.responseText.replace(/<link[^>]*fonts\.(googleapis|gstatic)\.com[^>]*>\n?/g, '');
+})();
+const part = tag => INDEX.slice(INDEX.indexOf(`<${tag}>`) + tag.length + 2, INDEX.indexOf(`</${tag}>`));
+document.write(part('head'));
+</script>
+</head><body>
+<script>document.write(part('body'));</script>
+<pre id="out">pending</pre>
+<script src="../test/browser/upon.js"></script>
+<script src="../test/browser/narrow.js"></script>
+<script src="../test/browser/wordcut.js"></script>
+<script src="../test/browser/narrowpanescases.js"></script>
+</body></html>

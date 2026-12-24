@@ -120,6 +120,7 @@ func TestCreateWorkspaceJobRetry(t *testing.T) {
 	t.Parallel()
 	m := newMoveEnv(t)
 	m.Srv.Cfg.DocsDir, m.Srv.Cfg.BriefRef = filepath.Join(m.Root, "docs"), "notes/{key}-brief.md"
+	m.O.IdleWait = 50 * time.Millisecond // the claude it resumes never registers: its move times out, at once
 	jobs := m.jobs(t)
 	m.conversation(t, submitNew, filepath.Join(m.clones, "api"))
 	fails := filepath.Join(m.Tickets, ".space-fails")
@@ -145,6 +146,9 @@ func TestCreateWorkspaceJobRetry(t *testing.T) {
 	}
 	if r.State != activity.StateDone || !res.OK || res.Key != key || !slices.Equal(cmds, []string{"ticket space " + key + " docs", "ticket start " + key + " --session " + submitNew}) {
 		t.Errorf("the retry: %s %q %+v %q", r.State, r.Text, res, cmds)
+	}
+	if res.Conflict == nil || res.Conflict.Reason != "timeout" {
+		t.Errorf("the retry's move: %+v, want the timeout conflict", res.Conflict)
 	}
 }
 

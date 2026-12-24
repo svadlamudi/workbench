@@ -84,11 +84,11 @@ func (x *EndEnv) Space(key string) string { return filepath.Join(x.Spaces, key) 
 // once the job was stopped.
 func (x *EndEnv) WalkJob(t *testing.T, key string) context.Context {
 	t.Helper()
-	ctx, cancel := context.WithCancel(context.Background())
-	t.Cleanup(cancel)
 	id := strings.ToLower(key)
+	j, ctx := agentrun.StandInJob("gen-"+id, walkthrough.WalkGenerate, id)
+	t.Cleanup(j.Cancel)
 	x.Wt.Mu.Lock()
-	x.Wt.Running[id+"\x00"+walkthrough.WalkGenerate] = &agentrun.WalkJob{ID: "gen-" + id, Kind: walkthrough.WalkGenerate, Project: id, Cancel: cancel, Changed: make(chan struct{})}
+	x.Wt.Running[id+"\x00"+walkthrough.WalkGenerate] = j
 	x.Wt.Mu.Unlock()
 	return ctx
 }

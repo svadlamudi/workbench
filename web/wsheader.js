@@ -974,13 +974,13 @@
     if (cd) cd.classList.remove('cd-gone');
     if (cw) cw.classList.remove('cw-gone');
     const seg = sc.querySelector('.cseg'), act = chip.action, back = line1.querySelector(':scope > .tab-back');
-    if (back) back.classList.remove('wh-back-short');
+    if (back) back.classList.remove('wh-back-short', 'wh-back-gone');
     sc.classList.remove('sc-tight');
     right.classList.remove('wh-fold');
     line1.classList.remove('wh-noname');
     line1.removeAttribute('title');
     if (title) title.classList.remove('wh-gone');
-    if (seg && act && seg.dataset.short) { seg.textContent = act.label; seg.title = seg.dataset.tipWas || ''; delete seg.dataset.short; delete seg.dataset.tipWas; }
+    if (seg && act && seg.dataset.short) { seg.textContent = act.label; seg.title = seg.dataset.tipWas || ''; seg.removeAttribute('aria-label'); delete seg.dataset.short; delete seg.dataset.tipWas; delete seg.dataset.icon; }
     // the tools are measured unfolded (a fit at a phone's width folds them into ⋯, and the next fit, wider,
     // measured them folded: its chip's room an icon short, its detail dropped until a later fit, W118a)
     const tools = tsep ? right.getBoundingClientRect().right - tsep.getBoundingClientRect().left + parseFloat(getComputedStyle(tsep).marginRight || 0) : 0;
@@ -1001,8 +1001,9 @@
     // a segment is cut when its words pass its own box by any part of a pixel (its ellipsis shows for
     // a fraction scrollWidth and clientWidth round away, so the words are measured as laid out), or
     // when its box (its least width, 96px) passes the chip's, which clips it: the way back's word
-    // leaves a phone's chip less than that (K1)
-    const segCut = () => over(seg) || seg.getBoundingClientRect().right > sc.getBoundingClientRect().right + 1;
+    // leaves a phone's chip less than that (K1). A box past the chip's by over half a pixel is clipped
+    // where it shows (w119b: 0.89px at 380 with the Tree closed passed the 1px this allowed before)
+    const segCut = () => over(seg) || seg.getBoundingClientRect().right > sc.getBoundingClientRect().right + 0.5;
     // the title is cut where a word ends (wordclip), never inside one; with no whole word that fits it
     // gives way first, whatever the chip needs, its words the line's tooltip (the K1 title ruling)
     if (title && title.getClientRects().length && window.wordclip) {
@@ -1034,10 +1035,19 @@
       if (on && right.contains(on) && !on.getClientRects().length) { const more = right.querySelector('[data-wh="more"]'); if (more) more.focus({ preventScroll: true }); }
       const name = line1.querySelector(':scope > .wh-key, :scope > .wh-name');
       if (segCut() && name) { line1.classList.add('wh-noname'); line1.title = name.title || name.textContent; }
+      // still cut, with the Tree open: the way back gives way, the Tree's Home and rows on screen doing
+      // its job (⌘[ still takes it); with the Tree closed it stays. Still cut, the segment's words give
+      // way to its action's icon (chiputil.actIcon), its words its aria-label and tooltip: still one
+      // click (the w119b ruling: C, then A)
+      if (segCut() && back && treeOpen()) back.classList.add('wh-back-gone');
+      const glyph = segCut() ? chiputil.actIcon(act, act.id === steputil.ANSWER_ASK ? C().askAction(item()).id : '') : '';
+      if (glyph) { seg.dataset.icon = glyph; seg.setAttribute('aria-label', act.label); seg.title = act.tip && act.tip !== act.label ? `${act.label}: ${act.tip}` : act.label; seg.innerHTML = glyphHTML(glyph); }
     }
     // the title, fitted again at the width the steps above left it (wordclip)
     if (title && title.getClientRects().length && window.wordclip) wordclip.fit(title);
-    const wordGone = !!cw && cut(cw);
+    // the state word cut by any part of a pixel (its ellipsis shows for a fraction scrollWidth and
+    // clientWidth round away: "Deci…" at 412, w119b) is dropped as a cut one is
+    const wordGone = !!cw && (cut(cw) || over(cw));
     if (wordGone) cw.classList.add('cw-gone');
     const bar = line1.getBoundingClientRect(), from = right.getBoundingClientRect().left, width = sc.getBoundingClientRect().width;
     const prev = right.previousElementSibling, ends = prev && prev.getBoundingClientRect();
@@ -1050,10 +1060,15 @@
     const part = !!cd && !!chip.whole && cd.textContent !== chip.long;
     // (a part the header's width hides, its container queries, is hidden as much as a cut one)
     const unseen = e => !!e && !e.getClientRects().length;
-    if (chip.why || chip.tail || part || gone || wordGone || cut(cd) || cut(cw) || unseen(cw) || (unseen(cd) && !!chip.detail) || (!cd && !!chip.detail)) sc.title = chip.tip; else sc.removeAttribute('title');
+    if (chip.why || chip.tail || part || gone || wordGone || cut(cd) || cut(cw) || wordGone || unseen(cw) || (unseen(cd) && !!chip.detail) || (!cd && !!chip.detail)) sc.title = chip.tip; else sc.removeAttribute('title');
     fitted = { path: drawn && drawn.path, sc, box: boxOf(sc) };
     if (was) easeChip(was);
   }
+  // glyphHTML draws a segment's icon (chiputil.actIcon): of icons.js, or one of the app's own marks
+  // (chiputil.MARKS): Clean up's broom, Home's anvil
+  const glyphHTML = name => (name === 'broom' ? CB.railPreview.BROOM : name === 'anvil' ? anvilutil.markHTML() : CB.icon(name, 14));
+  // treeOpen tells the Tree is on screen, unfolded or folded to its rail: its Home in view
+  const treeOpen = () => [...document.querySelectorAll('#wsnav [data-anvil-home]')].some(e => e.getClientRects().length > 0);
   // busyWait fits the chip once it, and its segment, are no longer at work (busy.js takes is-busy off).
   let busyWatch = null;
   function busyWait(sc) {

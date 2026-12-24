@@ -5,16 +5,30 @@
 // are; its line is narrowed instead, by a float on its ::before, to the last whole word that fits
 // with the "…", so the browser's own "…" lands there, and the title, a copy and a screen reader still
 // have every word. A word runs to a space, or to and with a hyphen or a slash ("nt-make-…"); the
-// punctuation that ends one stays out of the cut ("2 worktrees…", not "2 worktrees,…"). One line
+// punctuation that ends one stays out of the cut ("2 worktrees…", not "2 worktrees,…"), as does a
+// space: the "…" follows a word ("Older than the…", not "Older than the …", W119e). One line
 // (nowrap) or a line clamp (-webkit-line-clamp, W117b): a clamp's last line is the one cut, its float
 // shaped (shape-outside) to that line, so the lines above it keep their words ("Remind customers of /
 // overdue…", not "Remind / customers…"). A first word wider than its box (no end to cut at) is left
 // to CSS.
 // An identifier (class wclip-id with wclip: a host, a URL, a hash, a command, W118a) is cut where a
-// token ends too: after any of . / - + _ : @ ("e7-web.example.…"); a bare token with none is left to
+// token ends too: after any of . / - + _ : @, a . or : given up for the "…" ("e7-web.example…"); a bare token with none is left to
 // CSS. A path (class wclip-path with wclip, W118a) keeps its end, the part that names the thing, and
 // gives up its middle: "~/…/state/workbench-redesign", then "…/workbench-redesign"; its words are the
-// ones shown then, the whole path in its title.
+// ones shown then, the whole path in its title. It is read with its whole path in it, and fitted
+// again as its parent's width changes: a path sized by its words (a flex item) shrinks to the end it
+// shows, and grew back with its room no more (W119e).
+// A row that gives way rather than be cut inside a word (class wclip-gone with wclip, W119d: a tag
+// such as a branch, whose cut first word says nothing) gives way where no word end fits, instead of
+// being left to CSS; one that shows whole or not at all (wclip-whole: a workspace's name, a key such
+// as "PROJ-14", whose "PROJ-…" names nothing) gives way wherever it is not whole. Both are for a
+// one-line row: a clamp never reaches that test, and a path (wclip-path) has its own loop, so on
+// either they do nothing; with wclip-id they hold, the whole test coming first:
+// data-wclip="gone": visually hidden as .sr-only is (clip-path: inset(50%): nothing drawn, nothing
+// to hit or select), its words still read by a screen reader. Its own title cannot be hovered, so a
+// gone row's words must be in its row's tooltip; and it is never on a focusable element (a clipped
+// focus is unseen). It keeps its place in the row, not taken out of the flow as .sr-only is, so that
+// its width still follows the room and a fit gives it back once the room is there.
 // Every fit is of many rows at once, in phases (read them all, narrow them all), so a resize or a
 // switch lays the page out a few times, not once a row; a row is fitted again only when its words,
 // its width or its font changed, and a one-line row's letters are read once for its words.
@@ -30,10 +44,13 @@
   const ROW = new WeakMap(); // el → { words, font, ends, x: Map(index → px) }
   const SEEN = new WeakMap(); // root → { set, ro }: the elements its ResizeObserver watches
   const ROOTS = new Set();
-  const BREAK_AFTER = /[-/]/, ID_AFTER = /[./\-+_:@]/, TRAIL = /[,;:·]/, SPACE = /\s/;
+  const BREAK_AFTER = /[-/]/, ID_AFTER = /[./\-+_:@]/, TRAIL = /[,;:·.!?]/, SPACE = /\s/;
   const PATH = new WeakMap(); // el → { full, shown, titled }: a path row's whole path and what it shows of it
   // wordsOf is el's words: a path row's whole path while it shows its fit of it
   const wordsOf = el => { const p = PATH.get(el); return p && p.shown === el.textContent ? p.full : el.textContent; };
+  // roomOf is a path row's room as its box's parent gives it: a row sized by its words (a flex item)
+  // shrinks to the end it shows, so its own width never grows back with the room (W119e)
+  const roomOf = el => (el.classList.contains('wclip-path') && el.parentElement ? el.parentElement.clientWidth : 0);
   // SLACK keeps the box a hair wider than the word and its ellipsis, short of the narrowest space,
   // so rounding never pushes the ellipsis back into the word
   const SLACK = 0.25;
@@ -70,7 +87,8 @@
   // is cut where a word ends too, its width kept.
   const FLOAT_CSS = '.wclip[data-wclip="cut"]::before, .wclip[data-wclip="clamp"]::before { content: ""; float: right; width: var(--wclip-room); }'
     + ' .wclip[data-wclip="cut"]::before { height: 1px; }'
-    + ' .wclip[data-wclip="clamp"]::before { height: var(--wclip-h); shape-outside: inset(var(--wclip-top) 0 0 0); }';
+    + ' .wclip[data-wclip="clamp"]::before { height: var(--wclip-h); shape-outside: inset(var(--wclip-top) 0 0 0); }'
+    + ' .wclip[data-wclip="gone"] { clip-path: inset(50%); user-select: none; }';
   function sheet() {
     if (document.getElementById('wclipSheet')) return;
     const st = Object.assign(document.createElement('style'), { id: 'wclipSheet', textContent: FLOAT_CSS });
@@ -96,11 +114,12 @@
   }
 
   // wordEnd is where a word ends at i (i, or before the punctuation that ends it), -1 inside a word;
-  // an identifier's (id) where a token ends: before a space or after a separator, its punctuation kept
+  // an identifier's (id) where a token ends: before a space or after a separator. The "…" follows a
+  // word, never a space or the punctuation that ended it ("the…", not "the …" or "end.…", W119e): a
+  // hyphen or slash it ends after stays, as it says the word goes on
   function wordEnd(text, i, id = false) {
     const a = text[i - 1], b = text[i];
     if (SPACE.test(a) || !(SPACE.test(b) || ((id ? ID_AFTER : BREAK_AFTER).test(a) && !SPACE.test(b)))) return -1;
-    if (id) return i;
     let e = i;
     while (e > 1 && TRAIL.test(text[e - 1]) && !SPACE.test(text[e - 2])) e--;
     return TRAIL.test(text[e - 1]) ? -1 : e;
@@ -132,7 +151,8 @@
   }
 
   // oneLine is the room a nowrap row's line gives up so its cut ends at its last whole word, and its
-  // content's width: {room, width}; null when it is whole or no word end fits
+  // content's width: {room, width}; null when it is whole; {gone, width} when it runs past its box and
+  // no word end fits, or it is to show whole or not at all (wclip-whole): that row then gives way
   function oneLine(el, cs, font) {
     const fr = frameOf(el, cs), width = fr.width - fr.bl - fr.br - fr.padL - fr.padR, words = el.textContent, id = el.classList.contains('wclip-id');
     let m = ROW.get(el);
@@ -151,8 +171,9 @@
       return m.x.get(i);
     };
     if (!words.length || x(words.length) <= width + 0.01) return null;
+    if (el.classList.contains('wclip-whole')) return { gone: true, width };
     const dots = dotsWidth(cs), k = last(0, m.ends.length - 1, k => x(m.ends[k]) + dots + SLACK <= width);
-    return k >= 0 ? { room: width - (x(m.ends[k]) + dots + SLACK), width } : null;
+    return k >= 0 ? { room: width - (x(m.ends[k]) + dots + SLACK), width } : { gone: true, width };
   }
 
   // breakAt is i when a line may wrap there (before a space, or after a hyphen): a clamp's last line
@@ -176,7 +197,10 @@
     const lineTop = top(shown), from = last(1, shown, i => top(i) < lineTop - 1) + 1;
     const breaks = [];
     for (let i = from; i <= shown; i++) if (breakAt(text, i) > 0) breaks.push(i);
-    const k = last(0, breaks.length - 1, k => right(breaks[k]) + dots + SLACK <= width), word = k >= 0 ? breaks[k] : 0;
+    // its punctuation stays with a word on its line, so the line ends at a word with none when one fits
+    // (W119e); one whose words all end in it keeps it, a cut inside a word the worse
+    const fit = list => { const k = last(0, list.length - 1, k => right(list[k]) + dots + SLACK <= width); return k >= 0 ? list[k] : 0; };
+    const word = fit(breaks.filter(i => !TRAIL.test(text[i - 1]))) || fit(breaks);
     if (!word) return null;
     return { room: width - (right(word) + dots + SLACK), width, top: lineTop, h: height };
   }
@@ -207,30 +231,38 @@
     for (const el of els) {
       if (!el.isConnected) continue;
       const cs = getComputedStyle(el);
-      const words = wordsOf(el), width = el.offsetWidth, font = fontOf(cs), was = LAST.get(el);
-      if (was && was.words === words && was.width === width && was.font === font) continue;
-      LAST.set(el, { words, width, font });
+      const words = wordsOf(el), width = el.offsetWidth, font = fontOf(cs), room = roomOf(el), was = LAST.get(el);
+      if (was && was.words === words && was.width === width && was.font === font && was.room === room) continue;
+      LAST.set(el, { words, width, font, room });
       todo.push({ el, cs, width, font, words, lines: width ? clampOf(cs) : 0, one: null, k: null, path: el.classList.contains('wclip-path') });
     }
     for (const t of todo.filter(x => x.path)) {
+      // read with its whole path in it: the room a row sized by its words has is the room it takes then
+      if (t.el.textContent !== t.words) t.el.textContent = t.words;
       const p = PATH.get(t.el) || { full: t.words, shown: t.words, titled: false }, shown = t.width ? pathFit(t.el, t.cs, t.words) ?? t.words : t.words;
       Object.assign(p, { full: t.words, shown });
       PATH.set(t.el, p);
       if (t.el.textContent !== shown) t.el.textContent = shown;
+      LAST.set(t.el, { ...LAST.get(t.el), width: t.el.offsetWidth });
       const cut = shown !== t.words;
       if (cut && !t.el.hasAttribute('title')) { t.el.title = t.words; p.titled = true; } else if (cut && p.titled) t.el.title = t.words;
       else if (!cut && p.titled) { t.el.removeAttribute('title'); p.titled = false; }
       if (cut) t.el.dataset.wclip = 'path'; else if (t.el.dataset.wclip) delete t.el.dataset.wclip;
     }
-    for (const t of todo) if (t.width && !t.lines && !t.path) { const o = oneLine(t.el, t.cs, t.font); if (o && o.room > 0) t.one = o; }
+    for (const t of todo) if (t.width && !t.lines && !t.path) { const o = oneLine(t.el, t.cs, t.font); if (o && o.room > 0) t.one = o; t.gone = !!(o && o.gone); }
     const clamps = todo.filter(t => t.lines);
     for (const { el } of clamps) if (el.dataset.wclip) unfit(el);
     for (const t of clamps) { const k = clamped(t.el, t.cs); if (k && k.room > 0) t.k = k; }
     const share = f => `${f.room / f.width * 100}%`;
-    for (const { el, one, k, path } of todo) {
+    for (const { el, one, k, path, gone } of todo) {
       if (path) continue;
       if (k) { el.style.setProperty('--wclip-room', share(k)); el.style.setProperty('--wclip-top', `${k.top}px`); el.style.setProperty('--wclip-h', `${k.h}px`); el.dataset.wclip = 'clamp'; continue; }
-      if (!one) { if (el.dataset.wclip) unfit(el); continue; }
+      if (!one) {
+        if (el.dataset.wclip) unfit(el);
+        // whole or not at all (wclip-gone): with no word end that fits, a row that runs past its box gives way
+        if (gone && (el.classList.contains('wclip-gone') || el.classList.contains('wclip-whole'))) el.dataset.wclip = 'gone';
+        continue;
+      }
       el.style.removeProperty('--wclip-top');
       el.style.removeProperty('--wclip-h');
       el.style.setProperty('--wclip-room', share(one));
@@ -244,22 +276,25 @@
 
   function fitAll(root) {
     const seen = SEEN.get(root), now = new Set(root.querySelectorAll('.wclip'));
+    // a path row's parent is watched too: its room (roomOf)
+    for (const p of [...now].filter(el => el.classList.contains('wclip-path')).map(el => el.parentElement)) if (p) now.add(p);
     for (const el of seen.set) if (!now.has(el)) { seen.ro.unobserve(el); seen.set.delete(el); }
     for (const el of now) if (!seen.set.has(el)) { seen.set.add(el); seen.ro.observe(el, { box: 'border-box' }); }
+    for (const el of now) if (!el.classList.contains('wclip')) now.delete(el);
     fitMany([...now]);
   }
   function watch(root) {
     if (!root || SEEN.has(root)) return;
     sheet();
     // border-box: the float a fit sets never changes it, so a fit never wakes its own observer
-    SEEN.set(root, { set: new Set(), ro: new ResizeObserver(es => fitMany(es.map(e => e.target))) });
+    SEEN.set(root, { set: new Set(), ro: new ResizeObserver(es => fitMany(es.flatMap(e => (e.target.classList.contains('wclip') ? [e.target] : [...e.target.children].filter(c => c.classList.contains('wclip-path')))))) });
     new MutationObserver(() => fitAll(root)).observe(root, { childList: true, subtree: true, characterData: true });
     ROOTS.add(root);
     fitAll(root);
   }
   if (document.fonts) document.fonts.addEventListener('loadingdone', () => ROOTS.forEach(r => { for (const el of SEEN.get(r).set) LAST.delete(el); fitAll(r); }));
 
-  const settled = root => [...root.querySelectorAll('.wclip')].every(el => { const was = LAST.get(el); return !!was && was.words === wordsOf(el) && was.width === el.offsetWidth && was.font === fontOf(getComputedStyle(el)); });
+  const settled = root => [...root.querySelectorAll('.wclip')].every(el => { const was = LAST.get(el); return !!was && was.words === wordsOf(el) && was.width === el.offsetWidth && was.font === fontOf(getComputedStyle(el)) && was.room === roomOf(el); });
 
   window.wordclip = { fit, watch, settled, cost };
 })();

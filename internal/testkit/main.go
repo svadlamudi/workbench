@@ -8,6 +8,7 @@ import (
 	"runtime"
 	"strings"
 	"testing"
+	"time"
 
 	"github.com/svadlamudi/workbench/internal/hangup"
 )
@@ -34,6 +35,9 @@ func Main(m *testing.M) {
 	code := m.Run()
 	if binaryCache != "" {
 		os.RemoveAll(binaryCache)
+	}
+	if cloneTemplateDir != "" {
+		os.RemoveAll(cloneTemplateDir)
 	}
 	os.Exit(code)
 }
@@ -85,4 +89,16 @@ func realGitFirst() {
 		return
 	}
 	os.Setenv("PATH", filepath.Dir(real)+string(os.PathListSeparator)+os.Getenv("PATH"))
+}
+
+// StopFeatures runs stop, a test server's StopFeatures, with a deadline 10s away, and fails t if it ran
+// to the deadline: a job the server's features wait on never ended, which a stand-in whose Cancel
+// does not end it (agentrun.StandInJob does) costs every test that has one.
+func StopFeatures(t testing.TB, stop func(deadline time.Time)) {
+	t.Helper()
+	deadline := time.Now().Add(10 * time.Second)
+	stop(deadline)
+	if !time.Now().Before(deadline) {
+		t.Error("the server's features stopped only at their deadline: a job they wait on never ended")
+	}
 }

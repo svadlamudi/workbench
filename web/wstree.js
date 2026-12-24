@@ -138,6 +138,7 @@
     stale = false;
     body.scrollTop = top;
     placeOne();
+    fitRows();
     if (f) { const n = body.querySelector(f); if (n) n.focus({ preventScroll: true }); }
   }
 
@@ -253,9 +254,41 @@
     head.classList.add('fit-1');
     if (over()) head.classList.replace('fit-1', 'fit-2');
   }
+  // a row's name that changes its width with no change of the pane's (a step that grows in place as
+  // adoptRow eases its pill, a row's Close taking its room on hover or focus) measures again: in the
+  // next frame, as a fold changes the names this observes
+  let nameFrame = 0;
+  const namesSeen = new Set();
+  const nameRO = typeof ResizeObserver === 'function' ? new ResizeObserver(() => { if (!nameFrame) nameFrame = requestAnimationFrame(() => { nameFrame = 0; fitRows(); }); }) : null;
+  // fitRows makes room for a row's name, which is what says which workspace it is: where the name has
+  // not the room for the whole of it, the row's Stack chip folds to its caret (stack-fold), then its
+  // step to its mark (step-fold: a count stays, in its colour; a step with none goes, the row's dot
+  // already saying it), their words kept in the row's tooltip and read by a screen reader. Still short,
+  // a ticket's key shows whole or not at all (wclip-whole: "ACME-…" names nothing), a name of words is
+  // cut where one ends (wordclip). Each render and each change of the pane's width measures again
+  // from none, every row read at once, then folded at once.
+  function fitRows() {
+    const rows = [...el.querySelectorAll('.wn-row:not(.wn-mrow)')];
+    for (const r of rows) r.classList.remove('stack-fold', 'step-fold');
+    // whole as wordclip reads it (its fractional box, not clientWidth's rounded one): a name a fraction
+    // of a pixel too wide is one wordclip gives way
+    const whole = n => {
+      const t = document.createRange(), cs = getComputedStyle(n), px = k => parseFloat(cs[k]) || 0;
+      t.selectNodeContents(n);
+      return t.getBoundingClientRect().width <= n.getBoundingClientRect().width - px('paddingLeft') - px('paddingRight') - px('borderLeftWidth') - px('borderRightWidth') + 0.01;
+    };
+    const short = list => list.filter(r => { const n = r.querySelector(':scope > .wn-name'); return n && n.getClientRects().length && !whole(n); });
+    const chipped = short(rows.filter(r => r.querySelector(':scope > .wn-stack')));
+    for (const r of chipped) r.classList.add('stack-fold');
+    const stepped = short(rows.filter(r => r.querySelector(':scope > .wn-step > *')));
+    for (const r of stepped) r.classList.add('step-fold');
+    if (!nameRO) return;
+    for (const st of namesSeen) if (!st.isConnected) { nameRO.unobserve(st); namesSeen.delete(st); }
+    for (const r of rows) { const n = r.querySelector(':scope > .wn-name'); if (n && !namesSeen.has(n)) { namesSeen.add(n); nameRO.observe(n); } }
+  }
   // a change of the pane's width measures again. The pane is observed, not the head: a fit changes the
   // head's height, and a change to an observed box inside its own observer's call is an observer loop
-  if (typeof ResizeObserver === 'function') new ResizeObserver(() => { const w = head.clientWidth; if (w !== headW) { headW = w; fitHead(); } }).observe(el);
+  if (typeof ResizeObserver === 'function') new ResizeObserver(() => { const w = head.clientWidth; if (w !== headW) { headW = w; fitHead(); fitRows(); } }).observe(el);
   if (typeof MutationObserver === 'function') new MutationObserver(() => { if (headHeld && !busyIn()) fitHead(); }).observe(head, { subtree: true, attributes: true, attributeFilter: ['aria-busy', 'class'] });
 
   // renderBadges puts the Needs you count on the Home row (CB.shell.home) and, on the rail, the
@@ -320,6 +353,7 @@
   // activeLine is a row's last activity for its tooltip, in the shared time format (paneutil.when).
   const activeLine = t => { const w = t ? paneutil.when(t) : ''; return !w ? '' : w === 'now' ? 'Active now' : `Last active ${w}`; };
 
+  const KEY = /^[A-Z][A-Z0-9]*-\d+(-|$)/;
   function rowHTML(c, here, shownPath, depth = 0) {
     const words = c.state === 'gone' ? 'No longer a project' : c.state === 'pending' && !c.sessions ? 'Being created' : c.words;
     const stack = c.state === 'open' && c.tab ? CB.ws.stackState(c.path) : null;
@@ -332,8 +366,8 @@
     if (it && it.state === 'fail') cls.push('fail');
     return `<div class="${cls.join(' ')}" data-path="${esc(c.path)}"${c.path === fromPath() ? ' data-from="true"' : ''} data-state="${esc(it ? it.state : '')}" data-step="${esc(st.word)}" draggable="${by === 'groups' && c.kind !== 'review'}" tabindex="-1" role="treeitem" title="${esc(tip)}">`
       + (it ? shellutil.dotHTML(it.state === 'wait' && st.tone === 'idle' ? 'idle' : it.state) : dot(c.status))
-      + `<span class="wn-name wclip">${esc(c.name)}</span>`
-      + (stack ? `<span class="wn-stack${stack.name ? ' on' : ''}" data-act="stack" title="Switch to the ticket's space or a group of its stack">${esc(stack.name || 'Stack')} ▾</span>` : '')
+      + `<span class="wn-name wclip ${KEY.test(c.name) ? 'wclip-whole' : 'wclip-gone'}">${esc(c.name)}</span>`
+      + (stack ? `<span class="wn-stack${stack.name ? ' on' : ''}" data-act="stack" title="${esc(stack.name ? `${stack.name}: switch` : 'Switch')} to the ticket's space or a group of its stack"><span class="wn-stack-w">${esc(stack.name || 'Stack')} </span>▾</span>` : '')
       + `<span class="wn-step" data-mo>${J.stepHTML(J.restStep(st, it))}</span>`
       + `<button class="wn-close" data-act="close" title="Close (middle-click): its sessions keep running" aria-label="Close ${esc(c.name)}">${ICON_CLOSE}</button>`
       + '</div>';

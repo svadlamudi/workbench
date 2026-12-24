@@ -132,6 +132,12 @@
 #wshead .sc.sc-tight .cseg { padding: 0 8px; }
 #wshead .wh-right.wh-fold > :is([data-wh="pause"], [data-wh="agent"]) { display: none; }
 #wsheadLine1.wh-noname > :is(.wh-key, .wh-title) { display: none; }
+/* a segment on its action's icon (fitChip, step 7: no room for even its short form) needs no more than the icon */
+#wshead .sc .cseg[data-icon] { min-width: 0; padding: 0 8px; }
+#wshead .sc .cseg[data-icon] > svg { vertical-align: middle; }
+/* Home's anvil in a segment: the mark alone, in the segment's ink, no logo tile */
+#wshead .sc .cseg[data-icon] > .anvil-mark { display: inline-grid; width: 16px; height: 16px; background: none; vertical-align: middle; }
+#wshead .sc .cseg[data-icon] > .anvil-mark svg { width: 14px; height: 14px; fill: currentColor; }
 #wshead .sc.has-nav .cl { margin-right: 2px; }
 .wh-ib { flex: none; width: 24px; height: 24px; padding: 0; border: 0; border-radius: 5px; background: none; color: var(--g-99); display: grid; place-items: center; cursor: pointer; }
 .wh-ib:hover { background: var(--hover-bg); color: var(--g-e6); }

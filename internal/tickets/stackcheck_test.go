@@ -21,14 +21,14 @@ import (
 
 // checkScript is the profile command of the build check's tests, the same for every repo. It logs
 // "start <group> <repo>" and "end <group> <repo>" to $HOME/log (the group "base" in the throwaway
-// worktree of the fork), and between them waits on $HOME/gate-<group> while that is a FIFO, until
-// the test writes it. Then $HOME/fail-<group>-<repo> makes it print two compile errors and exit 1,
+// worktree of the fork), and between them waits at $HOME/gate-<group> while that is shut (a Hold),
+// until the test lets it go. Then $HOME/fail-<group>-<repo> makes it print two compile errors and exit 1,
 // $HOME/fail-all exit 2 anywhere, and $HOME/write-<group> leave built.out behind.
 const checkScript = `#!/bin/sh
 g=$(basename "$(dirname "$PWD")"); r=$(basename "$PWD")
 case $g in G*) ;; *) g=base ;; esac
 echo "start $g $r" >>"$HOME/log"
-[ -p "$HOME/gate-$g" ] && read x <"$HOME/gate-$g"
+[ -e "$HOME/gate-$g" ] && { : >"$HOME/gate-$g".reached; while [ -e "$HOME/gate-$g" ]; do sleep 0.02; done; }
 echo "end $g $r" >>"$HOME/log"
 [ -e "$HOME/fail-$g-$r" ] && { echo "building $r"; echo "$r/cache.go:44:4: c.mu undefined"; echo "$r/cache.go:45:10: c.mu undefined"; exit 1; }
 [ -e "$HOME/fail-all" ] && { echo "broken everywhere"; exit 2; }
@@ -140,33 +140,15 @@ func (e *checkEnv) waitLog(t *testing.T, line string) {
 	}
 }
 
-// gate makes checkScript wait in group's commands until the returned func opens it, once.
+// gate makes checkScript wait in group's commands until the returned func opens it, which fails the
+// test unless a command came to it first.
 func (e *checkEnv) gate(t *testing.T, group string) (open func()) {
 	t.Helper()
-	path := filepath.Join(e.Root, "gate-"+group)
-	if err := syscall.Mkfifo(path, 0o600); err != nil {
-		t.Fatal(err)
-	}
+	h := testkit.NewHold(t, filepath.Join(e.Root, "gate-"+group))
 	return func() {
 		t.Helper()
-		done := make(chan error, 1)
-		go func() {
-			f, err := os.OpenFile(path, os.O_WRONLY, 0)
-			if err == nil {
-				_, err = f.WriteString("go\n")
-				f.Close()
-			}
-			done <- err
-		}()
-		select {
-		case err := <-done:
-			if err != nil {
-				t.Fatal(err)
-			}
-		case <-time.After(30 * time.Second):
-			t.Fatalf("no command read the gate of %s", group)
-		}
-		os.Remove(path)
+		h.WaitReached(t, 30*time.Second)
+		h.Let(t)
 	}
 }
 

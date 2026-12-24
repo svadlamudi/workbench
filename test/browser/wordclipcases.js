@@ -15,7 +15,7 @@
   const rows = document.getElementById('rows');
   // fitted waits until every row is fitted to its words and width as they are now (a timeout fails, naming the wait)
   async function fitted(label) { const t0 = performance.now(); while (!wordclip.settled(rows)) { if (performance.now() - t0 > 3000) { check(`a wait timed out: ${label}`, 'timed out', 'fitted'); return; } await sleep(10); } }
-  const SPACE = /\s/, AFTER = /[-/]/, TRAIL = /[,;:·]/;
+  const SPACE = /\s/, AFTER = /[-/]/, TRAIL = /[,;:·.!?]/;
   const TEXTS = [
     ['Made the main branch current again', ''],
     ['Brought the main branch up to date', 'its 2 worktrees, the session'],
@@ -48,9 +48,9 @@
       const a = text[i - 1], b = text[i];
       if (SPACE.test(a) || !(SPACE.test(b) || (after.test(a) && !SPACE.test(b)))) continue;
       let e = i;
-      // an identifier's (W118a) separators stay: "e7-web.example.…"
-      while (after === AFTER && e > 1 && TRAIL.test(text[e - 1]) && !SPACE.test(text[e - 2])) e--;
-      if ((after !== AFTER || !TRAIL.test(text[e - 1])) && right(e) + dots + 0.25 <= room) got = `${text.slice(0, e)}…`;
+      // the punctuation ending a word or token is given up for its "…" ("e7-web.example…", W119e)
+      while (e > 1 && TRAIL.test(text[e - 1]) && !SPACE.test(text[e - 2])) e--;
+      if (!TRAIL.test(text[e - 1]) && right(e) + dots + 0.25 <= room) got = `${text.slice(0, e)}…`;
     }
     el.style.paddingRight = keep;
     return over ? got : null;
@@ -83,7 +83,7 @@
     rows.insertAdjacentHTML('afterbegin', '<div class="row" id="plain">Made the main branch current again</div>');
     const plain = document.getElementById('plain'), one = all()[0];
     let at = 0;
-    for (const w of widths) { rows.style.width = `${w}px`; await fitted(`${rows.style.width}`); if (WORDCUT.mid(plain).length && one.dataset.wclip === 'cut') { at = w; break; } }
+    for (const w of widths) { rows.style.width = `${w}px`; await fitted(`${rows.style.width}`); if (/\w\u2026$/.test(WORDCUT.shown(plain)) && WORDCUT.mid(plain).length && one.dataset.wclip === 'cut') { at = w; break; } }
     check('where CSS alone cuts inside a word ("Made the ma…"), the row cuts where a word ends ("Made the…")',
       [at > 0, /\w\u2026$/.test(WORDCUT.shown(plain)), WORDCUT.mid(rows).filter(x => x !== WORDCUT.shown(plain)), 'Made the main branch current again'.split(' ').some((_, i, ws) => `${ws.slice(0, i + 1).join(' ')}\u2026` === WORDCUT.shown(one))],
       [true, true, [], true]);
@@ -290,6 +290,48 @@
       plainFlex.remove();
     }
 
+    // ---- W119e: the "…" follows a word, never a space or the punctuation ending it: a one-line row
+    // ("Older than the…", not "Older than the …" as CSS alone draws it), an identifier's ("e7-web.example…",
+    // not "e7-web.example.…"), and a two-line title's, which ends its line at a word with none when one fits
+    // (its last line's one word keeps its own)
+    {
+      const T = 'Older than the code · round 2 changed it. Run QA again, now!';
+      const box = document.createElement('div');
+      box.innerHTML = `<div class="row" id="trailCss">${T}</div><div class="row wclip">${T}</div>`
+        + '<div class="row wclip wclip-id">e7-web.example.test:8080/a.b.c</div><div class="card wclip">Call them customers, in the invoice header, today and from now on, please</div>';
+      document.body.append(box);
+      wordclip.watch(box);
+      const css = box.querySelector('#trailCss'), fit = [...box.querySelectorAll('.wclip')];
+      const DANGLE = /[\s,;:·.!?]\u2026$/;
+      let cssDangles = 0;
+      const bad = [];
+      for (let w = 40; w <= 420; w += 3) {
+        box.style.width = `${w}px`;
+        const t0 = performance.now();
+        while (!wordclip.settled(box) && performance.now() - t0 < 3000) await sleep(10);
+        if (DANGLE.test(WORDCUT.shown(css))) cssDangles++;
+        for (const el of fit) {
+          const s = WORDCUT.shown(el), clamp = el.classList.contains('card');
+          // a two-line title's last line whose one word ends in punctuation keeps it: a cut inside it the worse
+          const alone = clamp && (l => !!l && !/\s/.test(s.slice(l.text.length, -1).trim()))(linesOf(el)[0]);
+          if ((DANGLE.test(s) && !alone) || WORDCUT.mid(el).filter(x => !(alone && x === s)).length) bad.push(`${w}px: ${s}`);
+        }
+      }
+      check('W119e: CSS alone leaves a space or a word\'s punctuation before its "…" at some width (the guard sees it)', cssDangles > 0, true);
+      check('W119e: at every width a fitted row, identifier and two-line title end their "…" after a word, never a space or its punctuation', bad, []);
+      box.remove();
+    }
+
+    { // ---- W119f: a row that gave way (wordclip's data-wclip="gone", W119d) draws nothing: the guard reads no cut in it
+      const box = document.createElement('div');
+      box.style.width = '80px';
+      box.innerHTML = '<div class="row">Older than the code round two</div>';
+      document.body.append(box);
+      const el = box.firstChild, before = [WORDCUT.shown(el) !== '', WORDCUT.mid(box).length > 0];
+      el.dataset.wclip = 'gone';
+      check('W119f: a row that gave way shows no cut to the guard: none read, none inside a word', [before, WORDCUT.shown(el), WORDCUT.mid(box)], [[true, true], '', []]);
+      box.remove();
+    }
     // ---- W118a: identifiers (wclip-id) cut where a token ends, after . / - + _ : @, and paths (wclip-path)
     // keep their end and give up their middle, at every width
     {
@@ -325,6 +367,32 @@
       const t0 = performance.now();
       while (!wordclip.settled(box) && performance.now() - t0 < 3000) await sleep(10);
       check('W118a: wide enough again, each path is whole, its title and mark gone', paths.map(el => [el.textContent, el.hasAttribute('title'), el.dataset.wclip || '']), PATHS.map(t => [t, false, '']));
+      box.remove();
+    }
+
+    // ---- W119e: a path row sized by its words (a flex item, as Send round's file names) shows at each width
+    // what it showed there on the way down when the room grows back, and its resizes raise no loop error
+    {
+      const FULL = 'internal/askspace/reviewadd/handlers/deep/nested/reviewadd.go', loops = [];
+      const onErr = e => { if (/ResizeObserver loop/.test(e.message || '')) loops.push(e.message); };
+      window.addEventListener('error', onErr);
+      const box = document.createElement('div');
+      box.innerHTML = `<label style="display: flex; gap: 6px; font: 12px monospace"><input type="checkbox"><span class="wclip wclip-path" style="min-width: 0; overflow: hidden; white-space: nowrap">${FULL}</span><span>2 comments</span></label>`;
+      document.body.append(box);
+      wordclip.watch(box);
+      const el = box.querySelector('.wclip-path'), WIDTHS = [600, 420, 300, 200, 140, 200, 300, 420, 600], seen = [];
+      for (const w of WIDTHS) {
+        box.style.width = `${w}px`;
+        await sleep(40);
+        const t0 = performance.now();
+        while (!wordclip.settled(box) && performance.now() - t0 < 3000) await sleep(10);
+        seen.push(el.textContent);
+      }
+      await sleep(60);
+      window.removeEventListener('error', onErr);
+      check('W119e: a path row sized by its words grows back as its room does: at each width the same on the way up as on the way down, whole at 600px',
+        [seen.slice(4).reverse(), seen[0] === FULL && seen[8] === FULL, seen[4] !== FULL], [seen.slice(0, 5), true, true]);
+      check('W119e: and its resizes raise no ResizeObserver loop error', loops, []);
       box.remove();
     }
 

@@ -4,17 +4,20 @@ package testkit
 
 import (
 	"errors"
+	"fmt"
 	"io/fs"
 	"os"
+	"os/exec"
 	"path/filepath"
 	"strings"
+	"sync"
 	"testing"
 )
 
 // StandInTicket plays the ticket tool against the ledger copy: it logs each call's arguments
 // (one per line, then ----), refuses to run while another call runs, and acts out the commands the
-// routes use. board blocks while the gate FIFO exists, until the test writes to it; space makes the
-// ticket's space unless .space-fails exists in the ledger dir.
+// routes use. board waits at the gate while it is shut (a Hold), until the test lets it go; space
+// makes the ticket's space unless .space-fails exists in the ledger dir.
 const StandInTicket = `#!/bin/sh
 dir=@DIR@ log=@LOG@ gate=@GATE@ web=@WEB@ spaces=@SPACES@
 mkdir "$dir/.busy" 2>/dev/null || { echo OVERLAP >> "$log"; exit 99; }
@@ -38,7 +41,7 @@ start)
 	echo "$key: research" ;;
 repo) echo "$2: {\"pr\":\"$5\"}" ;;
 board)
-	if [ -p "$gate" ]; then read -r _ < "$gate"; fi
+	if [ -e "$gate" ]; then : > "$gate.reached"; while [ -e "$gate" ]; do sleep 0.02; done; fi
 	sed 's/"status": "implementing"/"status": "in-review"/' "$dir/T-1.json" > "$dir/T-1.tmp" && mv "$dir/T-1.tmp" "$dir/T-1.json"
 	echo "Ticket board"
 	echo "jira: twg batch read failed; statuses may be stale" >&2 ;;
@@ -96,15 +99,85 @@ func CopyTicketFixtures(t *testing.T, dst, src, spaces string) string {
 	return dst
 }
 
-// CloneAt makes a main clone at dir with one commit on main and the given origin.
+// CloneAt makes a main clone at dir with one commit on main and the given origin: a copy of the
+// binary's clone template, modes kept (git's objects are read-only), its index refreshed, as one made
+// by init, add and commit has it. A ticket env makes three, so one git run in place of four saves
+// thousands in a package's tests.
 func CloneAt(t *testing.T, dir, origin string) {
 	t.Helper()
-	WriteFile(t, filepath.Join(dir, "README"), "x\n")
-	Git(t, dir, "init", "-q", "-b", "main")
-	Git(t, dir, "add", "-A")
-	Git(t, dir, "commit", "-q", "-m", "init")
-	Git(t, dir, "remote", "add", "origin", origin)
+	template, err := cloneTemplate()
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := copyTree(dir, template); err != nil {
+		t.Fatal(err)
+	}
+	f, err := os.OpenFile(filepath.Join(dir, ".git", "config"), os.O_APPEND|os.O_WRONLY, 0)
+	if err != nil {
+		t.Fatal(err)
+	}
+	_, err = fmt.Fprintf(f, "[remote \"origin\"]\n\turl = %s\n\tfetch = +refs/heads/*:refs/remotes/origin/*\n", origin)
+	if err = errors.Join(err, f.Close()); err != nil {
+		t.Fatal(err)
+	}
+	Git(t, dir, "update-index", "-q", "--refresh")
 }
+
+// cloneTemplate makes, once, the repo CloneAt copies: README on main, with no hooks. Main removes it.
+var cloneTemplate = sync.OnceValues(func() (string, error) {
+	dir, err := os.MkdirTemp("", "testkit-clone-")
+	if err != nil {
+		return "", err
+	}
+	cloneTemplateDir = dir
+	if err := os.WriteFile(filepath.Join(dir, "README"), []byte("x\n"), 0o644); err != nil {
+		return "", err
+	}
+	for _, args := range [][]string{{"init", "-q", "-b", "main"}, {"add", "-A"}, {"commit", "-q", "-m", "init"}} {
+		cmd := exec.Command("git", append([]string{"-C", dir}, args...)...)
+		cmd.Env = os.Environ()
+		for _, kv := range gitEnv {
+			cmd.Env = append(cmd.Env, kv[0]+"="+kv[1])
+		}
+		if out, err := cmd.CombinedOutput(); err != nil {
+			return "", fmt.Errorf("clone template: git %v: %v\n%s", args, err, out)
+		}
+	}
+	return dir, os.RemoveAll(filepath.Join(dir, ".git", "hooks"))
+})
+
+// copyTree copies the dirs and files under src to dst, each with its mode. The template holds no
+// links (HEAD is a file; its hooks dir is gone), so one is refused rather than followed.
+func copyTree(dst, src string) error {
+	return filepath.WalkDir(src, func(path string, d fs.DirEntry, err error) error {
+		if err != nil {
+			return err
+		}
+		rel, err := filepath.Rel(src, path)
+		if err != nil {
+			return err
+		}
+		info, err := d.Info()
+		if err != nil {
+			return err
+		}
+		to := filepath.Join(dst, rel)
+		switch {
+		case d.IsDir():
+			return os.MkdirAll(to, info.Mode().Perm())
+		case !info.Mode().IsRegular():
+			return fmt.Errorf("clone template: %s is not a file or dir", rel)
+		}
+		data, err := os.ReadFile(path)
+		if err != nil {
+			return err
+		}
+		return os.WriteFile(to, data, info.Mode().Perm())
+	})
+}
+
+// cloneTemplateDir is cloneTemplate's dir once made, for Main to remove.
+var cloneTemplateDir string
 
 // holdCall is a stand-in's wait while HoldCLI holds the call, its arguments joined by spaces.
 const holdCall = `while [ -e "$dir/.hold-$*" ]; do sleep 0.02; done`

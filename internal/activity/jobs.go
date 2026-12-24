@@ -240,6 +240,14 @@ func (js *Jobs) Settled(f func(id string)) {
 	js.settled = f
 }
 
+// Launched has f hear each run start, a Retry's too, before Start or Again answers: the tests of a
+// kind that wait on Settled know a run settled before is not the one running now.
+func (js *Jobs) Launched(f func(id string)) {
+	js.mu.Lock()
+	defer js.mu.Unlock()
+	js.launched = f
+}
+
 // Get is a job's record as it stands.
 func (js *Jobs) Get(id string) (Record, bool, error) {
 	r, _, ok := js.a.Get(id)
