@@ -19,6 +19,10 @@
 .term-tab-x:hover { background: var(--border); color: var(--text); }
 .term-add { width: 24px; height: 24px; border-radius: 5px; display: grid; place-items: center; color: var(--text-dim); font-size: var(--fs-2xl, 16px); line-height: 1; flex: none; }
 .term-add:hover { background: var(--hover); color: var(--text); }
+/* the terminals whose tab is hidden, still running: a quiet count after the + (W122a) */
+.term-hidden { height: 24px; padding: 0 6px; border-radius: 5px; color: var(--text-dimmer); font-size: var(--fs-xs, 11.5px); white-space: nowrap; flex: none; }
+.term-hidden:hover { background: var(--hover); color: var(--text); }
+.term-hidden[hidden] { display: none; }
 
 /* one host per workspace, one view per session; FitAddon measures the view and subtracts the
    padding of .xterm only, so the padding goes there */

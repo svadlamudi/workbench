@@ -124,6 +124,77 @@
         bar.style.width = '';
         await settle();
       });
+      await part(async () => {
+        // w122e: a comment's row (pane.js commentRow: .pa-cr > .tp-cr > .tp-tx.wclip) narrowed a tenth
+        // of a pixel at a time across its words' width: at every step its words are whole or cut where
+        // one ends (wordclip), never "to…" by CSS. A width that changes within one whole pixel
+        // (offsetWidth the same) is a change wordclip fits again (o-home's 0.625px at 1440)
+        const host = document.createElement('div');
+        host.className = 'tp pa';
+        host.style.cssText = 'position: fixed; left: 20.3px; top: 220px; width: 900px; z-index: 99999; background: #222;';
+        host.innerHTML = '<div class="pa-row pa-cr"><button class="tp-cr"><span class="tp-tx wclip">Reports is where they look today: link the export from there too?</span></button></div>';
+        document.body.append(host);
+        wordclip.watch(host);
+        await frames();
+        const tx = host.querySelector('.tp-tx');
+        wordclip.fit(tx);
+        // its width as set, below pane.css's 55% of the row (min-width 0)
+        tx.style.flex = 'none';
+        tx.style.minWidth = '0';
+        const rg = document.createRange();
+        rg.selectNodeContents(tx.firstChild);
+        const full = rg.getBoundingClientRect().width, css = [];
+        let steps = 0, sameWhole = 0;
+        for (let w = full + 1.5; w >= full - 1.5; w -= 0.1) {
+          const was = tx.offsetWidth;
+          tx.style.width = px(w);
+          await frames();
+          wordclip.fit(tx); // as its ResizeObserver calls it (the runner's never fires)
+          steps += 1;
+          if (tx.offsetWidth === was) sameWhole += 1;
+          if (wbutil.overflows(tx) && !tx.dataset.wclip) css.push(`${w.toFixed(2)}px`);
+        }
+        const end = tx.getBoundingClientRect().width;
+        check('a comment row narrowed 0.1px at a time across its words\' width (most steps within one whole pixel): never cut by CSS, only whole or cut where a word ends',
+          [steps > 25, sameWhole > 15, Math.abs(end - (full - 1.5)) < 0.15, css], [true, true, true, []]);
+        host.remove();
+      });
+      await part(async () => {
+        // w122e: a path row (wclip-path: a session card's folder, .bc-meta > .bc-mp) sized by the end
+        // it shows: cut to its end in a room a hair short of its whole path, then given that hair back
+        // and a little more, within the same whole pixel of its room, it shows its whole path again.
+        // Its own width does not change (it is the end it shows), only its room's
+        const host = document.createElement('div');
+        host.style.cssText = 'position: fixed; left: 20.3px; top: 260px; z-index: 99999; background: #222;';
+        host.innerHTML = '<div class="bc-meta"><span class="bc-mp wclip wclip-path">~/code/acme/workspaces/PROJ-12/api/internal/export</span></div>';
+        document.body.append(host);
+        const meta = host.firstElementChild, row = meta.firstElementChild, path = row.textContent;
+        wordclip.watch(host);
+        meta.style.width = '900px';
+        await frames();
+        wordclip.fit(row);
+        const full = (() => { const r = document.createRange(); r.selectNodeContents(row.firstChild); return r.getBoundingClientRect().width; })();
+        // a padding that keeps both rooms (its whole path less, then more, 0.05px) in one whole pixel
+        let pad = 0;
+        for (const p of [0, 0.25, 0.5, 0.75]) {
+          meta.style.paddingRight = `${p}px`;
+          meta.style.width = px(full - 0.05 + p); const a = meta.clientWidth;
+          meta.style.width = px(full + 0.05 + p); const b = meta.clientWidth;
+          if (a === b) { pad = p; break; }
+        }
+        meta.style.boxSizing = 'border-box';
+        meta.style.paddingRight = `${pad}px`;
+        meta.style.width = px(full - 0.05 + pad);
+        await frames();
+        wordclip.fit(row); // as its ResizeObserver calls it (the runner's never fires)
+        const shortShown = row.textContent, roomA = meta.clientWidth;
+        meta.style.width = px(full + 0.05 + pad);
+        await frames();
+        wordclip.fit(row);
+        check('a path row cut to its end in a room a hair short of it, given 0.1px more room in the same whole pixel: its whole path again',
+          [shortShown !== path, meta.clientWidth === roomA, row.textContent], [true, true, path]);
+        host.remove();
+      });
       check('no uncaught errors', window.ERRORS || [], []);
     } catch (e) { OUT.error = String(e && e.stack || e); }
     OUT.passed = `${OUT.cases.filter(c => c.ok).length} of ${OUT.cases.length}`;

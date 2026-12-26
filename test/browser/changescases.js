@@ -410,6 +410,95 @@
           top.style.paddingRight = '';
           check('W120b: the branch 0.4px too long for its box, and narrower, is cut, its letters ending inside its box at every sub-pixel place', bad, []);
         }
+        { // W122c: from the narrowest left slot (a 412px window's sidebar) up, the branch is whole, or cut only
+          // where its words end keeping its key while that fits, or, where not even its first word fits, its icon
+          // alone named by the branch, or, where that icon does not fit beside the base either (Pull's count of
+          // two figures), named but not drawn; its words never pass their box, nor " vs <base>" the head's key
+          const whole = bn.dataset.whole, at = whole.lastIndexOf('/'), start = whole.slice(0, at), tail = whole.slice(at);
+          const ends = t => [...t].map((c, i) => i).filter(i => i > 0 && /[/_\-+@.]/.test(t[i]) && !/[/_\-+@.]/.test(t[i - 1]));
+          // W122d: a cut of the last part never ends inside the ticket key it starts with ("…/ACME…")
+          const keyLen = (/^\/[A-Z][A-Z0-9]+-[0-9]+/.exec(tail) || [''])[0].length;
+          const forms = new Set([whole, `…${tail}`, ...ends(start).map(i => `${start.slice(0, i)}…${tail}`), ...ends(tail).filter(i => i >= keyLen).map(i => `…${tail.slice(0, i)}…`)]);
+          const top = q('#viewChanges .cvp-top'), seen = new Set(), bad = [];
+          const vis = el => !!el && getComputedStyle(el).display !== 'none' && el.getBoundingClientRect().width > 0;
+          for (let w = 160; w <= 340; w += 3) {
+            leftAt(w);
+            await new Promise(r => requestAnimationFrame(() => requestAnimationFrame(r)));
+            const b = q('#viewChanges .cvp-bn'), bi = q('#viewChanges .cvp-bi'), how = top.dataset.bn || '', icon = !!how;
+            const good = icon ? !vis(b) && (how === 'icon' ? vis(bi) : how === 'none' && bi.getBoundingClientRect().width <= 1 && getComputedStyle(bi).position === 'absolute')
+                && bi.getAttribute('role') === 'img' && bi.getAttribute('aria-label') === whole && q('#viewChanges .tp-key').title.includes(whole)
+              : vis(b) && forms.has(b.textContent) && !wbutil.overflows(b) && bi.getAttribute('aria-hidden') === 'true' && !bi.hasAttribute('aria-label');
+            if (!good || wbutil.overflows(q('#viewChanges .cvp-key'))) bad.push(`${w}px: ${icon ? `(${how})` : b.textContent}${wbutil.overflows(b) ? ' past its box' : ''}${wbutil.overflows(q('#viewChanges .cvp-key')) ? ', its key past the head' : ''}`);
+            seen.add(icon ? how : b.textContent === whole ? 'whole' : b.textContent.startsWith('…/ACME-12-') ? 'key' : b.textContent.startsWith('…') ? 'words' : 'start');
+          }
+          leftAt(160);
+          await new Promise(r => requestAnimationFrame(() => requestAnimationFrame(r)));
+          check('W122c: from the narrowest left slot to 340px the branch is whole words keeping its key while it fits, else its icon alone named by the branch, else named only, nothing past its box',
+            [bad, [...seen].filter(x => x === 'icon' || x === 'none' || x === 'key').sort(), top.dataset.bn], [[], ['icon', 'key', 'none'], 'none']);
+          leftAt(260);
+          await new Promise(r => requestAnimationFrame(() => requestAnimationFrame(r)));
+          check('W122c: wider again, the branch has its words back and its icon is no name of its own', [top.hasAttribute('data-bn'), vis(q('#viewChanges .cvp-bn')), q('#viewChanges .cvp-bi').getAttribute('aria-hidden')], [false, true, 'true']);
+        }
+        { // W122d (o-home's walk): the walk's branch, its key PROJ-12 then many words, from the narrowest left slot to
+          // 360px by 2px: the cut keeps the key whole ("…/PROJ-12…") or the branch is its icon, never "…/PROJ…"
+          const WALK = 'me/PROJ-12-stream-the-invoice-export-rows-by-cursor', was = q('#viewChanges .cvp-bn').dataset.whole, top = q('#viewChanges .cvp-top');
+          branch(WALK);
+          await until(() => (q('#viewChanges .cvp-bn').dataset.whole || '') === WALK, 5000);
+          const tail = WALK.slice(WALK.lastIndexOf('/')), bad = [], seen = new Set();
+          for (let w = 160; w <= 360; w += 2) {
+            leftAt(w);
+            await new Promise(r => requestAnimationFrame(() => requestAnimationFrame(r)));
+            const b = q('#viewChanges .cvp-bn'), how = top.dataset.bn || '', t = how ? '' : b.textContent;
+            const ok = how ? ['icon', 'none'].includes(how) : t === WALK || t.endsWith(tail) || (t.startsWith('…/PROJ-12') && t.endsWith('…') && /^…\/PROJ-12(-[a-z]+)*…$/.test(t));
+            if (!ok || wbutil.overflows(b) || wbutil.overflows(q('#viewChanges .cvp-key'))) bad.push(`${w}px: ${how ? `(${how})` : t}`);
+            seen.add(how || (t.startsWith('…/PROJ-12…') ? 'key' : t.startsWith('…/PROJ-12-') ? 'words' : 'other'));
+          }
+          check('W122d: the walk\'s branch from the narrowest left slot to 360px keeps its key PROJ-12 whole or is its icon, never "…/PROJ…", nothing past its box',
+            [bad, ['icon', 'key', 'words'].filter(x => seen.has(x))], [[], ['icon', 'key', 'words']]);
+          leftAt(260);
+          branch(was);
+          await until(() => (q('#viewChanges .cvp-bn').dataset.whole || '') === was, 5000);
+        }
+        { // W122c2: a base longer than origin/main at the narrowest: the branch gives way first, then the base is cut by
+          // whole words keeping its last part ("origin/…/x", "…/x", "…/x-first…"), and where none of those fits
+          // " vs <base>" is named but not drawn; the head's button is named whole while the base is cut; nothing
+          // passes its box
+          const LONG = 'origin/release/2026-12-hotfix', bnWhole = q('#viewChanges .cvp-bn').dataset.whole, top = q('#viewChanges .cvp-top');
+          const rebase = b => { CHG.all.base = b; for (const r of CHG.all.repos) r.base = b; branch(bnWhole); };
+          rebase(LONG);
+          await until(() => (q('#viewChanges .cvp-base').dataset.whole || q('#viewChanges .cvp-base').textContent) === LONG, 5000);
+          const at = LONG.lastIndexOf('/'), head = LONG.slice(0, at), tail = LONG.slice(at);
+          const ends = t => [...t].map((c, i) => i).filter(i => i > 0 && /[/_\-+@.]/.test(t[i]) && !/[/_\-+@.]/.test(t[i - 1]));
+          const forms = new Set([LONG, `…${tail}`, ...[...head].map((c, i) => i).filter(i => head[i] === '/').map(i => `${head.slice(0, i)}/…${tail}`), ...ends(tail).map(i => `…${tail.slice(0, i)}…`)]);
+          const vis = el => !!el && getComputedStyle(el).display !== 'none' && el.getBoundingClientRect().width > 1;
+          const bad = [], seen = new Set();
+          const look = label => {
+            const b = q('#viewChanges .cvp-base'), key = q('#viewChanges .cvp-key'), btn = q('#viewChanges .tp-key'), how = top.dataset.base || '';
+            const named = btn.getAttribute('aria-label') === `${bnWhole} vs ${LONG}` && btn.title.includes(LONG);
+            const good = !how ? b.textContent === LONG && vis(b) && !btn.hasAttribute('aria-label')
+              : top.dataset.bn === 'none' && named && (how === 'cut' ? vis(b) && forms.has(b.textContent) && b.textContent !== LONG : how === 'none' && !vis(b) && !vis(q('#viewChanges .cvp-vs')) && b.textContent === LONG);
+            if (!good || wbutil.overflows(key) || wbutil.overflows(btn)) bad.push(`${label}: ${how || 'whole'} ${b.textContent} (branch ${top.dataset.bn || 'words'})${wbutil.overflows(key) ? ', its key past the head' : ''}`);
+            seen.add(how === 'cut' ? (b.textContent.startsWith('origin/') ? 'lead' : b.textContent.endsWith(tail) ? 'tail' : 'words') : how || 'whole');
+          };
+          for (let w = 160; w <= 340; w += 3) {
+            leftAt(w);
+            await new Promise(r => requestAnimationFrame(() => requestAnimationFrame(r)));
+            look(`${w}px`);
+          }
+          leftAt(160);
+          for (let pad = 0; pad <= 90; pad += 6) {
+            top.style.paddingRight = `${pad}px`;
+            await new Promise(r => requestAnimationFrame(() => requestAnimationFrame(r)));
+            look(`160px less ${pad}px`);
+          }
+          top.style.paddingRight = '';
+          check('W122c2: a long base at the narrowest is cut by whole words keeping its last part once the branch is gone, else named only, nothing past its box',
+            [bad, ['whole', 'lead', 'tail', 'words', 'none'].filter(x => seen.has(x))], [[], ['whole', 'lead', 'tail', 'words', 'none']]);
+          leftAt(260);
+          rebase('origin/main');
+          await until(() => q('#viewChanges .cvp-base').textContent === 'origin/main' && (q('#viewChanges .cvp-base').dataset.whole || 'origin/main') === 'origin/main', 5000);
+          check('W122c2: origin/main again, the base is whole and the head\'s button named by its words', [top.dataset.base || '', q('#viewChanges .tp-key').hasAttribute('aria-label')], ['', false]);
+        }
         branch('me/ACME-12');
         await until(() => words(q('#viewChanges .cvp-bn')) === 'me/ACME-12', 5000);
       }

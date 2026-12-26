@@ -58,6 +58,7 @@
   let boardShown = wbutil.boardTerm(store.get('term.board', null)); // the workspace whose terminal shows beside the board
   let current = null;      // the workspace whose host shows in #bTerm
   let states = new Map();  // tmux session name → dashboard state
+  const exitRead = new Set(); // the sessions whose exit, the board's word, had the session list read again
   let conversations = new Map(); // tmux session name → whether its exited claude left a conversation to resume
   let names = sessutil.keptNames(store.get('term.names', {})); // tmux session name → the name the user gave its tab
   const opening = new Map(); // workspace path → [{id, kind}]: a new session asked for there, its tab shown at once in its starting state (Z7-16)
@@ -175,6 +176,9 @@
   // End several holds, their tabs kept until it is done. A refresh says neither ended by itself: its
   // hold says so, and the session can go before the hold hears its answer.
   const killing = new Set(), ending = new Set();
+  // forgotAt is when this page ended a session (forget): a list read asked before then may still have
+  // it, and leaves it out (W122d: × on a pane just exited, as its exit had the list read again)
+  const forgotAt = new Map();
   const tabsOf = h => h.infos.filter(s => !h.closed.has(s.name) && !killing.has(s.name))
     .sort((a, b) => (b.role === 'ticket') - (a.role === 'ticket') || (+a.created || 0) - (+b.created || 0));
 
@@ -242,6 +246,7 @@
       return;
     }
     if (hosts.get(path) !== h) return; // its tab closed meanwhile
+    list = list.filter(s => !(forgotAt.get(s.name) >= asked));
     h.error = '';
     const gone = [...h.closed].filter(n => !list.some(s => s.name === n));
     for (const n of gone) h.closed.delete(n);
@@ -853,14 +858,31 @@
   // The session tabs scroll sideways in their own strip, so the + after them stays in reach.
   const tabsBar = $('#bTermTabs');
   tabsBar.innerHTML = '<span class="term-tabs"></span><button class="term-add" data-new title="New shell" aria-label="New shell">+</button>'
-    + `<button class="term-add term-more" data-menu title="New Claude or Codex, and the terminals whose tab was closed" aria-label="More terminals" aria-haspopup="menu" aria-expanded="false">${CB.icon ? CB.icon('chevron-down', 11) : '▾'}</button>`;
-  const tabStrip = tabsBar.firstElementChild;
+    + `<button class="term-add term-more" data-menu title="New Claude or Codex, and the terminals whose tab is hidden" aria-label="More terminals" aria-haspopup="menu" aria-expanded="false">${CB.icon ? CB.icon('chevron-down', 11) : '▾'}</button>`
+    // the terminals whose tab is hidden, still running: a quiet count, one click to reopen (W122a)
+    + '<button class="term-hidden" data-hidden hidden></button>';
+  const tabStrip = tabsBar.firstElementChild, hiddenBtn = tabsBar.querySelector('.term-hidden');
+  // hiddenOf is a workspace's sessions whose tab is hidden (closeTab), still running
+  const hiddenOf = h => h.infos.filter(s => h.closed.has(s.name) && !killing.has(s.name));
+  // paintHidden says how many are hidden, "2 hidden", nothing when none: one reopens at its click, more
+  // are each a click in its menu (W122a)
+  function paintHidden(h) {
+    const hid = h ? hiddenOf(h) : [];
+    hiddenBtn.hidden = !hid.length;
+    if (!hid.length) return;
+    const names = hid.map(s => labelOf(h, s));
+    hiddenBtn.textContent = `${hid.length} hidden`;
+    hiddenBtn.title = hid.length === 1 ? `Reopen ${names[0]}: still running, its tab hidden` : `Hidden, still running: ${names.join(', ')}`;
+    hiddenBtn.setAttribute('aria-label', hid.length === 1 ? `Reopen ${names[0]}, hidden` : `${hid.length} hidden terminals: ${names.join(', ')}`);
+    if (hid.length > 1) hiddenBtn.setAttribute('aria-haspopup', 'menu'); else hiddenBtn.removeAttribute('aria-haspopup');
+  }
   tabStrip.setAttribute('data-mo', ''); // its first draw for a workspace only changes (renderTabs); later ones move
   let revealedTab = ''; // the workspace, its active session and its tabs, when that tab was last scrolled into view
 
   function renderTabs() {
     const h = current && hosts.get(current);
     tabsBar.classList.toggle('no-workspace', !h);
+    paintHidden(h);
     const left = tabStrip.scrollLeft;
     const tabs = h ? [...tabsOf(h).map(s => [s.name, tabHtml(h, s)]), ...(opening.get(h.path) || []).map(o => [o.id, openingHtml(o)])] : [], html = tabs.map(t => t[1]).join('');
     const M = CB.motion && h && tabStrip.dataset.ws === h.path && !CB.motion.reduced() ? CB.motion : null;
@@ -885,7 +907,13 @@
     const d0 = el.querySelector(':scope > .cb-dot'), d1 = n.querySelector(':scope > .cb-dot');
     const same = !!l0 && !!l1 && !!d0 && !!d1 && !!el.querySelector(':scope > .term-tab-ic') === !!n.querySelector(':scope > .term-tab-ic');
     if (!same) M.resize(el, () => el.replaceChildren(...n.childNodes));
-    else { d0.dataset.state = d1.dataset.state; if (l0.textContent !== l1.textContent) M.text(l0, l1.textContent, { box: el }); }
+    else {
+      d0.dataset.state = d1.dataset.state;
+      if (l0.textContent !== l1.textContent) M.text(l0, l1.textContent, { box: el });
+      // its × says what it does now: an exited pane's closes (W122d)
+      const x0 = el.querySelector(':scope > .term-tab-x'), x1 = n.querySelector(':scope > .term-tab-x');
+      if (x0 && x1) x0.title = x1.title;
+    }
     tabShown.set(el, html);
   }
   // settle scrolls the active tab into view on the drawn tabs at their new widths, inside the
@@ -922,11 +950,12 @@
   // since the terminal attached, unless that is the host name too.
   const paneTitle = (v, s) => (v && v.titledAt ? (v.title === hostTitle ? '' : v.title) : s.title);
 
-  // closeTip says what the tab's × does (endTab): an exited pane closes at once, anything else ends
-  // with 5 s to undo; Close tab only is on the tab's menu
-  const closeTip = s => (s.dead ? 'Close the tab'
-    : sessutil.endsAtOnce(s, wbprofile.get().shell) ? 'End the shell and close the tab, with 5 s to undo'
-      : 'End it and close the tab, with 5 s to undo (the tab\'s menu has Close tab only, to keep it running)');
+  // exited tells a session whose pane exited: the session list's word, or the board's, which draws
+  // the tab's dot and comes first (the list is read again only after it, W122d)
+  const exited = s => !!s && (!!s.dead || states.get(s.name) === 'exited');
+  // closeTip says what the tab's × does (xTab): it hides the tab, the session running on (W122a); an
+  // exited pane, nothing running in it, closes. Ending it is the tab's menu's End session
+  const closeTip = s => (exited(s) ? 'Close the tab' : 'Hide the tab: it keeps running (its menu has End session)');
 
   // openingHtml is the tab of a session on its way (newSession): its kind's label and a starting dot,
   // busy, taking no click until the server answers and its own tab takes its place.
@@ -946,7 +975,7 @@
     const offline = v && v.everConnected && !v.connected;
     const state = tabState(s);
     const cls = ['term-tab', s.name === h.active && 'active', v && v.bell && 'bell', offline && 'offline'].filter(Boolean).join(' ');
-    const exit = s.dead && 'exited' + (s.deadStatus != null && s.deadStatus !== '' ? ' with status ' + s.deadStatus : '');
+    const exit = exited(s) && 'exited' + (s.deadStatus != null && s.deadStatus !== '' ? ' with status ' + s.deadStatus : '');
     const tip = [s.name, paneTitle(v, s), exit, offline && 'reconnecting…', 'Double-click renames'].filter(Boolean).join('\n');
     return `<button class="${cls}" data-name="${esc(s.name)}" data-mo="" title="${esc(tip)}"><span class="cb-dot" data-state="${state}"></span>${agentOf(s) ? BOT_ICON : ''}` +
       `<span class="term-tab-label" data-mo="">${esc(labelOf(h, s))}</span><span class="term-tab-x" title="${closeTip(s)}">${X_ICON}</span></button>`;
@@ -998,8 +1027,8 @@
     showActive(focus);
   }
 
-  // closeTab closes a session's tab and terminal; the session keeps running and can be reopened
-  // from the + menu.
+  // closeTab hides a session's tab and terminal; the session keeps running, and the pane head's
+  // "N hidden", the + menu and the empty pane each reopen it.
   function closeTab(name) {
     const h = current && hosts.get(current);
     if (!h) return;
@@ -1025,8 +1054,7 @@
         : { html: '<span class="mcheck">⟳</span><span>Resume Claude</span>', action: () => { resume(name); } });
     }
     items.push({ html: `<span class="mcheck"></span><span>Clear history</span><span class="mkey">${CTRL_L}</span>`, action: () => clear(name) });
-    items.push('sep', { html: '<span class="mcheck"></span><span>Close tab only</span>', title: 'Keeps it running; the + menu brings its tab back', action: () => { closeTab(name); } });
-    items.push({ html: '<span class="mcheck"></span><span>End</span>', title: 'Ends this terminal, with 5 s to undo', action: () => { endTab(name); } });
+    items.push('sep', { html: '<span class="mcheck"></span><span>End session</span>', title: 'Ends this terminal and what runs in it, with 5 s to undo (× only hides its tab)', action: () => { endTab(name); } });
     if (h.infos.length > 1) items.push({ html: '<span class="mcheck"></span><span>End several…</span>', title: 'Pick which of this workspace\'s terminals to end, open or not', action: () => { askEnd(); } });
     showMenu(tab, items);
   }
@@ -1040,13 +1068,22 @@
     const groups = [];
     if (t.state === 'open') groups.push(KINDS.map(([kind, label]) => ({ html: `<span class="mcheck">+</span><span>New ${label}</span>`, action: () => { newSession(kind); } })));
     else if (t.state === 'pending' && !t.cleaned && t.key && !(h && h.infos.some(s => s.role === 'ticket'))) groups.push([{ html: '<span class="mcheck">+</span><span>New ticket workspace…</span>', action: () => { newTicket(t.key); } }]);
-    const running = h ? h.infos.filter(s => h.closed.has(s.name)) : [];
-    if (running.length) groups.push(running.map(s => ({
-      html: `<span class="mcheck"></span><span>Reopen ${esc(labelOf(h, s))}</span>`, title: 'Still running: its tab was closed',
-      action: () => { show(s.name); },
-    })));
+    const running = h ? hiddenOf(h) : [];
+    if (running.length) groups.push(reopenItems(h, running));
     if (!groups.length) groups.push([{ html: `<span class="mcheck"></span><span class="msub">${esc(unavailable(t))}</span>`, action: () => true }]);
     showMenu(anchor, groups.flatMap((g, i) => (i ? ['sep', ...g] : g)));
+  }
+
+  // reopenItems are a Reopen row for each hidden session: a click shows its tab again
+  const reopenItems = (h, list) => list.map(s => ({
+    html: `<span class="mcheck"></span><span>Reopen ${esc(labelOf(h, s))}</span>`, title: 'Still running: its tab is hidden',
+    action: () => { show(s.name); },
+  }));
+  // reopenHidden is the pane head's "N hidden": the one hidden reopens at once, more are a menu of them
+  function reopenHidden(anchor) {
+    const h = current && hosts.get(current), hid = h ? hiddenOf(h) : [];
+    if (hid.length === 1) show(hid[0].name);
+    else if (hid.length) showMenu(anchor, reopenItems(h, hid));
   }
 
   // unavailable says why a workspace that does not exist takes no new session.
@@ -1168,6 +1205,7 @@
 
   // forget drops what the page keeps of a session that was killed.
   function forget(name) {
+    forgotAt.set(name, Date.now());
     for (const h of hosts.values()) {
       const v = h.views.get(name);
       if (v) dropView(v);
@@ -1206,17 +1244,24 @@
     return { m, close };
   }
 
-  // endTab is a tab's ×, its middle-click and its menu's End: an exited pane ends at once, and says so;
+  // xTab is a tab's × and its middle-click: the tab hides and the session runs on, no hold (W122a);
+  // an exited pane, nothing left running in it, ends at once as End session does
+  function xTab(name) {
+    const info = infoOf(name);
+    if (exited(info)) endTab(name); else closeTab(name);
+  }
+
+  // endTab is a tab's menu's End session: an exited pane ends at once, and says so;
   // anything else ends as a hold (CB.notify.hold, CONTRACT 9), no question: "Ending sh", what stops,
   // Undo keeping it running. An idle shell holds too, its words short: it may have jobs in the
   // background, and idle is only the last poll's word. Its tab leaves at once and comes back, as it
   // was, on Undo or a failure ("Not ended", why on the pill); the session runs until the hold goes
-  // out. Keeping it and hiding its tab is the tab menu's Close tab only.
+  // out. Hiding its tab and keeping it is its ×.
   async function endTab(name) {
     const info = infoOf(name);
     if (!info) { closeTab(name); return; }
     const path = current, h = path && hosts.get(path), label = h ? labelOf(h, info) : info.name;
-    if (info.dead) {
+    if (exited(info)) {
       const failed = await endSessions([name]);
       if (failed.length) CB.notify.fail({ text: failed[0] }); else toast(`Ended ${label}`, 3000);
       return;
@@ -1457,7 +1502,11 @@
     conversations = conversationsOf(data || {});
     renderTabs();
     reword();
-    if (panelOpen() && Date.now() - lastRefresh > REFRESH_EVERY) refresh();
+    // a pane the board says exited, its list not knowing yet, has the list read again at once (W122d):
+    // the board's read that tells it may be the last for a while (an unchanged one does not come)
+    const h = current && hosts.get(current), now = h ? h.infos.filter(s => !s.dead && states.get(s.name) === 'exited' && !exitRead.has(s.name)) : [];
+    for (const s of now) exitRead.add(s.name);
+    if (panelOpen() && (now.length || Date.now() - lastRefresh > REFRESH_EVERY)) refresh();
   });
 
   // The right strip's terminal button toggles the panel. Capturing the click keeps any other handler
@@ -1470,14 +1519,15 @@
 
   tabsBar.addEventListener('mousedown', e => {
     const tab = e.target.closest('.term-tab');
-    if (tab && e.button === 1) { e.preventDefault(); endTab(tab.dataset.name); }
+    if (tab && e.button === 1) { e.preventDefault(); xTab(tab.dataset.name); }
   });
   tabsBar.addEventListener('click', e => {
     const add = e.target.closest('.term-add');
     if (add) { if (add.hasAttribute('data-menu')) addMenu(add); else newShell(); return; }
+    if (e.target.closest('.term-hidden')) { reopenHidden(hiddenBtn); return; }
     const tab = e.target.closest('.term-tab');
     if (!tab || e.target.closest('.term-tab-rename')) return;
-    if (e.target.closest('.term-tab-x')) endTab(tab.dataset.name); else activate(tab.dataset.name, true);
+    if (e.target.closest('.term-tab-x')) xTab(tab.dataset.name); else activate(tab.dataset.name, true);
   });
   tabsBar.addEventListener('contextmenu', e => {
     const tab = e.target.closest('.term-tab');

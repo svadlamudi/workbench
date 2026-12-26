@@ -155,14 +155,22 @@
     check('the read in, Pull says its count again, no spinner', pullState(), [false, 'Pull', '3', false, null]);
     await closeDialog();
 
-    // ---- up to date: no Pull; Pull in latest main… stays in the slot head's ⋯
+    // ---- up to date (W122, the owner: a button is never hidden for its state): Pull stays, off,
+    // "Up to date" its words, the why in its tooltip and name; Pull in latest main… stays in the slot
+    // head's ⋯ (it fetches again)
     CHG.behind = 0;
     CB.pullMain.open(SPACE);
-    await until(() => pull().classList.contains('hidden') && !pull().getAttribute('aria-busy'), 5000, 'Pull goes once up to date');
+    await until(() => pull().hasAttribute('data-fresh') && !pull().getAttribute('aria-busy'), 5000, 'Pull says it is up to date');
     await closeDialog();
+    check('up to date, Pull stays in the head, off: "Up to date" its words, no count, the why in its tooltip and its name',
+      [pullState()[0], shown(pull()), pull().disabled, says(pull()), shown(pull().querySelector('svg')), pull().title.split('\n')[0], pull().getAttribute('aria-label'), NARROWGUARD.cut(q('#viewChanges .tp-head'))],
+      [false, true, true, 'Up to date', true, 'Up to date with origin/main', 'Pull in latest main: up to date with origin/main', []]);
+    pull().click();
+    await sleep(100);
+    check('a press on Pull up to date opens nothing', !!dialog(), false);
     q('#lpHead [data-act="menu"]').click();
     await sleep(100);
-    check('up to date the head has no Pull, and the slot head\'s ⋯ still has Pull in latest main…', [pullState()[0], menu().includes('Pull in latest main…')], [true, true]);
+    check('up to date, the slot head\'s ⋯ still has Pull in latest main…', menu().includes('Pull in latest main…'), true);
     closeMenus();
 
     // ---- queued: Pull stays to say so, up to date or not
@@ -277,10 +285,26 @@
     await until(() => drops() === 'indent link branch path', 5000, 'the bar has dropped what it needs');
     check('narrow, the bar has dropped the indent, Copy link and the branch, its path the file\'s name alone, the caret and the file\'s facts kept; nothing cut off',
       [drops(), crumbWords(), ['sbPos', 'sbEol', 'sbEnc'].map(id => shown(q('#' + id))), spills(), NARROWGUARD.cut(bar())], ['indent link branch path', ['store.go'], [true, true, true], false, []]);
-    check('narrow, the head keeps the branch cut to "…" and its base whole, with Pull its count alone',
-      [words(q('#viewChanges .cvp-bn')).includes('…'), words(q('#viewChanges .cvp-base')), q('#viewChanges .cvp-key').scrollWidth <= q('#viewChanges .cvp-key').clientWidth + 0.5,
-        pull().hasAttribute('data-tight'), shown(pull().querySelector('svg')), shown(pull().querySelector('.cv-pull-label')), words(pull().querySelector('.cv-pull-n')), shown(q('#viewChanges .cvp-bi')), NARROWGUARD.cut(q('#viewChanges .tp-head'))],
-      [true, 'origin/main', true, true, false, false, '3', false, []]);
+    // W122c: o-chrome's find: the branch drawn "…/…" past its 12px box, its least cut wider than its room
+    const bi = q('#viewChanges .cvp-bi');
+    check('narrow, with no room for the branch\'s first word the head keeps the branch as its icon alone, named by the branch, its base whole, nothing past its box, with Pull its count alone',
+      [shown(q('#viewChanges .cvp-bn')), q('#viewChanges .cvp-top').dataset.bn, shown(bi), bi.getAttribute('role'), bi.getAttribute('aria-label'), q('#viewChanges .tp-key').title.startsWith('me/ACME-12, '),
+        words(q('#viewChanges .cvp-base')), wbutil.overflows(q('#viewChanges .cvp-bn')), wbutil.overflows(q('#viewChanges .cvp-key')), wbutil.overflows(q('#viewChanges .tp-key')),
+        pull().hasAttribute('data-tight'), shown(pull().querySelector('svg')), shown(pull().querySelector('.cv-pull-label')), words(pull().querySelector('.cv-pull-n')), NARROWGUARD.cut(q('#viewChanges .tp-head'))],
+      [false, 'icon', true, 'img', 'me/ACME-12', true, 'origin/main', false, false, false, true, false, false, '3', []]);
+    { // W122c2: a base longer than origin/main: past the key at 160 on the base round
+      const refresh = b => { CHG.all.base = b; for (const r of CHG.all.repos) r.base = b; q('#lpHead [data-act="menu"]').click(); qa('#menu:not(.hidden) > div, .cb-menu [role="menuitem"]').find(m => words(m) === 'Refresh').click(); closeMenus(); };
+      const base = () => q('#viewChanges .cvp-base'), LONG = 'origin/release/2026-12-hotfix';
+      refresh(LONG);
+      await until(() => (base().dataset.whole || base().textContent) === LONG, 5000, 'the head compares with the long base');
+      await sleep(100);
+      check('narrow, a base longer than origin/main is cut by whole words keeping its last part once the branch is gone, the head\'s button named whole, nothing past its box',
+        [q('#viewChanges .cvp-top').dataset.bn, q('#viewChanges .cvp-top').dataset.base, /^(origin\/…|…)\/2026(-12(-hotfix)?)?…?$/.test(base().textContent) && base().textContent !== LONG, q('#viewChanges .tp-key').getAttribute('aria-label'),
+          wbutil.overflows(q('#viewChanges .cvp-key')), wbutil.overflows(q('#viewChanges .tp-key')), NARROWGUARD.cut(q('#viewChanges .tp-head'))],
+        ['none', 'cut', true, `me/ACME-12 vs ${LONG}`, false, false, []]);
+      refresh('origin/main');
+      await until(() => base().textContent === 'origin/main' && !q('#viewChanges .cvp-top').dataset.base, 5000, 'the head compares with origin/main again');
+    }
     NET.offline = true;
     await CB.reach.probe(true);
     await CB.reach.probe(true);
@@ -293,6 +317,15 @@
     check('narrow, with the connection lost and Remote on, the bar gives up the file\'s facts and the caret, then the connection says "Offline · Try again" whole (its sentence in its tooltip), nothing cut with …, and nothing is cut off: Try again, Remote, ⌘K and Help whole',
       [drops(), says(q('#sbConn')), said.scrollWidth <= said.clientWidth + 0.5, said.title, spills(), NARROWGUARD.cut(bar())],
       ['indent link branch path facts caret short', 'Offline Try again', true, connutil.line({ down: true }), false, []]);
+    // up to date (W122): Pull stays, off, folded to its ↓ in the tight head, the why in its tooltip and name
+    CHG.behind = 0;
+    CB.pullMain.open(ROUNDS.SPACE);
+    await until(() => pull().hasAttribute('data-fresh') && !pull().getAttribute('aria-busy'), 5000, 'Pull says it is up to date');
+    await closeDialog();
+    await until(() => pull().hasAttribute('data-tight'), 3000, 'the head fits Pull up to date');
+    check('narrow, up to date: Pull stays, off, its ↓ alone (its words in its tooltip and name), nothing in the head cut',
+      [shown(pull()), pull().disabled, shown(pull().querySelector('svg')), shown(pull().querySelector('.cv-pull-label')), pull().title.split('\n')[0], pull().getAttribute('aria-label'), NARROWGUARD.cut(q('#viewChanges .tp-head'))],
+      [true, true, true, false, 'Up to date with origin/main', 'Pull in latest main: up to date with origin/main', []]);
   }
 
   addEventListener('DOMContentLoaded', async () => {

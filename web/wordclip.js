@@ -50,9 +50,16 @@
   const PATH = new WeakMap(); // el → { full, shown, titled }: a path row's whole path and what it shows of it
   // wordsOf is el's words: a path row's whole path while it shows its fit of it
   const wordsOf = el => { const p = PATH.get(el); return p && p.shown === el.textContent ? p.full : el.textContent; };
+  // exactOf is a row's width as laid out, to the fraction (its used width, a transform aside, as
+  // frameOf reads it): a row narrowed by part of a pixel within the same whole one (offsetWidth
+  // rounds it away) is a row whose cut may move, the "too" of a comment row drawn "to…" by CSS
+  // (w122e: 0.625px at 1440)
+  const exactOf = (el, cs) => { const w = parseFloat(cs.width); return Number.isFinite(w) ? Math.round(w * 1000) / 1000 : el.offsetWidth; };
   // roomOf is a path row's room as its box's parent gives it: a row sized by its words (a flex item)
-  // shrinks to the end it shows, so its own width never grows back with the room (W119e)
-  const roomOf = el => (el.classList.contains('wclip-path') && el.parentElement ? el.parentElement.clientWidth : 0);
+  // shrinks to the end it shows, so its own width never grows back with the room (W119e); read to the
+  // fraction (exactOf), as a room grown by part of a pixel within the same whole one may hold the whole
+  // path again (w122e)
+  const roomOf = el => (el.classList.contains('wclip-path') && el.parentElement ? exactOf(el.parentElement, getComputedStyle(el.parentElement)) : 0);
   // SLACK keeps the box a hair wider than the word and its ellipsis, short of the narrowest space,
   // so rounding never pushes the ellipsis back into the word
   const SLACK = 0.25;
@@ -244,9 +251,9 @@
     for (const el of els) {
       if (!el.isConnected) continue;
       const cs = getComputedStyle(el);
-      const words = wordsOf(el), width = el.offsetWidth, font = fontOf(cs), room = roomOf(el), was = LAST.get(el);
-      if (was && was.words === words && was.width === width && was.font === font && was.room === room) continue;
-      LAST.set(el, { words, width, font, room });
+      const words = wordsOf(el), width = el.offsetWidth, exact = exactOf(el, cs), font = fontOf(cs), room = roomOf(el), was = LAST.get(el);
+      if (was && was.words === words && was.exact === exact && was.font === font && was.room === room) continue;
+      LAST.set(el, { words, width, exact, font, room });
       todo.push({ el, cs, width, font, words, lines: width ? clampOf(cs) : 0, one: null, k: null, path: el.classList.contains('wclip-path') });
     }
     for (const t of todo.filter(x => x.path)) {
@@ -256,7 +263,7 @@
       Object.assign(p, { full: t.words, shown });
       PATH.set(t.el, p);
       if (t.el.textContent !== shown) t.el.textContent = shown;
-      LAST.set(t.el, { ...LAST.get(t.el), width: t.el.offsetWidth });
+      LAST.set(t.el, { ...LAST.get(t.el), width: t.el.offsetWidth, exact: exactOf(t.el, getComputedStyle(t.el)) });
       const cut = shown !== t.words;
       if (cut && !t.el.hasAttribute('title')) { t.el.title = t.words; p.titled = true; } else if (cut && p.titled) t.el.title = t.words;
       else if (!cut && p.titled) { t.el.removeAttribute('title'); p.titled = false; }
@@ -307,7 +314,7 @@
   }
   if (document.fonts) document.fonts.addEventListener('loadingdone', () => ROOTS.forEach(r => { for (const el of SEEN.get(r).set) LAST.delete(el); fitAll(r); }));
 
-  const settled = root => [...root.querySelectorAll('.wclip')].every(el => { const was = LAST.get(el); return !!was && was.words === wordsOf(el) && was.width === el.offsetWidth && was.font === fontOf(getComputedStyle(el)) && was.room === roomOf(el); });
+  const settled = root => [...root.querySelectorAll('.wclip')].every(el => { const was = LAST.get(el), cs = getComputedStyle(el); return !!was && was.words === wordsOf(el) && was.exact === exactOf(el, cs) && was.font === fontOf(cs) && was.room === roomOf(el); });
 
   window.wordclip = { fit, watch, settled, cost };
 })();

@@ -172,19 +172,49 @@ const changesutil = (() => {
   const pullLabel = (queued = false, running = false) => (running ? 'Pulling…' : queued ? 'Pull queued' : 'Pull');
 
   // cutBranch is a branch as room (px, ink measuring a text) holds it, keeping its last part (the
-  // ticket key: "devuser/KEY-1145"): whole when it fits; else the start cut before the last "/" and
-  // its tail ("de…/KEY-1145"); where that tail alone does not fit, "…" and the tail's start
-  // ("…/KEY-1…"); with no "/", the start and "…".
+  // ticket key: "devuser/KEY-1145") and cutting only where a word ends, before a "/", "-", "_", ".",
+  // "+" or "@": whole when it fits; else the start's first words, "…" and the last part
+  // ("me…/KEY-1145", "…/KEY-1145"); where that last part does not fit, "…" and its first words
+  // ("…/KEY-1145…"), never ending inside a ticket key that starts it (W122d: "…/PROJ…" is no key);
+  // with no "/", the first words and "…" ("main…"). '' where not even a first word fits, or not the
+  // whole key: the head then shows the branch's icon alone (changes.js).
+  const BRANCH_SEP = /[/_\-+@.]/, TICKET_AT = /^\/[A-Z][A-Z0-9]+-[0-9]+/;
+  const wordEnds = text => { const at = []; for (let i = text.length - 1; i > 0; i--) if (BRANCH_SEP.test(text[i]) && !BRANCH_SEP.test(text[i - 1])) at.push(i); return at; };
   function cutBranch(branch, room, ink) {
     const b = String(branch == null ? '' : branch), E = '…';
     if (ink(b) <= room) return b;
-    // fit is how many letters of text fit between before and after
-    const fit = (text, before, after) => { let n = 0; while (n < text.length && ink(before + text.slice(0, n + 1) + after) <= room) n++; return n; };
+    // words is text's longest run of first words that fits between before and after ('' for none)
+    // words is text's longest run of first words, from(index) letters at least, that fits between
+    // before and after ('' for none)
+    const words = (text, before, after, from = 0) => { const at = wordEnds(text).find(i => i >= from && ink(before + text.slice(0, i) + after) <= room); return at ? text.slice(0, at) : ''; };
     const at = b.lastIndexOf('/');
-    if (at < 0) return b.slice(0, Math.max(1, fit(b, '', E))) + E;
+    if (at < 0) { const w = words(b, '', E); return w && w + E; }
     const tail = b.slice(at);
-    if (ink(E + tail) <= room) return b.slice(0, fit(b.slice(0, at), '', E + tail)) + E + tail;
-    return E + tail.slice(0, Math.max(1, fit(tail, E, E))) + E;
+    if (ink(E + tail) <= room) return words(b.slice(0, at), '', E + tail) + E + tail;
+    const key = TICKET_AT.exec(tail);
+    const w = words(tail, E, E, key ? key[0].length : 0);
+    return w && E + w + E;
+  }
+
+  // cutBase is the base the branch is compared with as room holds it (W122c2), by whole words and
+  // keeping its last part: whole when it fits; else its first parts, "/…" and its last part
+  // ("origin/…/main"); else "…" and its last part ("…/release-2"); else "…", the last part's first
+  // words and "…" ("…/release…"); with no "/", its first words and "…". '' where none of those fits:
+  // the head then names the base but does not draw it (changes.js).
+  function cutBase(base, room, ink) {
+    const b = String(base == null ? '' : base), E = '…';
+    if (ink(b) <= room) return b;
+    const words = (text, before, after) => { const at = wordEnds(text).find(i => ink(before + text.slice(0, i) + after) <= room); return at ? text.slice(0, at) : ''; };
+    const at = b.lastIndexOf('/');
+    if (at < 0) { const w = words(b, '', E); return w && w + E; }
+    const head = b.slice(0, at), tail = b.slice(at);
+    if (ink(E + tail) <= room) {
+      const parts = []; for (let i = head.length - 1; i > 0; i--) if (head[i] === '/') parts.push(head.slice(0, i));
+      const lead = parts.find(h => ink(`${h}/${E}${tail}`) <= room);
+      return lead ? `${lead}/${E}${tail}` : E + tail;
+    }
+    const w = words(tail, E, E);
+    return w && E + w + E;
   }
 
   // most is the largest change size of the rows, the one scale of their change-size bars.
@@ -233,7 +263,7 @@ const changesutil = (() => {
     return at < 0 ? l : l.slice(0, at) + (/…$/.test(l) ? '…' : '');
   }
 
-  return { shortFoot, twins, cutName, tailStarts, CHIPS, SEG_MAX, LETTER_WORDS, letter, size, statText, fileModel, rows, only, countFiles, fileCounts, toReview, fileState, filtered, chips, progress, fileProgress, repoFiles, summaryLine, segs, repoCount, roundEmptyText, tabs, cutBranch, pullLabel, most };
+  return { shortFoot, twins, cutName, tailStarts, CHIPS, SEG_MAX, LETTER_WORDS, letter, size, statText, fileModel, rows, only, countFiles, fileCounts, toReview, fileState, filtered, chips, progress, fileProgress, repoFiles, summaryLine, segs, repoCount, roundEmptyText, tabs, cutBranch, cutBase, pullLabel, most };
 })();
 
 if (typeof module !== 'undefined') module.exports = changesutil;

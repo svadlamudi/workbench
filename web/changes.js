@@ -22,7 +22,7 @@
   const R = reviewutil;
   const plural = (n, word) => `${n.toLocaleString()} ${word}${n === 1 ? '' : 's'}`;
   const START_WAIT = 15000; // ms reviewMode.start waits for a workspace's changes to load
-  const ICON_BRANCH = '<svg class="cvp-bi" viewBox="0 0 16 16" width="14" height="14"><circle cx="4.5" cy="4" r="1.8" fill="none" stroke="currentColor" stroke-width="1.2"/><circle cx="11.5" cy="12" r="1.8" fill="none" stroke="currentColor" stroke-width="1.2"/><path d="M4.5 5.8V9a3 3 0 003 3h2.2M11.5 10.2V7a3 3 0 00-3-3H6.3" fill="none" stroke="currentColor" stroke-width="1.2"/></svg>';
+  const ICON_BRANCH = '<svg class="cvp-bi" aria-hidden="true" viewBox="0 0 16 16" width="14" height="14"><circle cx="4.5" cy="4" r="1.8" fill="none" stroke="currentColor" stroke-width="1.2"/><circle cx="11.5" cy="12" r="1.8" fill="none" stroke="currentColor" stroke-width="1.2"/><path d="M4.5 5.8V9a3 3 0 003 3h2.2M11.5 10.2V7a3 3 0 00-3-3H6.3" fill="none" stroke="currentColor" stroke-width="1.2"/></svg>';
   const LAG_EVERY = 60000;   // ms between two reads of how far a workspace's repos are behind origin/main, for the badge
   const QUEUED_EVERY = 5000; // the same while its pull is queued, until it leaves the queue
 
@@ -507,10 +507,15 @@
     if (k && pullBtn.previousElementSibling !== k) k.after(pullBtn);
   }
 
-  // fitBranch cuts the head's branch to its room keeping the ticket key, its last part
-  // (changesutil.cutBranch), measured in its own font; " vs <base>" is never cut, and the whole
+  // fitBranch cuts the head's branch to its room keeping the ticket key, its last part, and whole
+  // words (changesutil.cutBranch), measured in its own font; " vs <base>" is never cut, and the whole
   // branch stays in the head's tooltip. Where Pull beside it cuts the branch's last part (its key) or
   // leaves it no room at all, Pull is its count alone and the branch gives up its icon (data-tight).
+  // Where not even the branch's first word fits, the branch is its icon alone (data-bn="icon"), named
+  // by it; where not even that fits beside its base, the icon is named but not drawn (data-bn="none").
+  // The branch gives way first: only then is the base cut, by whole words keeping its last part
+  // (changesutil.cutBase, data-base="cut"), and where not even "…/<last part's first word>…" fits,
+  // " vs <base>" is named but not drawn (data-base="none"); the head's button is then named whole.
   // It runs as the head is drawn and as its width changes.
   function fitBranch() {
     const tight = on => { pullBtn.toggleAttribute('data-tight', on); topEl.toggleAttribute('data-tight', on); };
@@ -527,18 +532,71 @@
   function cutBn() {
     const bn = topEl.querySelector('.cvp-bn');
     if (!bn) return;
+    wholeBase();
+    fitBn(bn);
+    if (topEl.dataset.bn === 'none' && wbutil.overflows(bn.parentElement)) cutBase(bn);
+  }
+  function fitBn(bn) {
     const whole = bn.dataset.whole || bn.textContent;
     bn.dataset.whole = whole;
+    lone(whole, '');
     if (bn.textContent !== whole) bn.textContent = whole;
     if (!wbutil.overflows(bn)) return;
     const cs = getComputedStyle(bn), ink = measureIn(`${cs.fontStyle} ${cs.fontWeight} ${cs.fontSize} ${cs.fontFamily}`);
     // a cut is tried again narrower while it passes its box by any part of a pixel (wbutil.overflows,
     // W120b): whole pixels (scrollWidth) read a letter clipped by 0.4px as fitting
+    let cut = '';
     for (let i = 0, room = bn.clientWidth; i < FIT_TRIES; i++) {
-      bn.textContent = U.cutBranch(whole, room, ink);
-      if (!wbutil.overflows(bn)) break;
+      bn.textContent = cut = U.cutBranch(whole, room, ink);
+      if (!cut || !wbutil.overflows(bn)) break;
       room -= Math.max(0, bn.scrollWidth - bn.clientWidth) + 1;
     }
+    if (cut && !wbutil.overflows(bn)) return;
+    lone(whole, 'icon');
+    if (wbutil.overflows(bn.parentElement)) lone(whole, 'none');
+  }
+  // lone gives the branch's place to its icon named by the branch (W122c): drawn ("icon"), or, where
+  // the icon does not fit beside the base either (Pull's count of two figures), named only ("none");
+  // '' gives the branch its words back
+  function lone(whole, how) {
+    const bi = topEl.querySelector('.cvp-bi');
+    if (how) topEl.dataset.bn = how; else delete topEl.dataset.bn;
+    if (!bi) return;
+    if (how) { bi.setAttribute('role', 'img'); bi.setAttribute('aria-label', whole); bi.removeAttribute('aria-hidden'); }
+    else { bi.removeAttribute('role'); bi.removeAttribute('aria-label'); bi.setAttribute('aria-hidden', 'true'); }
+  }
+  // wholeBase gives the base its words back; cutBase cuts it to the room its key leaves it, by whole
+  // words (W122c2), tried again narrower while the key still passes its box by any part of a pixel
+  const fontOf = el => { const cs = getComputedStyle(el); return measureIn(`${cs.fontStyle} ${cs.fontWeight} ${cs.fontSize} ${cs.fontFamily}`); };
+  // pastBy is how far el's contents pass the end of its content box, in px
+  const pastBy = el => {
+    const r = document.createRange(), cs = getComputedStyle(el);
+    r.selectNodeContents(el);
+    return r.getBoundingClientRect().right - (el.getBoundingClientRect().right - (parseFloat(cs.borderRightWidth) || 0) - (parseFloat(cs.paddingRight) || 0));
+  };
+  function wholeBase() {
+    const base = topEl.querySelector('.cvp-base'), key = topEl.querySelector('.tp-key');
+    delete topEl.dataset.base;
+    if (key) key.removeAttribute('aria-label');
+    if (!base) return;
+    const whole = base.dataset.whole || base.textContent;
+    base.dataset.whole = whole;
+    if (base.textContent !== whole) base.textContent = whole;
+  }
+  function cutBase(bn) {
+    const base = topEl.querySelector('.cvp-base'), keyEl = bn.parentElement;
+    if (!base) return;
+    const whole = base.dataset.whole, ink = fontOf(base);
+    topEl.dataset.base = 'cut';
+    const btn = topEl.querySelector('.tp-key');
+    if (btn) btn.setAttribute('aria-label', `${bn.dataset.whole} vs ${whole}`);
+    let cut = '';
+    for (let i = 0, room = base.getBoundingClientRect().width - pastBy(keyEl); i < FIT_TRIES; i++) {
+      base.textContent = cut = U.cutBase(whole, room, ink);
+      if (!cut || !wbutil.overflows(keyEl)) break;
+      room -= Math.max(0, pastBy(keyEl)) + 1;
+    }
+    if (!cut || wbutil.overflows(keyEl)) { base.textContent = whole; topEl.dataset.base = 'none'; }
   }
   if (typeof ResizeObserver !== 'undefined') new ResizeObserver(() => fitBranch()).observe(topEl);
 
@@ -1783,23 +1841,29 @@
     if (!lagTimer) lagTimer = setTimeout(() => { lagTimer = 0; readLag().finally(watchQueue); }, QUEUED_EVERY);
   }
 
-  // renderPull shows the head's Pull in a ticket's workspace only while there is something to say: its
-  // repos behind origin/main as of the last fetch, but those whose PR is merged (wbutil.behindBadge),
+  // renderPull shows the head's Pull in every ticket's workspace, never hidden for its state (W122):
+  // its repos behind origin/main as of the last fetch, but those whose PR is merged (wbutil.behindBadge),
   // a neutral count of their commits; Pull queued while its pull waits for the ticket's claude, whose
   // status it then reads again (watchQueue); Pulling… with the spinner while this tab has its pull in
-  // flight. Up to date, a server without it, or a workspace it says is no ticket's, shows none: Pull in
-  // latest main… stays in the slot head's ⋯.
+  // flight. Up to date, it is off and says so ("Up to date", folded to its ↓ where the head is tight,
+  // the why in its tooltip and name), and before its first read it is off, its ↓ alone. A server
+  // without it, or a workspace it says is no ticket's, has no Pull in latest main: none shows there.
+  // Pull in latest main… stays in the slot head's ⋯ (it fetches again).
   function renderPull() {
     const ws = pullSpace(), on = !!ws && pullable(ws.path), l = on && lags.get(ws.path);
     const badge = wbutil.behindBadge(l ? l.repos : []), q = l && l.queued, running = on && pulling.has(ws.path);
+    const read = !!l && l.at > 0, fresh = on && read && !badge.n && !q && !running, unread = on && !read && !q && !running;
     for (const b of pullButtons()) {
-      b.classList.toggle('hidden', !(on && (badge.n || q || running)));
+      b.classList.toggle('hidden', !on);
+      b.disabled = fresh || unread;
+      b.toggleAttribute('data-fresh', fresh);
+      b.toggleAttribute('data-unread', unread);
       if (!on) continue;
       const n = $('.cv-pull-n', b);
       n.textContent = badge.commits && !running ? badge.commits.toLocaleString() : '';
       n.classList.toggle('hidden', !badge.n || running);
       b.toggleAttribute('data-n', !!badge.n && !running);
-      $('.cv-pull-label', b).textContent = changesutil.pullLabel(!!q, running);
+      $('.cv-pull-label', b).textContent = fresh ? 'Up to date' : changesutil.pullLabel(!!q, running);
       const spin = $('.ld-spin', b);
       if (running && !spin) b.insertAdjacentHTML('afterbegin', '<span class="ld-spin" aria-hidden="true"></span>');
       else if (!running && spin) spin.remove();
@@ -1807,6 +1871,12 @@
       b.toggleAttribute('data-pulling', running);
       if (b.isConnected) fitBranch();
       if (running) b.setAttribute('aria-busy', 'true'); else b.removeAttribute('aria-busy');
+      if (fresh || unread) {
+        const why = fresh ? 'Up to date with origin/main' : 'Reading how far behind origin/main it is';
+        b.title = fresh ? `${why}\nAs of the last fetch: Pull in latest main… in ⋯ fetches again` : why;
+        b.setAttribute('aria-label', `Pull in latest main: ${why[0].toLowerCase()}${why.slice(1)}`);
+        continue;
+      }
       b.title = (running ? 'Pulling in latest main: open it to see how it goes\n' : '') + (q ? wbutil.queuedText(q, ws.key) + '\n' : '') + (badge.tip ? badge.tip + '\n' : '')
         + `Pull in latest main: fetch origin main in each repo, choose what to do with each, then have ${ws.key}'s Claude session do it (${wbprofile.opLabel('pullMain', ws.key)} …)`;
       b.setAttribute('aria-label', `Pull in latest main${running ? ', pulling' : q ? ', queued' : ''}${badge.n ? `, ${badge.label}` : ''}`);
@@ -2166,7 +2236,7 @@
   // CB.pullMain opens Pull in latest main for a ticket's workspace (open(path)), as the workspace
   // tab's menu does.
   // behind is the head's count of commits behind origin/main ('' for none), for the workspace menu's hint
-  CB.pullMain = { open: pullDialog, applies: pullable, behind: () => (pullBtn.classList.contains('hidden') ? '' : $('.cv-pull-n', pullBtn).textContent) };
+  CB.pullMain = { open: pullDialog, applies: pullable, behind: () => (pullBtn.classList.contains('hidden') || !pullBtn.hasAttribute('data-n') ? '' : $('.cv-pull-n', pullBtn).textContent) };
 
   // the badge is read once the changes landed: not beside a switch's read, nor on the kept list it
   // draws first; a workspace shown with no read to wait for (the first one, a project's own) reads it

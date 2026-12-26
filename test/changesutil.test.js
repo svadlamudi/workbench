@@ -83,17 +83,42 @@ test('tabs carry the files of each scope where known', () => {
   assert.deepEqual(U.tabs(true, { local: 0 }).map(t => [t.count, t.on]), [['', false], [0, true]]);
 });
 
-test('cutBranch keeps the key', () => {
+test('cutBranch keeps the key, cutting only where a word ends', () => {
   const ink = s => s.length * 7;
   const cases = [
     [['devuser/KEY-1145', 200], 'devuser/KEY-1145'],
-    [['devuser/KEY-1145', 90], 'de…/KEY-1145'],
-    [['devuser/KEY-1145', 60], '…/KEY-1…'],
-    [['devuser/KEY-1145-partner-admin', 200], 'devu…/KEY-1145-partner-admin'],
-    [['devuser/KEY-1145-partner-admin', 150], '…/KEY-1145-partner-a…'],
-    [['main', 20], 'm…'],
+    [['devuser/KEY-1145', 90], '…/KEY-1145'],
+    [['me/feature/KEY-1145', 120], 'me…/KEY-1145'],
+    [['devuser/KEY-1145', 60], ''],
+    [['devuser/KEY-1145-partner-admin', 200], '…/KEY-1145-partner-admin'],
+    [['devuser/KEY-1145-partner-admin', 150], '…/KEY-1145-partner…'],
+    [['devuser/KEY', 60], '…/KEY'],
+    [['main-feature', 50], 'main…'],
+    // W122d: never ending inside the ticket key ("…/PROJ…"): the key whole or nothing
+    [['me/PROJ-12-stream-the-invoice-export-rows-by-cursor', 70], '…/PROJ-12…'],
+    [['me/PROJ-12-stream-the-invoice-export-rows-by-cursor', 69], ''],
+    [['me/PROJ-12', 40], ''],
+    // with no key the last part keeps its word cuts
+    [['me/nt-make-the-csv-export', 70], '…/nt-make…'],
+    // not even a first word fits: '' (the head shows the branch's icon alone)
+    [['devuser/KEY-1145', 30], ''],
+    [['devuser/KEY', 30], ''],
+    [['main', 20], ''],
   ];
   for (const [[b, room], want] of cases) assert.equal(U.cutBranch(b, room, ink), want, `${b} in ${room}`);
+  // W122c2: the base by whole words, its last part kept while it fits
+  const bases = [
+    [['origin/main', 200], 'origin/main'],
+    [['origin/team/feature/main', 140], 'origin/team/…/main'],
+    [['origin/team/feature/main', 100], 'origin/…/main'],
+    [['origin/team/feature/main', 60], '…/main'],
+    [['origin/release-2', 90], '…/release-2'],
+    [['origin/release-2', 70], '…/release…'],
+    [['origin/release-2', 40], ''],
+    [['release-2026-12', 70], 'release…'],
+    [['main', 20], ''],
+  ];
+  for (const [[b, room], want] of bases) assert.equal(U.cutBase(b, room, ink), want, `base ${b} in ${room}`);
   assert.deepEqual([U.pullLabel(), U.pullLabel(true), U.pullLabel(false, true), U.pullLabel(true, true)], ['Pull', 'Pull queued', 'Pulling…', 'Pulling…']);
   assert.equal(U.most([{ adds: 3, dels: 1 }, { adds: 96, dels: 0 }, {}]), 96);
 });

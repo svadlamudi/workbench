@@ -49,14 +49,27 @@
 .cvp .tp-head > .tp-sp { display: none; }
 .cvp .tp-head > .pa-q { grid-column: 3; margin-left: 8px; padding-right: 6px; }
 .cvp .tp-head > #tbPull { grid-column: 2; margin-left: 8px; height: var(--h-ctl, 24px); padding: 0 6px; gap: 5px; border-radius: 6px; font: inherit; color: var(--text-dim); }
-.cvp .tp-head > #tbPull:hover { background: var(--g-35); color: var(--g-ff); }
+.cvp .tp-head > #tbPull:hover:not(:disabled) { background: var(--g-35); color: var(--g-ff); }
+/* off (W122: shown, never hidden for its state): up to date, or before its first read; the why in its tooltip */
+.cvp .tp-head > #tbPull:disabled { opacity: .5; cursor: default; }
+.cvp .tp-head > #tbPull[data-unread] > .cv-pull-label, .cvp .tp-head > #tbPull[data-tight][data-fresh] > .cv-pull-label { display: none; }
 .cvp .tp-head > #tbPull svg { width: 12px; height: 12px; color: inherit; }
 .cvp .tp-head > #tbPull .ld-spin { margin-right: 0; }
 .cvp .tp-head > #tbPull[data-pulling] svg { display: none; }
 /* too narrow for the branch's shortest cut beside it, Pull is its count alone (changes.js fitBranch) */
 .cvp .tp-head > #tbPull[data-tight] { margin-left: 4px; padding: 0 4px; }
 .cvp .tp-head > #tbPull[data-tight][data-n] > :is(svg, .cv-pull-label) { display: none; }
-.cvp-top[data-tight] .cvp-bi { display: none; }
+.cvp-top[data-tight]:not([data-bn]) .cvp-bi { display: none; }
+/* not even the branch's first word fits: the branch is its icon alone, named by it (changes.js lone),
+   at a head icon's 13px and closer to "vs" by its own blank edge, so it fits where the branch's least
+   word did not (a 412px window's 160px sidebar with Pull beside it); where the icon does not fit
+   either, it is named but not drawn, out of the line */
+.cvp-top[data-bn] .cvp-bn { display: none; }
+.cvp-top[data-bn="icon"] .cvp-bi { width: 13px; height: 13px; margin-right: -2px; }
+/* the branch gone, a base too long for its room is cut by whole words, keeping its last part (changes.js
+   cutBase, data-base="cut"); where none of its cuts fits, " vs <base>" is named but not drawn ("none") */
+.cvp-top[data-bn="none"] .cvp-bi,
+.cvp-top[data-base="none"] :is(.cvp-vs, .cvp-base) { position: absolute; width: 1px; height: 1px; overflow: hidden; clip-path: inset(50%); }
 .cvp button.tp-key { max-width: 100%; }
 .cvp .tp-key .pa-keyt { white-space: nowrap; }
 .cvp-bi { flex: none; color: var(--text-dim); }
