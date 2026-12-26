@@ -103,6 +103,44 @@
           check('the empty editor\'s list shows at 600, 280, 200 and 132 wide (412\'s editor beside the Tree), and not at 60', [600, 280, 200, 132, 60].map(w => !hidden.includes(w)), [true, true, true, true, false]);
         }
       });
+      // w124a: a side slot folded in a window too narrow for both (the left kept), its pane changed by
+      // panes.show or by its strip button: the asked pane shows, the slot unfolded (the left folding),
+      // where it stayed folded, #rpanel display: none while the slot said it showed the pane
+      if (window.NARROW) await part(async () => {
+        const rp = $1('#rpanel'), app = $1('#app');
+        const state = () => ({ active: CB.panes.active('right'), visible: CB.panes.visible('right'), drawn: rp.checkVisibility(), foldRight: app.classList.contains('fold-right'), foldLeft: app.classList.contains('fold-left'),
+          body: (() => { const b = rp.querySelector(`:scope > [data-rp-pane="${CB.panes.active('right')}"]`); return !!b && b.checkVisibility(); })() });
+        const strip = () => [...document.querySelectorAll('#rstrip [data-rtool]')].filter(b => !b.classList.contains('hidden')).map(b => b.dataset.rtool);
+        const foldRight = async first => {
+          CB.panes.show(first, 'api'); await settle();
+          CB.panes.show('project', 'api'); await settle();
+          return state();
+        };
+        const tools = strip(), [a, b] = tools;
+        const pre = await foldRight(a);
+        check(`at ${W}: the right slot on ${a}, folded behind the left (the precondition)`, [pre.active, pre.visible, pre.drawn, pre.foldRight], [a, true, false, true]);
+        CB.panes.show(b, 'api'); await settle();
+        check(`at ${W}: folded, panes.show('${b}'): ${b} shows, the right slot unfolded and drawn, the left folded`, state(), { active: b, visible: true, drawn: true, foldRight: false, foldLeft: true, body: true });
+        const pre2 = await foldRight(a);
+        check(`at ${W}: again on ${a}, folded`, [pre2.active, pre2.foldRight], [a, true]);
+        $1(`#rstrip [data-rtool="${b}"]`).click(); await settle();
+        check(`at ${W}: folded, ${b}'s strip button pressed: ${b} shows, the right slot unfolded and drawn, the left folded`, state(), { active: b, visible: true, drawn: true, foldRight: false, foldLeft: true, body: true });
+        // the same on the left: the left slot on Project folded behind the right, its view changed
+        const side = $1('#sidebar'), view = () => (CB.views && CB.views.current ? CB.views.current() : '');
+        const left = () => ({ view: view(), drawn: side.checkVisibility(), foldLeft: app.classList.contains('fold-left'), foldRight: app.classList.contains('fold-right'), body: !!$1('#viewChanges') && $1('#viewChanges').checkVisibility() });
+        const foldLeft = async () => { CB.panes.show('project', 'api'); await settle(); CB.panes.show(a, 'api'); await settle(); return left(); };
+        const pre3 = await foldLeft();
+        check(`at ${W}: the left slot on Project, folded behind the right (the precondition)`, [pre3.view, pre3.drawn, pre3.foldLeft], ['project', false, true]);
+        CB.panes.show('changes', 'api'); await settle();
+        check(`at ${W}: folded, panes.show('changes'): Changes shows, the left slot unfolded and drawn, the right folded`, left(), { view: 'changes', drawn: true, foldLeft: false, foldRight: true, body: true });
+        await foldLeft();
+        $1('#toolstrip .vs-btn[data-view="changes"]').click(); await settle();
+        check(`at ${W}: folded, the Changes strip button pressed: Changes shows, the left slot unfolded and drawn, the right folded`, left(), { view: 'changes', drawn: true, foldLeft: false, foldRight: true, body: true });
+        // the palette's Show Changes and a notice's Open ask through CB.views.show, not the strip
+        await foldLeft();
+        CB.views.show('changes', { focus: true }); await settle();
+        check(`at ${W}: folded, CB.views.show('changes') (the palette's Show Changes): Changes shows, the left slot unfolded and drawn, the right folded`, left(), { view: 'changes', drawn: true, foldLeft: false, foldRight: true, body: true });
+      });
       check('no uncaught errors', window.ERRORS || [], []);
     } catch (e) { OUT.error = String(e && e.stack || e); }
     OUT.passed = `${OUT.cases.filter(c => c.ok).length} of ${OUT.cases.length}`;

@@ -1976,9 +1976,18 @@ function followFind(on) {
   } else if (!on && st.shown && st.tab === 'find') Object.assign(st, { shown: false, max: false });
 }
 
+// takeRoom gives a side slot asked to show a pane the room, in a window too narrow for both side slots
+// (layoutSizes folds the one not kept): the other side folds. A pane asked for is drawn, not left
+// behind its slot's fold with the slot saying it shows (w124a: at 412 the right slot folded behind the
+// left, its pane changed by panes.show or its strip button, kept #rpanel display: none).
+function takeRoom(slot) {
+  if (slot !== 'bottom' && $('#app').classList.contains(`fold-${slot}`)) layoutSizes(slot);
+}
+
 // showSlot shows a pane in the slot that docks it (asked names the slot the caller thought of: the
-// pane's home). Showing what shows already changes nothing and tells nothing; via says what asked
-// (strip, tab, dock or api). A right tool asked for under the board shows once the editor is back.
+// pane's home), its side slot taking the room where both cannot show (takeRoom). Showing what shows
+// already changes nothing and tells nothing; via says what asked (strip, tab, dock or api). A right
+// tool asked for under the board shows once the editor is back.
 function showSlot(asked, tab, via = 'api') {
   followPlace();
   const slot = slotOf(tab), kind = kindOf(tab);
@@ -1992,7 +2001,7 @@ function showSlot(asked, tab, via = 'api') {
       return;
     }
     if (CB.views && (findShown() || CB.views.current() !== tab)) CB.views.show(tab);
-    else if ($('#app').classList.contains('fold-left')) layoutSizes('left');
+    takeRoom('left');
     return;
   }
   if (!availHere(tab)) {
@@ -2006,13 +2015,16 @@ function showSlot(asked, tab, via = 'api') {
   const st = slotState(slot);
   // shown already, but folded in a narrow window: it takes the room, the other side folding (as its
   // strip button does)
-  if (st.shown && st.tab === tab) { if (slot !== 'bottom' && $('#app').classList.contains(`fold-${slot}`)) layoutSizes(slot); return; }
+  if (st.shown && st.tab === tab) { takeRoom(slot); return; }
   unmaxOthers(slot);
   if (slot === 'left') clearLeft();
   else if (st.shown) paneLeave(st.tab);
   Object.assign(st, { tab, shown: true });
   quietly(() => { if (kind === 'find' && !findShown()) showBottom('find'); });
   renderSlots();
+  // a slot shown already, folded, changing its pane: renderSlots keeps the side it kept (nothing
+  // opened), so the pane asked for takes the room here
+  takeRoom(slot);
   if (kind === 'pane') rightHook(tab, 'show');
   if (kind === 'find' && via !== 'api') { const q = $('.cb-find-q'); if (q) { q.focus(); q.select(); } }
   emit('rpanel', { tab, via, slot });
@@ -2377,8 +2389,10 @@ function initRight() {
   CB.on('dash', () => syncDash(true));
   CB.on('project', () => { if (walkShown()) syncWalk(); });
   CB.on('workspace', () => { followWorkspace(); syncTicket(); });
+  let sideViewWas = '';
   CB.on('sideview', d => {
-    const v = (d && d.view) || '', here = !v || slotOf(v) === 'left';
+    const v = (d && d.view) || '', here = !v || slotOf(v) === 'left', changed = v !== sideViewWas;
+    sideViewWas = v;
     if (findShown() && slotOf('find') === 'left' && here && d && d.view !== 'find') {
       bottomHook(S.bottomTab, 'hide');
       bottomWant = { bot: false, botTab: S.bottomTab || null };
@@ -2388,6 +2402,10 @@ function initRight() {
     if (!quiet) followView(v);
     renderSlots();
     queueMicrotask(sideShown); // changes.js shows or hides the sidebar after telling: the slot says
+    // a view asked for (not a place's layout coming back) in a sidebar folded behind the right takes
+    // the room, once changes.js has shown it (takeRoom, w124a: the palette's Show Changes, a job's or
+    // a notice's Open, as the strip's button)
+    if (v && here && changed && !quiet && !framing) queueMicrotask(() => takeRoom('left'));
     if (!framing) emitPane(here ? 'left' : slotOf(v || 'project'), here ? leftTab() : v, 'api');
   });
   CB.on('project-loaded', restoreBottom);
