@@ -125,10 +125,11 @@
         await settle();
       });
       await part(async () => {
-        // w122e: a comment's row (pane.js commentRow: .pa-cr > .tp-cr > .tp-tx.wclip) narrowed a tenth
-        // of a pixel at a time across its words' width: at every step its words are whole or cut where
-        // one ends (wordclip), never "to…" by CSS. A width that changes within one whole pixel
-        // (offsetWidth the same) is a change wordclip fits again (o-home's 0.625px at 1440)
+        // w122e: wordclip's own case, on a row built here as paneutil.commentRow draws it since w123c
+        // (.pa-cr > .tp-cr > .tp-tx.wclip; the panes' own rows are commentrowfit.html's), narrowed a
+        // tenth of a pixel at a time across its words' width: at every step its words are whole or cut
+        // where one ends, never "to…" by CSS. A width that changes within one whole pixel (offsetWidth
+        // the same) is a change wordclip fits again
         const host = document.createElement('div');
         host.className = 'tp pa';
         host.style.cssText = 'position: fixed; left: 20.3px; top: 220px; width: 900px; z-index: 99999; background: #222;';

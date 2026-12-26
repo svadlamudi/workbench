@@ -1,0 +1,42 @@
+<!doctype html>
+<html lang="en"><head><meta charset="utf-8"><title>Workbench: a comment row's words cut where a word ends, in the panes that draw it, in a browser</title>
+<!-- The browser test of the shared comment row's words (paneutil.commentRow) in the panes that draw
+     it, the Comments pane and Rounds (run.mjs runs it in headless Chrome, and in 412px and 380px
+     frames; the page runs itself again in a 1440 x 900 one): web/index.html as the app ships it, on
+     roundsstub.js's server, its comments' words made longer than a row (the demo's "Reports is where
+     they look today: …" among them). commentrowfitcases.js writes its findings as JSON into #out. -->
+<base href="../../web/">
+<script src="../test/browser/roundsstub.js"></script>
+<script src="../test/browser/notifyfake.js"></script>
+<script src="../test/browser/activityfake.js"></script>
+<script>
+// WORDS are the comments' words, each longer than a row at any width the cases read; three more drafts
+// fill the Drafts tab
+window.WORDS = {
+  c1: 'Retry on 503 too, and on a reset connection, since the export service drops idle sockets after a minute',
+  c2: 'This loop never backs off: a refused sign-in retries at once and keeps the account locked for the hour',
+  c3: 'Say why not a queue here, when the reports page already reads the same months in the background',
+  c4: 'Reports is where they look today: link the export from there too?',
+  c5: 'Wrap the error with the account ID kept, so the support team can find the failing sign-in in the logs',
+  c6: 'Name the retry budget after what it limits, the attempts per account within one window of an hour',
+  c7: 'Accountants want a month of invoices without opening each one: one download per month, zipped',
+};
+for (const c of REVIEW.comments) if (WORDS[c.id]) c.body = WORDS[c.id];
+for (const [id, start] of [['c5', 9], ['c6', 18], ['c7', 26]]) REVIEW.comments.push({ ...REVIEW.comments.find(c => c.id === 'c4'), id, start, end: start, body: WORDS[id] });
+// INDEX is web/index.html as the app ships it, its web fonts left out: the page reaches no network.
+window.INDEX = (() => {
+  const x = new XMLHttpRequest();
+  x.open('GET', 'index.html', false);
+  x.send();
+  return x.responseText.replace(/<link[^>]*fonts\.(googleapis|gstatic)\.com[^>]*>\n?/g, '');
+})();
+const part = tag => INDEX.slice(INDEX.indexOf(`<${tag}>`) + tag.length + 2, INDEX.indexOf(`</${tag}>`));
+document.write(part('head'));
+</script>
+</head><body>
+<script>document.write(part('body'));</script>
+<pre id="out">pending</pre>
+<script src="../test/browser/narrow.js"></script>
+<script src="../test/browser/wordcut.js"></script>
+<script src="../test/browser/commentrowfitcases.js"></script>
+</body></html>

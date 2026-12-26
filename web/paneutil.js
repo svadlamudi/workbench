@@ -502,13 +502,13 @@ const paneutil = (() => {
     : str(who).startsWith('gh:') ? `<span class="pa-av pa-av-gh" title="${esc(str(who).slice(3))} on GitHub">${GH_MARK}<span class="pa-avn">${esc(str(who).slice(3))}</span></span>`
       : who ? `<span class="pa-av">${esc(who)}</span>` : '');
   // commentRow is a comment as one row (26) that opens in place: state glyph, where it is (mono),
-  // its lead line (leadLine's text), its tag as a chip, the bot's avatar on an agent's, one state
-  // word, and the row's ⋯ (the same menu as a right click, pane.js). out is a draft left out of its
-  // round (dim, struck).
+  // its lead line (leadLine's text, cut where a word ends: wclip, its pane watched, w123c), its tag
+  // as a chip, the bot's avatar on an agent's, one state word, and the row's ⋯ (the same menu as a
+  // right click, pane.js). out is a draft left out of its round (dim, struck).
   function commentRow({ id = '', st = 'open', glyph: g = null, place = '', shared = 0, text = '', tag = '', who = '', word = '', tone = '', open = false, detail = '', out = false, menu = true, data = {}, tip = '' } = {}) {
     const d = Object.fromEntries(Object.entries(data).map(([k, v]) => [`data-${k}`, v]));
     return `<div class="pa-row pa-cr${out ? ' out' : ''}" data-st="${stateOf(st)}"${attrs({ 'data-id': id || null, ...d, 'data-open': open })}>`
-      + `<button class="tp-cr" data-pa="row" aria-expanded="${!!open}"${tip ? ` title="${esc(tip)}"` : ''}>${g == null ? glyph(st) : g}${placeCell(place, shared)}<span class="tp-tx">${esc(text)}</span>${tagChip(tag)}${avatar(who)}${word ? `<span class="tp-ev"${tone ? ` data-st="${esc(tone)}"` : ''}>${esc(word)}</span>` : ''}</button>`
+      + `<button class="tp-cr" data-pa="row" aria-expanded="${!!open}"${tip ? ` title="${esc(tip)}"` : ''}>${g == null ? glyph(st) : g}${placeCell(place, shared)}<span class="tp-tx wclip">${esc(text)}</span>${tagChip(tag)}${avatar(who)}${word ? `<span class="tp-ev"${tone ? ` data-st="${esc(tone)}"` : ''}>${esc(word)}</span>` : ''}</button>`
       + `${menu ? `<button class="pa-ib pa-more hit" data-pa="more" tabindex="-1" aria-haspopup="menu" aria-expanded="false" title="More (or right-click)" aria-label="More">${ic('more', 14)}</button>` : ''}`
       + `${open && detail ? `<div class="tp-crx">${detail}</div>` : ''}</div>`;
   }
@@ -519,10 +519,13 @@ const paneutil = (() => {
     ? `<div class="pa-rbox on"><textarea data-pa="reply-field" rows="2" placeholder="${esc(placeholder)}" aria-label="${esc(placeholder)}" spellcheck="true"></textarea><span class="pa-q">${kbd('⌘↵')} adds it · ${kbd('Esc')}</span></div>`
     : `<button class="pa-rbox" data-pa="reply">${esc(placeholder)}${kbd(key)}</button>`);
   // foldLine is the round line (28): the chevron only folds, then the round's glyph, its name, a dim
-  // summary and at the right its small outcome bar or a hint. dim is an older round's. keys is the
-  // shortcut the hint names, as aria-keyshortcuts takes it, for a screen reader.
-  function foldLine({ id = '', st = '', label = '', meta = '', right = '', open = false, body = '', dim = false, keys = '' } = {}) {
-    return `<details class="tp-fold pa-fold pa-rf${dim ? ' dim' : ''}"${attrs({ open, 'data-fold': id || null })}><summary${keys ? ` aria-keyshortcuts="${esc(keys)}"` : ''}>${ic('chevr', 12, 'tp-ic')}${st ? glyph(st) : ''}<b>${esc(label)}</b><span class="m"${meta ? ` title="${esc(meta)}"` : ''}>${esc(meta)}</span><span class="pa-sp"></span>${right}</summary>`
+  // summary and at the right its small outcome bar or a hint. The summary, under a watched pane, is
+  // cut where a word ends, or gives way where not even its first word fits ("sent…", never "sent Th…"
+  // or "s…": wclip wclip-gone, w123d); tip, the line's tooltip, then still has its words. dim is an
+  // older round's. keys is the shortcut the hint names, as aria-keyshortcuts takes it, for a screen
+  // reader.
+  function foldLine({ id = '', st = '', label = '', meta = '', right = '', open = false, body = '', dim = false, keys = '', tip = '' } = {}) {
+    return `<details class="tp-fold pa-fold pa-rf${dim ? ' dim' : ''}"${attrs({ open, 'data-fold': id || null })}><summary${keys ? ` aria-keyshortcuts="${esc(keys)}"` : ''}${tip ? ` title="${esc(tip)}"` : ''}>${ic('chevr', 12, 'tp-ic')}${st ? glyph(st) : ''}<b>${esc(label)}</b><span class="m wclip wclip-gone"${meta ? ` title="${esc(meta)}"` : ''}>${esc(meta)}</span><span class="pa-sp"></span>${right}</summary>`
       + `<div class="pa-rfb">${body}</div></details>`;
   }
 

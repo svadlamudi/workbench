@@ -417,7 +417,37 @@
       window.removeEventListener('error', onErr);
       check('W119e: a path row sized by its words grows back as its room does: at each width the same on the way up as on the way down, whole at 600px',
         [seen.slice(4).reverse(), seen[0] === FULL && seen[8] === FULL, seen[4] !== FULL], [seen.slice(0, 5), true, true]);
-      check('W119e: and its resizes raise no ResizeObserver loop error', loops, []);
+      check('W119e: and its resizes raise no ResizeObserver loop error', [...loops], []);
+      // W123a: a sibling's own size changing (no DOM change, so no refit but the observer's) moves the row
+      // alone, and its fit moves the row and its parent again: none of it left untold
+      loops.length = 0;
+      window.addEventListener('error', onErr);
+      box.style.width = '420px';
+      const quiet = async () => { await sleep(40); const t0 = performance.now(); while (!wordclip.settled(box) && performance.now() - t0 < 3000) await sleep(10); await sleep(40); };
+      await quiet();
+      const sib = box.querySelector('label > span:last-child'), cuts = [], shown = [], start = el.textContent;
+      for (const pad of [40, 80, 120, 80, 40, 0]) { sib.style.paddingLeft = `${pad}px`; await quiet(); cuts.push(el.textContent !== FULL); shown.push(el.textContent); }
+      window.removeEventListener('error', onErr);
+      check('W123a: a path row moved by a sibling growing and shrinking is fitted each time, its fit raising no ResizeObserver loop error', [cuts.every(Boolean), [...loops]], [true, []]);
+      // W123b: the sibling shrinking gives the row its room back (its parent's width the same, no DOM change):
+      // at each padding on the way down the row shows what it showed there on the way up, at 0 what it
+      // showed first, and with the sibling gone to nothing the whole path; none of it a loop error
+      check('W123b: a path row given its room back by a sibling shrinking shows what it showed at that room on the way up, its first fit at the sibling\'s first size, no loop error',
+        [[shown[3], shown[4], shown[5]], start !== FULL, el.textContent, [...loops]], [[shown[1], shown[0], start], true, start, []]);
+      // at 480px the whole path fits only beside no sibling: the sibling leaving the line (display, no DOM
+      // change) gives it the whole path, coming back its cut again
+      loops.length = 0;
+      box.style.width = '480px';
+      await quiet();
+      const beside = el.textContent;
+      sib.style.display = 'none';
+      await quiet();
+      const bare = el.textContent;
+      sib.style.display = '';
+      await quiet();
+      window.removeEventListener('error', onErr);
+      check('W123b: at 480px a path row cut beside its sibling shows the whole path once the sibling leaves the line, and its cut again once it is back, no loop error',
+        [beside !== FULL, bare, el.textContent === beside, [...loops]], [true, FULL, true, []]);
       box.remove();
     }
 
@@ -481,6 +511,49 @@
     OUT.cost = { bare: { resize: median(bare.resize), switch: median(bare.switch) }, first: passes.first, resize: { median: median(resize), runs: ms(resize), passes: resize[0].all }, switch: { median: median(swap), runs: ms(swap), passes: swap[0].all }, idle: { median: median(idle), runs: ms(idle), passes: idle[0].all } };
     check('W117b: a resize of 300 rows fits each once, a switch fits the 300 new ones, a change that leaves them reads them and fits none',
       [resize.map(p => p.fitted), swap.map(p => [p.mo.length && p.mo[0].fitted, p.fitted]), idle.map(p => p.fitted)], [[300, 300, 300, 300, 300], Array(5).fill([300, 300]), [0, 0, 0, 0, 0]]);
+    // W123b2: what a change walks of the page, as the elements every children list read in its passes holds
+    const kids = Object.getOwnPropertyDescriptor(Element.prototype, 'children');
+    // and how many times it lays the page out, as the reads of a box (a rect, an offset size) that follow
+    // a write of text: the first such read lays the page out, the rest read what that laid out (w123b3)
+    const text = Object.getOwnPropertyDescriptor(Node.prototype, 'textContent'), rect = Element.prototype.getBoundingClientRect;
+    const offW = Object.getOwnPropertyDescriptor(HTMLElement.prototype, 'offsetWidth'), offH = Object.getOwnPropertyDescriptor(HTMLElement.prototype, 'offsetHeight');
+    const walkedIn = async (change, label) => {
+      let walked = 0, layouts = 0, dirty = false;
+      const read = () => { if (dirty) { layouts++; dirty = false; } };
+      Object.defineProperty(Element.prototype, 'children', { ...kids, get() { const c = kids.get.call(this); walked += c.length; return c; } });
+      Object.defineProperty(Node.prototype, 'textContent', { ...text, set(v) { dirty = true; text.set.call(this, v); } });
+      Element.prototype.getBoundingClientRect = function () { read(); return rect.call(this); };
+      Object.defineProperty(HTMLElement.prototype, 'offsetWidth', { ...offW, get() { read(); return offW.get.call(this); } });
+      Object.defineProperty(HTMLElement.prototype, 'offsetHeight', { ...offH, get() { read(); return offH.get.call(this); } });
+      try { return { ...(await passesOf(change, label)), walked, layouts }; } finally {
+        Object.defineProperty(Element.prototype, 'children', kids);
+        Object.defineProperty(Node.prototype, 'textContent', text);
+        Element.prototype.getBoundingClientRect = rect;
+        Object.defineProperty(HTMLElement.prototype, 'offsetWidth', offW);
+        Object.defineProperty(HTMLElement.prototype, 'offsetHeight', offH);
+      }
+    };
+    bench.style.width = '840px';
+    bench.innerHTML = benchHTML('Row');
+    await settledBench('bench walk first'); await frames();
+    const plainWalk = await walkedIn(() => { bench.style.width = '900px'; }, 'bench walk');
+    check('W123b2: a resize of 300 rows with no path row among them fits each once and walks no row\'s siblings or children', [plainWalk.fitted, plainWalk.walked], [300, 0]);
+    // the bench in path rows, each beside a checkbox and a count as the review's comment list has them: a
+    // resize fits each once (its room read as the fit leaves it, the count beside it grown back), and walks
+    // each row's own label a few times (its room read as told, before and after its fit, and by settled as
+    // the wait polls it: 8 reads in all here), never every row's parent's 300 children (w123b: 300 a row)
+    const pathHTML = tag => Array.from({ length: 300 }, (_, i) => `<label class="pbench"><input type="checkbox"><span class="wclip wclip-path">internal/${tag}/askspace/reviewadd/handlers/deep/nested/n${i}/reviewadd_handler_test.go</span><span>${i % 9} comments</span></label>`).join('');
+    bench.innerHTML = pathHTML('rows');
+    await settledBench('path bench first'); await frames();
+    const pathWalk = [];
+    for (let k = 0; k < 3; k++) pathWalk.push(await walkedIn(() => { bench.style.width = k % 2 ? '900px' : '840px'; }, 'path bench resize'));
+    OUT.walked = { plain: plainWalk.walked, path: pathWalk.map(p => p.walked), layouts: pathWalk.map(p => p.layouts) };
+    // W123b3: a resize fits its path rows in phases: their rooms read with their whole paths in (one
+    // layout), every whole path measured (one), every cut of the rows those don't fit (one), each row
+    // read with what it shows (one): 4 layouts for the 300 rows, not one a text a row
+    check('W123b3: a resize of 300 path rows lays the page out 4 times, not once a measure a row', pathWalk.map(p => p.layouts), [4, 4, 4]);
+    check('W123b2: a resize of 300 path rows fits each once, walking its own label (3) no more than 10 times a row',
+      [pathWalk.map(p => p.fitted), pathWalk.map(p => p.walked <= 300 * 3 * 10)], [[300, 300, 300], [true, true, true]]);
     bench.replaceChildren();
 
     OUT.error = null;

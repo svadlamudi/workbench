@@ -29,6 +29,7 @@
   // the list's own stop is named and shows its focus (walkthrough #6): a reader hears what it is on
   host.setAttribute('role', 'region');
   host.setAttribute('aria-label', 'Comments');
+  if (window.wordclip) wordclip.watch(host); // a row's words cut where a word ends (wordclip.js, w123c)
   let selected = '', openId = '', replying = '', shownHTML = '';
   // unsent holds the words typed in a reply box until they went: the box closed (Esc, another row, a
   // tab) or drawn again keeps them for its next opening (Z6-07), a GitHub reply's while it is held
@@ -334,8 +335,8 @@
     else if (f.kind === 'round' && !f.n) { glyph = U.foldGlyph(tab, f.items, m.life); meta = U.outsideMeta(f.items, tab, P.when); }
     const moved = f.moved ? `<div class="cm-moved">${P.glyph('ok', '')}${f.moved} ${m.reviewer || f.kind === 'review' ? 'resolved' : 'fixed'} in ${escHtml(f.label.toLowerCase())} moved to Resolved</div>` : '';
     const common = U.commonWord(f.items, m.life);
-    if (cut) { cut.at.set('f:' + f.id, cut.u++); if (!opened) return P.foldLine({ id: f.id, st: glyph, label: f.label, meta, right, open: false, dim: f.dim, body: '', keys }); }
-    return P.foldLine({ id: f.id, st: glyph, label: f.label, meta, right, open: opened, dim: f.dim, body: pre + sectionsHTML(f, m, common) + moved, keys });
+    if (cut) { cut.at.set('f:' + f.id, cut.u++); if (!opened) return P.foldLine({ id: f.id, st: glyph, label: f.label, meta, tip: meta, right, open: false, dim: f.dim, body: '', keys }); }
+    return P.foldLine({ id: f.id, st: glyph, label: f.label, meta, tip: meta, right, open: opened, dim: f.dim, body: pre + sectionsHTML(f, m, common) + moved, keys });
   }
 
   // sectionsHTML is a fold's rows under heads by what they are on (commentsutil.sectionsOf, r21 A2):

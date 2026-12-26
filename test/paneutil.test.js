@@ -232,7 +232,7 @@ test('the view chips mark the one shown and a failing one, and the small converg
 test('the shared comment row: its glyph, place and words, its ⋯, and what it opens to in place', () => {
   const shut = u.commentRow({ id: 'c<1', st: 'draft', place: 'store.go:12', text: 'Retry <on> 503', word: 'edited' });
   assert.match(shut, /^<div class="pa-row pa-cr" data-st="draft" data-id="c&lt;1"><button class="tp-cr" data-pa="row" aria-expanded="false">/);
-  assert.match(shut, /<span class="pa-pl" title="store.go:12"><span class="f">store.go<\/span><span class="n">:12<\/span><\/span><span class="tp-tx">Retry &lt;on&gt; 503<\/span>/);
+  assert.match(shut, /<span class="pa-pl" title="store.go:12"><span class="f">store.go<\/span><span class="n">:12<\/span><\/span><span class="tp-tx wclip">Retry &lt;on&gt; 503<\/span>/);
   assert.match(shut, /<button class="pa-ib pa-more hit" data-pa="more" tabindex="-1" aria-haspopup="menu"/);
   assert.ok(!shut.includes('tp-crx'));
   const open = u.commentRow({ id: 'c1', st: 'you', place: 'a.go:1', text: 't', open: true, detail: '<p>why</p>', menu: false });
@@ -247,8 +247,10 @@ test('the reply box, the code line and the round line', () => {
   assert.strictEqual(u.codeLine('12', 'x := 1 < 2'), '<div class="pa-snb"><span class="ln">12</span><code>x := 1 &lt; 2</code></div>');
   const fold = u.foldLine({ id: 'r2', st: 'ok', label: 'Round 2', meta: 'sent 09:02', right: '<i>bar</i>', open: true, body: 'ROWS' });
   assert.match(fold, /^<details class="tp-fold pa-fold pa-rf" open data-fold="r2"><summary>/);
-  assert.match(fold, /<b>Round 2<\/b><span class="m" title="sent 09:02">sent 09:02<\/span><span class="pa-sp"><\/span><i>bar<\/i><\/summary><div class="pa-rfb">ROWS<\/div><\/details>$/);
+  assert.match(fold, /<b>Round 2<\/b><span class="m wclip wclip-gone" title="sent 09:02">sent 09:02<\/span><span class="pa-sp"><\/span><i>bar<\/i><\/summary><div class="pa-rfb">ROWS<\/div><\/details>$/);
   assert.match(u.foldLine({ id: 'r1', label: 'Round 1', dim: true }), /^<details class="tp-fold pa-fold pa-rf dim" data-fold="r1">/);
+  // w123d: its tip is the line's tooltip, which keeps the summary's words when it gives way (wclip-gone)
+  assert.match(u.foldLine({ id: 'r3', label: 'Round 3', meta: 'sent <09:02>', tip: 'sent <09:02>' }), /<summary title="sent &lt;09:02&gt;">/);
   // the hint's shortcut, for a screen reader (walkthrough #11)
   assert.match(u.foldLine({ id: 'r3', label: 'Round 3', keys: 'Meta+Enter' }), /<summary aria-keyshortcuts="Meta\+Enter">/);
 });
@@ -363,7 +365,7 @@ test('placeCols: the place column is its longest place, 8 to 44 characters; 17 w
 });
 
 test('placeCell: a long name gives way in its middle, its last 6 characters and line number kept whole', () => {
-  const cell = place => { const m = /<span class="pa-pl"[^>]*>(.*)<\/span><span class="tp-tx">/.exec(u.commentRow({ place, text: 'x' })); return m ? m[1] : ''; };
+  const cell = place => { const m = /<span class="pa-pl"[^>]*>(.*)<\/span><span class="tp-tx wclip">/.exec(u.commentRow({ place, text: 'x' })); return m ? m[1] : ''; };
   const cases = [
     ['en.ts:8801', '<span class="f">en.ts</span><span class="n">:8801</span>'],
     ['handler.go:5', '<span class="f"><span class="fh">hand</span><span class="ft">ler.go</span></span><span class="n">:5</span>'],
@@ -389,7 +391,7 @@ test('placeSplits: files of a list that begin alike give way in what they share,
   const places = ['service_m365_group_site_test.go:1', 'service_m365_test.go:1', 'handler.go:5', 'Build and deploy', 'service_m365_test.go:9'];
   const sp = u.placeSplits(places);
   assert.deepStrictEqual(places.map(p => sp.get(p)), [13, 13, 0, 0, 13]);
-  const cell = (place, shared) => { const m = /<span class="pa-pl"[^>]*>(.*)<\/span><span class="tp-tx">/.exec(u.commentRow({ place, shared, text: 'x' })); return m ? m[1] : ''; };
+  const cell = (place, shared) => { const m = /<span class="pa-pl"[^>]*>(.*)<\/span><span class="tp-tx wclip">/.exec(u.commentRow({ place, shared, text: 'x' })); return m ? m[1] : ''; };
   const cases = [
     ['service_m365_group_site_test.go:1', 13, '<span class="f fd"><span class="fh">service_m365_</span><span class="ft"><span>group_site_test.go</span></span></span><span class="n">:1</span>'],
     ['service_m365_test.go:1', 13, '<span class="f fd"><span class="fh">service_m365_</span><span class="ft"><span>test.go</span></span></span><span class="n">:1</span>'],

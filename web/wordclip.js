@@ -59,7 +59,16 @@
   // shrinks to the end it shows, so its own width never grows back with the room (W119e); read to the
   // fraction (exactOf), as a room grown by part of a pixel within the same whole one may hold the whole
   // path again (w122e)
-  const roomOf = el => (el.classList.contains('wclip-path') && el.parentElement ? exactOf(el.parentElement, getComputedStyle(el.parentElement)) : 0);
+  // and as its siblings leave it: one shrinking gives it room back, its parent's width the same (w123b)
+  const isPath = el => el.classList.contains('wclip-path');
+  const besideOf = el => [...el.parentElement.children].filter(c => c !== el);
+  // (its parent's content box, its siblings' margin boxes: a padding or a margin moves it too)
+  const roomOf = el => {
+    if (!isPath(el) || !el.parentElement) return 0;
+    const inner = x => { const f = frameOf(x, getComputedStyle(x)); return f.width - f.bl - f.br - f.padL - f.padR; };
+    const outer = x => { const cs = getComputedStyle(x); return frameOf(x, cs).width + (parseFloat(cs.marginLeft) || 0) + (parseFloat(cs.marginRight) || 0); };
+    return [inner(el.parentElement), ...besideOf(el).map(outer)].map(w => Math.round(w * 1000) / 1000).join('|');
+  };
   // SLACK keeps the box a hair wider than the word and its ellipsis, short of the narrowest space,
   // so rounding never pushes the ellipsis back into the word
   const SLACK = 0.25;
@@ -78,6 +87,26 @@
     Object.assign(probe.style, { fontStyle: cs.fontStyle, fontVariant: cs.fontVariant, fontWeight: cs.fontWeight, fontStretch: cs.fontStretch, fontSize: cs.fontSize, fontFamily: cs.fontFamily, letterSpacing: cs.letterSpacing });
     probe.textContent = text;
     return probe.getBoundingClientRect().width;
+  }
+  // widthsOf is widthOf for many texts at once, asks a list of [cs, texts]: each text in a hidden span of
+  // its own in its row's font, all of them laid out once and read, not laid out a text at a time (w123b3)
+  function widthsOf(asks) {
+    if (!asks.length) return [];
+    const box = document.createElement('div');
+    box.setAttribute('aria-hidden', 'true');
+    box.style.cssText = 'position:absolute;left:-9999px;top:0;visibility:hidden';
+    const spans = asks.map(([cs, texts]) => texts.map(text => {
+      const sp = document.createElement('span');
+      sp.style.cssText = 'position:absolute;left:0;top:0;white-space:pre';
+      Object.assign(sp.style, { fontStyle: cs.fontStyle, fontVariant: cs.fontVariant, fontWeight: cs.fontWeight, fontStretch: cs.fontStretch, fontSize: cs.fontSize, fontFamily: cs.fontFamily, letterSpacing: cs.letterSpacing });
+      sp.textContent = text;
+      box.append(sp);
+      return sp;
+    }));
+    document.body.append(box);
+    const out = spans.map(list => list.map(sp => sp.getBoundingClientRect().width));
+    box.remove();
+    return out;
   }
   function dotsWidth(cs) {
     const font = fontOf(cs);
@@ -217,28 +246,40 @@
   // PATH_AFTER is what may follow a path's last name and always stays: its line (":41", ":2-3") and a
   // note such as " (base)" (W120b); NAME_AFTER is where a token of that name ends, a "." given up
   const PATH_AFTER = /(?::\d+(?:[-–]\d+)?)?(?: \([^()]*\))?$/, NAME_AFTER = /[_\-+@.]/;
-  // pathFit is what a path row shows of its whole path: the path when it fits, else its end with as
-  // many of its last folders as fit after "…/", its first one (~) before that when it fits too. When
-  // its last name alone is too long, that name cut where a token ends, what follows it kept
-  // ("…/invoice_rows_writer_test_…:41", W120b); "…/" and its last when no token end fits (CSS cuts that);
-  // null for no folders to give up
-  function pathFit(el, cs, full) {
-    const fr = frameOf(el, cs), width = fr.width - fr.bl - fr.br - fr.padL - fr.padR, fits = t => widthOf(cs, t) <= width + 0.01;
-    if (fits(full)) return full;
+  // pathCuts is what a path row may show of its whole path when that doesn't fit, the most first: its
+  // end with as many of its last folders as fit after "…/", its first one (~) before that when it fits
+  // too. When its last name alone is too long, that name cut where a token ends, what follows it kept
+  // ("…/invoice_rows_writer_test_…:41", W120b); last "…/" and its last name, shown when none fits (CSS
+  // cuts that); none for no folders to give up
+  function pathCuts(full) {
     const parts = full.replace(/\/+$/, '').split('/'), n = parts.length;
-    if (n < 2) return null;
-    const tail = k => parts.slice(n - k).join('/');
+    if (n < 2) return [];
+    const tail = k => parts.slice(n - k).join('/'), cuts = [];
     for (let k = n - 1; k >= 1; k--) {
-      if (k <= n - 2 && fits(`${parts[0]}/…/${tail(k)}`)) return `${parts[0]}/…/${tail(k)}`;
-      if (fits(`…/${tail(k)}`)) return `…/${tail(k)}`;
+      if (k <= n - 2) cuts.push(`${parts[0]}/…/${tail(k)}`);
+      cuts.push(`…/${tail(k)}`);
     }
     const last = parts[n - 1], after = last.match(PATH_AFTER)[0], name = last.slice(0, last.length - after.length);
     for (let i = name.length - 1; i > 0; i--) {
       if (!NAME_AFTER.test(name[i - 1]) || NAME_AFTER.test(name[i])) continue;
       const head = name[i - 1] === '.' ? name.slice(0, i - 1) : name.slice(0, i);
-      if (head && fits(`…/${head}…${after}`)) return `…/${head}…${after}`;
+      if (head) cuts.push(`…/${head}…${after}`);
     }
-    return `…/${tail(1)}`;
+    cuts.push(`…/${tail(1)}`);
+    return cuts;
+  }
+  // pathFits is what each of rows (a fitMany todo, its whole path in it) shows: its path when it fits,
+  // else the first of its cuts that fits, else its last; null for no folders to give up. Each row's
+  // room is read, then every whole path measured, then every cut of the rows those don't fit: the page
+  // is laid out three times for them all, not once a text a row (w123b3)
+  function pathFits(rows) {
+    const rooms = rows.map(t => { const fr = frameOf(t.el, t.cs); return fr.width - fr.bl - fr.br - fr.padL - fr.padR; });
+    const whole = widthsOf(rows.map(t => [t.cs, [t.words]])).map(([w], i) => w <= rooms[i] + 0.01);
+    const out = rows.map((t, i) => (whole[i] ? t.words : undefined));
+    const rest = rows.map((t, i) => i).filter(i => !whole[i]), cuts = rest.map(i => pathCuts(rows[i].words));
+    const widths = widthsOf(rest.map((i, j) => [rows[i].cs, cuts[j]]));
+    rest.forEach((i, j) => { const k = widths[j].findIndex(w => w <= rooms[i] + 0.01); out[i] = cuts[j].length ? cuts[j][k < 0 ? cuts[j].length - 1 : k] : null; });
+    return out;
   }
 
   // fitMany fits els in phases, so the page is laid out a few times, not once a row: it reads which
@@ -256,14 +297,19 @@
       LAST.set(el, { words, width, exact, font, room });
       todo.push({ el, cs, width, font, words, lines: width ? clampOf(cs) : 0, one: null, k: null, path: el.classList.contains('wclip-path') });
     }
-    for (const t of todo.filter(x => x.path)) {
-      // read with its whole path in it: the room a row sized by its words has is the room it takes then
-      if (t.el.textContent !== t.words) t.el.textContent = t.words;
-      const p = PATH.get(t.el) || { full: t.words, shown: t.words, titled: false }, shown = t.width ? pathFit(t.el, t.cs, t.words) ?? t.words : t.words;
+    // path rows in phases too (w123b3): each given its whole path, then read with it (the room a row
+    // sized by its words has is the room it takes then), each given what it shows, then each read again
+    const paths = todo.filter(x => x.path), sized = paths.filter(t => t.width);
+    for (const t of paths) if (t.el.textContent !== t.words) t.el.textContent = t.words;
+    const fits = pathFits(sized);
+    sized.forEach((t, i) => { t.shown = fits[i] ?? t.words; });
+    for (const t of paths) { t.shown ??= t.words; if (t.el.textContent !== t.shown) t.el.textContent = t.shown; }
+    // its room as the fit leaves it: the full path squeezed its siblings, which take back their room now (w123b2)
+    for (const t of paths) LAST.set(t.el, { ...LAST.get(t.el), width: t.el.offsetWidth, exact: exactOf(t.el, t.cs), room: roomOf(t.el) });
+    for (const t of paths) {
+      const p = PATH.get(t.el) || { full: t.words, shown: t.words, titled: false }, shown = t.shown;
       Object.assign(p, { full: t.words, shown });
       PATH.set(t.el, p);
-      if (t.el.textContent !== shown) t.el.textContent = shown;
-      LAST.set(t.el, { ...LAST.get(t.el), width: t.el.offsetWidth, exact: exactOf(t.el, getComputedStyle(t.el)) });
       const cut = shown !== t.words;
       if (cut && !t.el.hasAttribute('title')) { t.el.title = t.words; p.titled = true; } else if (cut && p.titled) t.el.title = t.words;
       else if (!cut && p.titled) { t.el.removeAttribute('title'); p.titled = false; }
@@ -293,11 +339,17 @@
   }
 
   const fit = el => fitMany([el]);
+  // sizeOf is el's border box as laid out, a transform aside (frameOf), as its ResizeObserver tells it
+  const sizeOf = el => { const fr = frameOf(el, getComputedStyle(el)); return `${fr.width}x${fr.height}`; };
 
   function fitAll(root) {
     const seen = SEEN.get(root), now = new Set(root.querySelectorAll('.wclip'));
-    // a path row's parent is watched too: its room (roomOf)
-    for (const p of [...now].filter(el => el.classList.contains('wclip-path')).map(el => el.parentElement)) if (p) now.add(p);
+    // a path row's parent and its siblings are watched too: its room (roomOf); seen.room maps each to the
+    // path rows whose room it is, so a told one is looked up, not its parent's children walked (w123b2)
+    seen.room.clear();
+    for (const el of [...now].filter(x => isPath(x) && x.parentElement)) {
+      for (const x of [el.parentElement, ...besideOf(el)]) { now.add(x); seen.room.set(x, [...(seen.room.get(x) || []), el]); }
+    }
     for (const el of seen.set) if (!now.has(el)) { seen.ro.unobserve(el); seen.set.delete(el); }
     for (const el of now) if (!seen.set.has(el)) { seen.set.add(el); seen.ro.observe(el, { box: 'border-box' }); }
     for (const el of now) if (!el.classList.contains('wclip')) now.delete(el);
@@ -306,8 +358,24 @@
   function watch(root) {
     if (!root || SEEN.has(root)) return;
     sheet();
-    // border-box: the float a fit sets never changes it, so a fit never wakes its own observer
-    SEEN.set(root, { set: new Set(), ro: new ResizeObserver(es => fitMany(es.flatMap(e => (e.target.classList.contains('wclip') ? [e.target] : [...e.target.children].filter(c => c.classList.contains('wclip-path')))))) });
+    // border-box: the float a fit sets never changes it, so a fit never wakes its own observer. A path
+    // row's fit does change sizes: its own (it is sized by the end it shows) and its parent's (a sibling
+    // given back the room wraps to fewer lines), which this frame's observer has already told. Those it
+    // stops watching till the next frame, when it is told them anew, rather than leave them untold, the
+    // loop error ("ResizeObserver loop completed with undelivered notifications", w123a)
+    const seen = { set: new Set(), room: new Map(), ro: null };
+    seen.ro = new ResizeObserver(es => {
+      // a row told, and the path rows whose room one told is
+      const els = [...new Set(es.flatMap(({ target: t }) => [...(t.classList.contains('wclip') ? [t] : []), ...(seen.room.get(t) || [])]))];
+      const told = [...new Set(els.filter(el => isPath(el) && el.parentElement).flatMap(el => [el, el.parentElement, ...besideOf(el)]))].filter(el => seen.set.has(el));
+      const was = new Map(told.map(el => [el, sizeOf(el)]));
+      fitMany(els);
+      const moved = told.filter(el => sizeOf(el) !== was.get(el));
+      if (!moved.length) return;
+      for (const el of moved) seen.ro.unobserve(el);
+      requestAnimationFrame(() => { for (const el of moved) if (seen.set.has(el)) seen.ro.observe(el, { box: 'border-box' }); });
+    });
+    SEEN.set(root, seen);
     new MutationObserver(() => fitAll(root)).observe(root, { childList: true, subtree: true, characterData: true });
     ROOTS.add(root);
     fitAll(root);

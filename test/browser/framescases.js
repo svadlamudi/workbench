@@ -52,6 +52,71 @@
         check('an endless animation is not waited on, and a paused one never tells its end: false, not a hang',
           [await animationsEnd(spin), await pausing, paused.playState], [true, false, 'paused']);
       }
+      { // w123c: a ResizeObserver hears a size to the fraction, as Chrome's contentRect has it (a 64th
+        // of a pixel), not offsetWidth's whole one: a box narrowed by 0.25px within one whole pixel
+        // (100.25 to 100, offsetWidth 100 both) is told, as a row a fit must cut anew is
+        const el = box(''), told = [];
+        el.style.cssText = 'width: 100.25px; height: 10px; padding: 0 3px; border: 1px solid; box-sizing: content-box';
+        const ro = new ResizeObserver(es => { for (const e of es) told.push(e.contentRect.width); });
+        ro.observe(el);
+        await sleep(100);
+        const first = told.length, wide = el.offsetWidth;
+        el.style.width = '100px';
+        await sleep(100);
+        ro.disconnect();
+        check('w123c: a ResizeObserver tells a box narrowed by 0.25px within one whole pixel, its content width to the fraction',
+          [first, told.slice(first), wide === el.offsetWidth, told[0]], [1, [100], true, 100.25]);
+      }
+      { // w123c: each observer is told of the box it asked for, as in Chrome: its padding grown by 0.25px
+        // (the border box 108 to 108.25, the content box 100 both) tells one observing the border box
+        // (observe(el, {box: 'border-box'}), as wordclip does), not one observing the content box (the
+        // default); its width narrowed tells both
+        const el = box(''), byContent = [], byBorder = [];
+        el.style.cssText = 'width: 100px; height: 10px; padding: 0 3px; border: 1px solid; box-sizing: content-box';
+        const rc = new ResizeObserver(es => { for (const e of es) byContent.push(e.contentBoxSize[0].inlineSize); });
+        const rb = new ResizeObserver(es => { for (const e of es) byBorder.push(e.borderBoxSize[0].inlineSize); });
+        rc.observe(el);
+        rb.observe(el, { box: 'border-box' });
+        await sleep(100);
+        const first = [[...byContent], [...byBorder]];
+        el.style.paddingLeft = '3.25px';
+        await sleep(100);
+        const padded = [byContent.slice(1), byBorder.slice(1)];
+        el.style.width = '99px';
+        await sleep(100);
+        rc.disconnect();
+        rb.disconnect();
+        check('w123c: a box\'s padding grown by 0.25px tells the observer of its border box, not the one of its content box',
+          [first, padded], [[[100], [108]], [[], [108.25]]]);
+        check('w123c: its width narrowed tells both, each its own box\'s width',
+          [byContent.slice(1), byBorder.slice(2)], [[99], [107.25]]);
+      }
+      { // w123c2: a box no longer laid out is told 0×0 at 0,0, as Chrome tells it, though its computed width
+        // is still the one set on it: one gone display: none, one moved into a wrapper that is
+        const own = box(''), moved = box(''), told = [];
+        own.style.cssText = 'width: 100px; height: 10px; padding: 0 3px; border: 1px solid';
+        moved.style.cssText = 'width: 50.5px; height: 5px';
+        const at = e => `${e.contentRect.x},${e.contentRect.y},${e.contentRect.width}x${e.contentRect.height}|${e.borderBoxSize[0].inlineSize}x${e.borderBoxSize[0].blockSize}`;
+        const ro = new ResizeObserver(es => { for (const e of es) told.push(`${e.target === own ? 'own' : 'moved'} ${at(e)}`); });
+        ro.observe(own);
+        ro.observe(moved);
+        await sleep(100);
+        const first = told.splice(0);
+        own.style.display = 'none';
+        await sleep(100);
+        const gone = told.splice(0);
+        const wrap = document.createElement('div');
+        wrap.style.display = 'none';
+        moved.replaceWith(wrap);
+        wrap.append(moved);
+        await sleep(100);
+        const inWrap = told.splice(0);
+        ro.disconnect();
+        check('w123c2: a box with a set width gone display: none is told 0×0 at 0,0',
+          [first, gone, getComputedStyle(own).width], [['own 3,0,100x10|108x12', 'moved 0,0,50.5x5|50.5x5'], ['own 0,0,0x0|0x0'], '100px']);
+        check('w123c2: a box moved into a display: none wrapper is told 0×0 at 0,0',
+          [inWrap, getComputedStyle(moved).width], [['moved 0,0,0x0|0x0'], '50.5px']);
+      }
     } catch (e) {
       OUT.error = String(e && e.stack || e);
     }
