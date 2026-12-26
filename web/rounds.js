@@ -61,12 +61,14 @@
   }
 
   // follow offers the strip's button while the workspace's review has something to show, and hides
-  // the tab once it no longer does.
+  // the tab once it no longer does: a hide of its own, not the user's, so the place keeps the tab as
+  // the user left it (CB.rp.hide's auto). A review not read yet says nothing either way: the tab a
+  // place brought back stays until it is (w125b).
   function follow() {
-    const now = offered();
-    if (strip) strip.title = U.stripTitle(state(here()));
+    const ws = here(), now = offered();
+    if (strip) strip.title = U.stripTitle(state(ws));
     if (now !== wasOffered) { wasOffered = now; if (CB.rp) CB.rp.refresh(); }
-    if (!now && shown()) CB.rp.hide();
+    if (!now && shown() && (!ws || state(ws))) CB.rp.hide(TAB, { auto: true });
   }
 
   // ---- reading the changes

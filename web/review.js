@@ -99,7 +99,10 @@
   const SAME = Object.freeze({}); // reviewCall's answer to a GET whose If-None-Match the server matched (304)
 
   const rootOf = pid => { const s = appState(), p = s && Array.isArray(s.projects) ? s.projects.find(x => x.id === pid) : null; return p ? p.path : ''; };
-  const currentRoot = () => rootOf(curPid());
+  // currentRoot is the workspace whose review shows: the one being entered (app.js enteringPid), not
+  // the one S still holds while the switch lets it go (w125b)
+  const enteredPid = () => (typeof enteringPid === 'function' ? enteringPid() : curPid());
+  const currentRoot = () => rootOf(enteredPid());
   const relIn = (path, root) => (root && path && path.startsWith(root + '/') ? path.slice(root.length + 1) : '');
   const listOf = v => (Array.isArray(v) ? v : []);
   const emptyState = ws => ({ workspace: ws, key: '', round: 1, comments: [], rounds: [], edited: [] });

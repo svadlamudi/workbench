@@ -349,6 +349,16 @@ async function switchProject(pid, { restore = true, skipActive = false } = {}) {
 // will load, else the one loaded. A switch asked meanwhile compares with it, not with S.pid, or a
 // switch back to the project still loaded would be no switch and the one on its way would win.
 function projectHeading() { return switchingTo !== undefined ? switchingTo : S.pid; }
+// enteringPid is the project of the workspace being entered, the one its review, comments and rounds
+// are of: the one a switch is on its way to (projectHeading), and before that switch starts, the
+// workspace shown's: workspaces.js tells cb:workspace, then switches the project, and S.pid lags
+// behind it by the let-go of the last one (w125b: Rounds read the workspace left, hid itself and was
+// kept hidden). Without a workspace shown, the project loaded.
+function enteringPid() {
+  if (switchingTo !== undefined) return switchingTo;
+  const ws = CB.ws && typeof CB.ws.active === 'function' ? CB.ws.active() : null;
+  return ws ? ws.pid : S.pid;
+}
 
 // restoreTabs brings back the project's editor groups and tabs (groups.js), each group showing the
 // file it showed, unless skipActive (the caller opens a file itself). Focus stays in a terminal the
@@ -1309,7 +1319,9 @@ function dismissUsages() {
 }
 
 // closeBottom takes the Find group away: the sidebar's view comes back, or the sidebar hides with
-// none.
+// none. The view coming back is no ask for it (reshowing): a sidebar folded behind the right stays
+// folded.
+let reshowing = false;
 function closeBottom() {
   bottomWant = { bot: false, botTab: S.bottomTab || null };
   if (!findShown()) return;
@@ -1317,7 +1329,10 @@ function closeBottom() {
   setFind(false);
   const home = slotOf('find') === 'left';
   if (home) leftMax = false;
-  if (home && CB.views) CB.views.show(CB.views.current());
+  if (home && CB.views) {
+    reshowing = true;
+    try { CB.views.show(CB.views.current()); } finally { reshowing = false; }
+  }
   renderSlots();
   emit('bottom', null);
   emitPane(slotOf('find'), home ? leftTab() : '', 'api');
@@ -1372,6 +1387,11 @@ const RP_PLACES = apputil.RP_PLACES;
 const BOT_H = 280, BOT_MIN = 80;
 const RP_KEPT = 60; // places rp.places keeps, those left last
 const SLOT_IDS = ['left', 'right', 'bottom'];
+// autoHid holds, by slot, the pane a pane's own hook hid (CB.rp.hide(tab, {auto: true}): Rounds once
+// its workspace's review has nothing to show) rather than the user: the place keeps it as shown, the
+// user's choice, so it shows again where the place offers it (w125b). Any show, a hide by the user
+// and a place entered end it.
+const autoHid = {};
 const right = { place: 'editor', key: 'editor', tab: 'comments', shown: false, max: false };
 const bot = { tab: 'terminal', shown: false, h: BOT_H, max: false };
 // leftDock is a pane docked on the left that is not the sidebar's own (its views and the Find
@@ -1419,8 +1439,10 @@ const botClamp = h => { const rows = mainRows(); return rows > 0 ? apputil.fitBo
 // cuts its lines around the match rather than widening the slot).
 const leftWanted = () => (leftTab() ? want.left : 0);
 // kept is the side slot dragged or opened last: while the window is tight it keeps its width and
-// the other one gives.
+// the other one gives. It is the place's own (keepPlace, enterPlace): a workspace comes back with
+// the side it kept, so its fold comes back as it was left (w125a).
 let kept = '';
+const SIDES = ['left', 'right'];
 const fitted = (keep = kept) => apputil.fitWidths({ room: sideRoom(), left: leftWanted(), right: right.shown ? rightWanted() : 0, keep });
 
 // The workspace Tree gives before the panes do: when a pane opening or the window narrowing would
@@ -1626,6 +1648,14 @@ function applyNative(st) {
   }
 }
 
+// foldKept is the side slot kept while the other is folded (or folding) in a narrow window, '' with
+// no fold: a place left folded comes back folded the same way; one left with both drawn has no side
+// of its own, its right pane taking the room as it comes (enterPlace).
+const foldKept = () => {
+  const folded = slot => !!folding[slot] || $('#app').classList.contains(`fold-${slot}`);
+  return folded('right') ? 'left' : folded('left') ? 'right' : '';
+};
+
 // keepPlace records the slots as their place has them now, and keeps the places in localStorage.
 function keepPlace() {
   if (framing || !placed) return;
@@ -1633,8 +1663,9 @@ function keepPlace() {
   if (lt) lastLeft = lt;
   places[right.key] = {
     left: { tab: lt || lastLeft, shown: !!lt, w: want.left, max: leftMax && !!lt },
-    right: { tab: right.tab, shown: right.shown, w: want.right, max: right.max },
-    bottom: { tab: bot.tab, shown: bot.shown, h: bot.h, max: bot.max },
+    right: { tab: right.tab, shown: right.shown || autoHid.right === right.tab, w: want.right, max: right.max },
+    bottom: { tab: bot.tab, shown: bot.shown || autoHid.bottom === bot.tab, h: bot.h, max: bot.max },
+    ...(foldKept() ? { kept: foldKept() } : {}),
     at: Date.now(),
   };
   for (const k of Object.keys(places).sort((a, b) => places[b].at - places[a].at).slice(RP_KEPT)) delete places[k];
@@ -1861,7 +1892,8 @@ function dockedEntry(st) {
 // the leaving tabs' hide hooks. It answers the tabs shown now.
 function enterPlace(key, next) {
   right.key = key;
-  kept = ''; // the slots come back as the place left them: in a narrow window its right pane takes the room
+  for (const slot of SLOT_IDS) delete autoHid[slot];
+  kept = SIDES.includes(next.kept) ? next.kept : ''; // the side a place left folded kept folds the other again; none (left unfolded), the right takes the room
   if (CB.dock) CB.dock.apply(right.place, key);
   const st = dockedEntry(next);
   Object.assign(right, { tab: st.right.tab, shown: st.right.shown, max: st.right.shown && st.right.max });
@@ -1991,6 +2023,7 @@ function takeRoom(slot) {
 function showSlot(asked, tab, via = 'api') {
   followPlace();
   const slot = slotOf(tab), kind = kindOf(tab);
+  delete autoHid[slot];
   if (slot === 'left' && kind !== 'pane') {
     dropLeftDock();
     if (right.max || bot.max) { unmaxOthers('left'); renderSlots(); }
@@ -2032,8 +2065,9 @@ function showSlot(asked, tab, via = 'api') {
 }
 
 // hideSlot hides a slot, un-maximized for next time; a keyboard focus inside goes beside it.
-function hideSlot(slot) {
+function hideSlot(slot, { auto = false } = {}) {
   followPlace();
+  if (!auto) delete autoHid[slot];
   if (slot === 'left' && !leftDock.shown) {
     const folded = leftTab();
     leftMax = false;
@@ -2047,6 +2081,7 @@ function hideSlot(slot) {
   if (!st.shown) return;
   const had = host.contains(document.activeElement);
   paneLeave(st.tab);
+  if (auto) autoHid[slot] = st.tab;
   st.shown = false;
   st.max = false;
   if (slot === 'left') leftMax = false;
@@ -2389,10 +2424,8 @@ function initRight() {
   CB.on('dash', () => syncDash(true));
   CB.on('project', () => { if (walkShown()) syncWalk(); });
   CB.on('workspace', () => { followWorkspace(); syncTicket(); });
-  let sideViewWas = '';
   CB.on('sideview', d => {
-    const v = (d && d.view) || '', here = !v || slotOf(v) === 'left', changed = v !== sideViewWas;
-    sideViewWas = v;
+    const v = (d && d.view) || '', here = !v || slotOf(v) === 'left';
     if (findShown() && slotOf('find') === 'left' && here && d && d.view !== 'find') {
       bottomHook(S.bottomTab, 'hide');
       bottomWant = { bot: false, botTab: S.bottomTab || null };
@@ -2402,10 +2435,11 @@ function initRight() {
     if (!quiet) followView(v);
     renderSlots();
     queueMicrotask(sideShown); // changes.js shows or hides the sidebar after telling: the slot says
-    // a view asked for (not a place's layout coming back) in a sidebar folded behind the right takes
-    // the room, once changes.js has shown it (takeRoom, w124a: the palette's Show Changes, a job's or
-    // a notice's Open, as the strip's button)
-    if (v && here && changed && !quiet && !framing) queueMicrotask(() => takeRoom('left'));
+    // a view asked for in a sidebar folded behind the right takes the room once changes.js has shown
+    // it, the view it shows already too (takeRoom; w124a, w125a: the palette's Show Changes, Alt+0, a
+    // job's or a notice's Open, as the strip's button); a place's layout coming back (quiet, framing)
+    // and Find closing over the view (reshowing) are no asks
+    if (v && here && !quiet && !framing && !reshowing) queueMicrotask(() => takeRoom('left'));
     if (!framing) emitPane(here ? 'left' : slotOf(v || 'project'), here ? leftTab() : v, 'api');
   });
   CB.on('project-loaded', restoreBottom);
@@ -2461,7 +2495,7 @@ const slotTab = slot => (slot === 'left' ? leftTab() || lastLeft : slotState(slo
 CB.rp = {
   show: (tab, via) => showRight(tab, via),
   toggle: (tab, via) => toggleRight(tab, via),
-  hide: tab => { followPlace(); const slot = tab ? slotOf(tab) : askedSlot(); if (!tab || nowIn(slot) === tab) hideSlot(slot); },
+  hide: (tab, opts) => { followPlace(); const slot = tab ? slotOf(tab) : askedSlot(); if (!tab || nowIn(slot) === tab) hideSlot(slot, opts); },
   active: () => { followPlace(); return slotTab(askedSlot()); },
   visible: () => { followPlace(); return slotShown(askedSlot()); },
   place: () => { followPlace(); return right.place; }, // 'board' under a top-tab view, else 'editor'

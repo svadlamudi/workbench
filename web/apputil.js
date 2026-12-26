@@ -341,7 +341,8 @@ const apputil = (() => {
   }
 
   // cleanPlaces cleans the stored slots of each place (rp.places) by place ('board', 'ws:<dir>' or
-  // 'editor'), at PLACES_V: {left, right, bottom, at}. Places stored at v1 or v2 migrate
+  // 'editor'), at PLACES_V: {left, right, bottom, kept?, at}, kept the side slot the place kept
+  // ('left' or 'right': app.js's kept, its fold in a narrow window). Places stored at v1 or v2 migrate
   // (migratePlace); legacy, given for v1 places, is the frame and width every place had then.
   function cleanPlaces(stored, legacy = null, { docked = false } = {}) {
     const out = {};
@@ -351,7 +352,7 @@ const apputil = (() => {
       if (!v || typeof v !== 'object') continue;
       const at = Number.isFinite(v.at) ? v.at : 0, fb = defaultPlace(k);
       if (v.left || v.right || v.bottom) {
-        out[k] = { left: cleanSlot('left', v.left, fb.left, docked), right: cleanSlot('right', v.right, fb.right, docked), bottom: cleanSlot('bottom', v.bottom, fb.bottom, docked), at };
+        out[k] = { left: cleanSlot('left', v.left, fb.left, docked), right: cleanSlot('right', v.right, fb.right, docked), bottom: cleanSlot('bottom', v.bottom, fb.bottom, docked), ...(v.kept === 'left' || v.kept === 'right' ? { kept: v.kept } : {}), at };
       } else if (V2_TABS[k === 'board' ? 'board' : 'editor'].includes(v.tab) && typeof v.shown === 'boolean') {
         out[k] = { ...migratePlace(v, old, oldW), at };
       }

@@ -141,6 +141,60 @@
         CB.views.show('changes', { focus: true }); await settle();
         check(`at ${W}: folded, CB.views.show('changes') (the palette's Show Changes): Changes shows, the left slot unfolded and drawn, the right folded`, left(), { view: 'changes', drawn: true, foldLeft: false, foldRight: true, body: true });
       });
+      // w125a: (a) asking again for the view a folded sidebar shows already (the palette's Show Changes,
+      // Alt+0) takes the room, where it stayed folded; Find closing over it is no ask and leaves it
+      // folded. (b) each workspace's fold comes back as it was left: ACME-12 left with the sidebar kept
+      // (the right folded) came back with the right kept, the sidebar folded
+      if (window.NARROW) await part(async () => {
+        const app = $1('#app'), side = $1('#sidebar'), rp = $1('#rpanel');
+        const tools = () => [...document.querySelectorAll('#rstrip [data-rtool]')].filter(b => !b.classList.contains('hidden')).map(b => b.dataset.rtool);
+        const a = tools()[0];
+        const left = () => ({ view: CB.views.current(), drawn: side.checkVisibility(), foldLeft: app.classList.contains('fold-left'), foldRight: app.classList.contains('fold-right'), body: !!$1('#viewChanges') && $1('#viewChanges').checkVisibility() });
+        const key = (code, mods = {}) => document.body.dispatchEvent(new KeyboardEvent('keydown', { code, key: code.replace(/^Digit/, ''), bubbles: true, cancelable: true, ...mods }));
+        const foldChanges = async () => {
+          CB.panes.show('changes', 'api'); await settle();
+          CB.panes.show(a, 'api'); await settle();
+          return { ...left(), focusIn: $1('#viewChanges').contains(document.activeElement) };
+        };
+        const pre = await foldChanges();
+        check(`at ${W}: the left slot on Changes, folded behind the right (the precondition)`, pre, { view: 'changes', drawn: false, foldLeft: true, foldRight: false, body: false, focusIn: false });
+        CB.views.show('changes', { focus: true }); await settle();
+        check(`at ${W}: folded on Changes, CB.views.show('changes') again (the palette's Show Changes): drawn, the left unfolded, the right folded`, left(), { view: 'changes', drawn: true, foldLeft: false, foldRight: true, body: true });
+        const pre2 = await foldChanges();
+        check(`at ${W}: again on Changes, folded`, [pre2.view, pre2.foldLeft, pre2.focusIn], ['changes', true, false]);
+        key('Digit0', { altKey: true }); await settle();
+        check(`at ${W}: folded on Changes, Alt+0: drawn, the left unfolded, the right folded`, left(), { view: 'changes', drawn: true, foldLeft: false, foldRight: true, body: true });
+        // Find over Changes, folded behind the right, closed: the view under it comes back, still folded
+        CB.panes.show('find', 'api'); await settle();
+        CB.panes.show(a, 'api'); await settle();
+        const findPre = { find: CB.panes.active('left'), foldLeft: app.classList.contains('fold-left') };
+        check(`at ${W}: Find over Changes, folded behind the right (the precondition)`, findPre, { find: 'find', foldLeft: true });
+        $1('#bClose').click(); await settle();
+        check(`at ${W}: folded, Find closed: Changes under it, the sidebar still folded, the right drawn`, { ...left(), right: CB.panes.active('right'), rightDrawn: rp.checkVisibility() },
+          { view: 'changes', drawn: false, foldLeft: true, foldRight: false, body: false, right: a, rightDrawn: true });
+        // (b) ACME-12 left with Changes drawn and the right folded; ACME-14 left with the right drawn
+        const fold = () => ({ pid: S.pid, foldLeft: app.classList.contains('fold-left'), foldRight: app.classList.contains('fold-right'), leftDrawn: side.checkVisibility(), rightDrawn: rp.checkVisibility(), view: CB.views.current(), right: CB.panes.active('right') });
+        const go = async (path, pid) => { CB.ws.open(path); await until(() => S.pid === pid, 10000, `${pid} shows`); await settle(); };
+        CB.panes.show('changes', 'api'); await settle();
+        const left12 = fold();
+        check(`at ${W}: ACME-12 left with Changes drawn, ${a} folded`, left12, { pid: 'acme-12', foldLeft: false, foldRight: true, leftDrawn: true, rightDrawn: false, view: 'changes', right: a });
+        await go(OV.P.a14, 'acme-14');
+        const b14 = tools()[0];
+        check(`at ${W}: ACME-14, left with both shown and no side kept (as if wide), from ACME-12 with the sidebar kept: its pane takes the room, nothing carried over`,
+          [fold().foldLeft, fold().foldRight, fold().leftDrawn, fold().rightDrawn, fold().right], [true, false, false, true, 'ticket']);
+        CB.panes.show('changes', 'api'); await settle();
+        CB.panes.show(b14, 'api'); await settle();
+        const left14 = fold();
+        check(`at ${W}: ACME-14 left with ${b14} drawn, the sidebar folded`, left14, { pid: 'acme-14', foldLeft: true, foldRight: false, leftDrawn: false, rightDrawn: true, view: 'changes', right: b14 });
+        await go(OV.P.a12, 'acme-12');
+        check(`at ${W}: back on ACME-12: its fold as it was left, Changes drawn and ${a} folded`, fold(), left12);
+        const stored = JSON.parse(localStorage.getItem('cb.rp.places') || '{}');
+        check(`at ${W}: rp.places keeps the side each kept`, [stored['ws:' + OV.P.a12] && stored['ws:' + OV.P.a12].kept, stored['ws:' + OV.P.a14] && stored['ws:' + OV.P.a14].kept], ['left', 'right']);
+        await go(OV.P.a14, 'acme-14');
+        check(`at ${W}: back on ACME-14: its fold as it was left, ${b14} drawn and the sidebar folded`, fold(), left14);
+        await go(OV.P.a12, 'acme-12');
+        check(`at ${W}: on ACME-12 once more: Changes drawn and ${a} folded`, fold(), left12);
+      });
       check('no uncaught errors', window.ERRORS || [], []);
     } catch (e) { OUT.error = String(e && e.stack || e); }
     OUT.passed = `${OUT.cases.filter(c => c.ok).length} of ${OUT.cases.length}`;

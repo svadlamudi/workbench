@@ -40,7 +40,7 @@
 .ag-msgs { flex: 1; min-height: 0; overflow: auto; padding: 14px 14px 10px; display: flex; flex-direction: column; gap: 14px; outline: none; }
 .ag-msgs.ag-centered { justify-content: safe center; }
 .ag-msg { min-width: 0; }
-.ag-user { align-self: flex-end; max-width: 88%; padding: 6px 10px; background: var(--panel); border: 1px solid var(--border); border-radius: 10px 10px 3px 10px; line-height: 1.45; white-space: pre-wrap; overflow-wrap: anywhere; }
+.ag-user { align-self: flex-end; max-width: 88%; padding: 6px 10px; background: var(--panel); border: 1px solid var(--border); border-radius: 10px 10px 3px 10px; line-height: 1.45; white-space: break-spaces; overflow-wrap: anywhere; }
 /* a workspace's question, with what its editor showed */
 .ag-asked { align-self: flex-end; max-width: 88%; display: flex; flex-direction: column; align-items: flex-end; gap: 3px; min-width: 0; }
 .ag-asked .ag-user { max-width: 100%; }
@@ -136,6 +136,7 @@ code .ag-ref { color: var(--link); }
 .ag-empty-ic { width: 46px; height: 46px; border-radius: 13px; display: grid; place-items: center; color: var(--logo-text); background: var(--logo-bg); box-shadow: 0 6px 20px color-mix(in srgb, var(--accent) 25%, transparent); }
 .ag-empty-title { margin-top: 4px; font-size: var(--fs-xl, 15px); font-weight: 600; }
 .ag-empty-text { max-width: 360px; color: var(--text-dim); line-height: 1.5; }
+.ag-empty > .gone { display: none; }
 .ag-chips { display: flex; flex-wrap: wrap; justify-content: center; gap: 6px; max-width: 440px; margin-top: 8px; }
 .ag-chip { display: inline-flex; align-items: center; gap: 5px; height: var(--h-btn, 28px); padding: 0 12px; border: 1px solid var(--border); border-radius: 14px; background: var(--panel); color: var(--text); font-size: var(--fs-md, 12.5px); white-space: nowrap; }
 .ag-chip:hover { background: var(--hover); border-color: var(--border-strong); }
@@ -160,11 +161,13 @@ code .ag-ref { color: var(--link); }
 .ag-input { min-height: var(--h-bar, 34px); max-height: 180px; padding: 8px 10px 2px; resize: none; border: 0; outline: none; background: transparent; color: var(--text); font: var(--fs-base, 13px)/1.45 var(--ui-font); }
 .ag-input::placeholder { color: var(--text-dimmer); }
 .ag-input:disabled { opacity: .5; }
-.ag-box-foot { display: flex; align-items: center; gap: 4px; padding: 2px 6px 6px 6px; }
+.ag-box-foot { display: flex; flex-wrap: wrap; align-items: center; gap: 4px; padding: 2px 6px 6px 6px; }
 /* the agent, model and effort pickers */
 .ag-pick { flex: none; display: inline-flex; align-items: center; gap: 5px; height: var(--h-ctl, 24px); padding: 0 6px; border-radius: 5px; color: var(--text-dim); font-size: var(--fs-xs, 11.5px); white-space: nowrap; }
-.ag-model { flex: 0 1 auto; min-width: 0; }
-.ag-model span:first-child { min-width: 0; overflow: hidden; text-overflow: ellipsis; }
+/* the row wraps under its least width, Send at the end of its last line; a picker wider than a whole
+   line shrinks to it and agent.js's fitPicks drops its key, then cuts its value where a word ends (w125c2) */
+.ag-box-foot > .ag-pick { flex: 0 1 auto; min-width: 0; }
+.ag-pick.nokey > .ag-pick-k { display: none; }
 .ag-pick:hover { background: var(--hover); color: var(--text); }
 .ag-pick.fixed { cursor: default; }
 .ag-pick.fixed:hover { background: none; color: var(--text-dim); }
@@ -175,7 +178,7 @@ code .ag-ref { color: var(--link); }
 .ag-hint { flex: 1; min-width: 0; overflow: hidden; padding-left: 4px; color: var(--text-dimmer); font-size: var(--fs-xs, 11.5px); white-space: nowrap; text-overflow: clip; }
 /* a hint that does not fit whole is not shown at all, never cut mid-word (Z7-19, fitHint) */
 .ag-hint.cut { visibility: hidden; }
-.ag-send { flex: none; width: 26px; height: 26px; display: grid; place-items: center; border-radius: 6px; background: var(--accent); color: var(--on-accent); }
+.ag-send { flex: none; margin-left: auto; width: 26px; height: 26px; display: grid; place-items: center; border-radius: 6px; background: var(--accent); color: var(--on-accent); }
 .ag-send:hover { background: var(--accent-hover); }
 .ag-send:disabled { background: var(--muted-bg); color: var(--text-dimmer); cursor: default; }
 .ag-send.stop { background: var(--active-bg); color: var(--text); }
@@ -228,3 +231,20 @@ code .ag-ref { color: var(--link); }
 .ag-short .ag-box:not(:focus-within) .ag-box-foot > :not(.ag-send) { display: none; }
 .ag-short .ag-box:not(:focus-within) .ag-input { padding-right: 40px; }
 .ag-short .ag-compose { padding: 4px 8px 6px; }
+
+/* w125c2: a narrow pane keeps its room for words: the transcript's, the composer's and a question's
+   paddings shrink (the bottom slot beside the left one at 412 is 100px wide); a code span wider than
+   what is left of its line goes to the next one whole, wrapped inside its own box only when wider than
+   a line; a question's spaces wrap rather than hang past its bubble (break-spaces, above) */
+#rpAgent { container: agpane / inline-size; }
+@container agpane (max-width: 200px) {
+  .ag-md code { display: inline-block; max-width: 100%; vertical-align: bottom; }
+  .ag-short .ag-box:not(:focus-within) .ag-box-foot { padding: 0 3px 4px 0; }
+  .ag-short .ag-box:not(:focus-within) .ag-input { padding-right: 30px; }
+  .ag-msgs { padding: 10px 6px 8px; }
+  .ag-compose, .ag-short .ag-compose { padding: 4px 4px 6px; }
+  .ag-box-foot { padding: 2px 3px 4px; }
+  .ag-input { padding-left: 6px; padding-right: 6px; }
+  .ag-user { padding: 5px 6px; }
+  .ag-empty { padding: 12px 2px; }
+}

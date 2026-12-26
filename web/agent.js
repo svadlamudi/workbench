@@ -115,6 +115,7 @@
   let scope = null; // the scope shown: 'board', 'today', a workspace's project id, or '' for a workspace that is no project yet
   let renaming = false, frame = 0, menuFirst = null, scrollTimer = 0, lastChips = [];
   let pendingDraft = null; // {key, text, timer}: a draft to keep once the typing paused
+  let wholePh = '', phProbe = null; // the composer's placeholder as said, and the span that measures it (fitPlaceholder)
   let defaults = wtutil.modelDefaults(null); // GET /api/agent/models: the model each agent's default runs
   let defaultsAsked = false;
   const places = new Map();   // scope → its chats (see place)
@@ -1138,6 +1139,7 @@
       patch(msgsEl, [{ id: '~empty', sig: e.sig, build: e.build }]);
     } else patch(msgsEl, items(c));
     fitFolds(msgsEl);
+    fitEmpty();
     if (jump === 'saved' && c && c.messages.length) {
       const top = (views[c.id] || {}).scroll;
       msgsEl.scrollTop = top == null ? msgsEl.scrollHeight : top;
@@ -1640,7 +1642,8 @@
     swapIcon(sendEl, running ? ICON.stop : ICON.send);
     sendEl.disabled = running ? !!c.stopping : (!inputEl.value.trim() && !withImages()) || !!off || !h || !!h.asking || busy;
     inputEl.disabled = !!off || !h;
-    inputEl.placeholder = ws ? `Ask about ${ws.name}…` : today ? 'Ask about your day…' : 'Ask about the board…';
+    wholePh = ws ? `Ask about ${ws.name}…` : today ? 'Ask about your day…' : 'Ask about the board…';
+    if (fitPlaceholder() && !inputEl.value) autosize();
     inputEl.setAttribute('aria-label', ws ? 'Message to the workspace assistant' : today ? 'Message to the overseer of your day' : 'Message to the board assistant');
     const hint = running ? `${label} is answering; Stop ends the turn` : busy ? 'Uploading the images…' : 'Enter sends · Shift+Enter starts a new line';
     if (CB.motion) CB.motion.text(hintEl, hint, { box: null }); else hintEl.textContent = hint;
@@ -1652,7 +1655,7 @@
     accessEl.setAttribute('aria-pressed', String(full));
     accessEl.title = full ? `${label} can edit files and run commands here (auto mode). Click to make this chat read-only.`
       : `${label} only reads and proposes here. Click to give this chat full access: edit files and run commands.`;
-    setHTML(accessEl, `<span class="ag-access-ic" data-ic="${full ? 'edit' : 'lock'}">${full ? ICON.edit : ICON.lock}</span><span>${full ? 'Full access' : 'Read-only'}</span>`);
+    setHTML(accessEl, `<span class="ag-access-ic" data-ic="${full ? 'edit' : 'lock'}">${full ? ICON.edit : ICON.lock}</span><span class="ag-pick-v">${full ? 'Full access' : 'Read-only'}</span>`);
     const att = h && h.attach;
     const ctxText = agentutil.contextLabel(att || edit);
     ctxEl.classList.toggle('hidden', !ctxText);
@@ -1660,13 +1663,65 @@
       : ctxText ? 'What the editor shows goes with your question: the file open, and the lines selected' : '';
     setHTML(ctxEl, !ctxText ? '' : att ? `${ICON.change}<span class="ag-ctx-text">${esc(ctxText)}</span><button class="ag-ctx-x" data-ag="unattach" title="Ask without the change">${ICON.x}</button>`
       : `${ICON.file}<span class="ag-ctx-text">${esc(ctxText)}</span>`);
-    if (!h) return;
+    if (!h) { fitPicks(); return; }
     agentEl.title = `${label} answers in this chat. For another agent, start a new chat (+)`;
-    setHTML(agentEl, `${mark(h.agent)}<span>${esc(label)}</span>`);
+    setHTML(agentEl, `${mark(h.agent)}<span class="ag-pick-v">${esc(label)}</span>`);
     modelEl.title = `Model of ${label}'s next turns: ${modelText(h)}`;
-    setHTML(modelEl, `<span class="ag-pick-k">Model</span><span>${esc(modelText(h))}</span><span class="chev-d"></span>`);
+    setHTML(modelEl, `<span class="ag-pick-k">Model</span><span class="ag-pick-v">${esc(modelText(h))}</span><span class="chev-d"></span>`);
     effortEl.title = `Effort of ${label}'s next turns: ${h.effort || 'its default'}`;
-    setHTML(effortEl, `<span class="ag-pick-k">Effort</span><span>${esc(agentutil.effortLabel(h.effort))}</span><span class="chev-d"></span>`);
+    setHTML(effortEl, `<span class="ag-pick-k">Effort</span><span class="ag-pick-v">${esc(agentutil.effortLabel(h.effort))}</span><span class="chev-d"></span>`);
+    fitPicks();
+  }
+
+  // fitEmpty leaves out a new chat's title and words where a word of them is wider than the pane (a
+  // workspace's name in a pane 100px wide), rather than draw it past the pane's edge (w125c2)
+  function fitEmpty() {
+    for (const el of msgsEl.querySelectorAll('.ag-empty-title, .ag-empty-text')) {
+      el.classList.remove('gone');
+      if (el.clientWidth && wbutil.overflows(el)) el.classList.add('gone');
+    }
+  }
+
+  // fitPicks fits each of the composer's pickers to the room its row gives it (the row wraps; a picker
+  // wider than a whole row shrinks to it): its words whole; else without its key ("Model"); else its
+  // value cut where a word ends ("Full…"), else none, its icon and chevron left; never cut inside a word
+  // as an ellipsis cuts it (w125c2). Its whole words name it while cut (aria-label); its title says the rest
+  function fitPicks() {
+    for (const el of [agentEl, modelEl, effortEl, accessEl]) {
+      const v = el && el.querySelector('.ag-pick-v');
+      if (!v) continue;
+      const whole = v.dataset.whole ?? v.textContent, key = el.querySelector('.ag-pick-k');
+      v.dataset.whole = whole;
+      v.textContent = whole;
+      el.classList.remove('nokey');
+      el.removeAttribute('aria-label');
+      if (!el.clientWidth || !wbutil.overflows(el)) continue;
+      if (key) { el.classList.add('nokey'); if (!wbutil.overflows(el)) { el.setAttribute('aria-label', `${key.textContent} ${whole}`); continue; } }
+      const words = whole.split(' '), cuts = [...words.slice(0, -1).map((_, i) => `${words.slice(0, words.length - 1 - i).join(' ')}…`), ''];
+      for (const t of cuts) { v.textContent = t; if (!wbutil.overflows(el)) break; }
+      el.setAttribute('aria-label', [key && key.textContent, whole].filter(Boolean).join(' '));
+    }
+  }
+
+  // fitPlaceholder shows the composer's placeholder on one line: whole, else cut where a word ends
+  // ("Ask about…", "Ask…"), else none; never wrapped inside a word as a narrow textarea wraps it ("PRO
+  // J-12…", w125c), the whole sentence its tooltip while cut. It tells whether the placeholder changed
+  function fitPlaceholder() {
+    if (!inputEl) return false;
+    const was = inputEl.placeholder, cs = getComputedStyle(inputEl);
+    const room = inputEl.clientWidth - (parseFloat(cs.paddingLeft) || 0) - (parseFloat(cs.paddingRight) || 0);
+    let shown = wholePh;
+    if (inputEl.clientWidth > 0) {
+      if (!phProbe) { phProbe = document.createElement('span'); phProbe.setAttribute('aria-hidden', 'true'); phProbe.style.cssText = 'position:absolute;left:-9999px;top:0;visibility:hidden;white-space:pre'; }
+      if (!phProbe.isConnected) document.body.append(phProbe);
+      Object.assign(phProbe.style, { font: cs.font, letterSpacing: cs.letterSpacing });
+      const words = wholePh.replace(/…$/, '').split(' ');
+      const cuts = [wholePh, ...words.slice(0, -1).map((_, i) => `${words.slice(0, words.length - 1 - i).join(' ')}…`), ''];
+      shown = cuts.find(t => { phProbe.textContent = t; return phProbe.getBoundingClientRect().width <= room + 0.01; });
+    }
+    inputEl.placeholder = shown;
+    if (shown !== wholePh) inputEl.title = wholePh; else inputEl.removeAttribute('title');
+    return shown !== was;
   }
 
   function autosize() {
@@ -2104,7 +2159,11 @@
       .map(s => $(s, paneEl));
     // D-12: docked short, the transcript gets the height: the composer's picker row shows on focus
     const fitShort = () => paneEl.classList.toggle('ag-short', paneEl.clientHeight > 0 && paneEl.clientHeight < agentutil.SHORT_PANE);
-    if (typeof ResizeObserver === 'function') { new ResizeObserver(fitShort).observe(paneEl); new ResizeObserver(fitHint).observe(hintEl); }
+    // the placeholder fitted to the composer's room as it changes (its width, its padding as a short pane's
+    // focus moves): a placeholder that changed grows or shrinks an empty composer in the next frame, its
+    // height no change to the size this observer was told
+    const fitPh = () => { if (fitPlaceholder() && !inputEl.value) requestAnimationFrame(autosize); requestAnimationFrame(() => { fitPicks(); fitEmpty(); }); };
+    if (typeof ResizeObserver === 'function') { new ResizeObserver(fitShort).observe(paneEl); new ResizeObserver(fitHint).observe(hintEl); new ResizeObserver(fitPh).observe(inputEl); }
     window.addEventListener('resize', () => { fitShort(); fitHint(); });
     fileEl = $('.ag-file', paneEl);
     fileEl.addEventListener('change', () => { takeFiles([...fileEl.files]); fileEl.value = ''; });

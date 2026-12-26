@@ -1,0 +1,165 @@
+<!doctype html>
+<html><head><meta charset="utf-8"><title>Workbench: the Agent tab's chat at the widths the bottom slot gives it, in a browser</title>
+<!-- The browser test of the Agent tab's chat narrow (run.mjs runs it in headless Chrome, and in 412px
+     and 380px frames, narrow.js): agentchat.html's page, agent.js and its helpers as they are, with
+     its stubs of what app.js gives it, in the workspace PROJ-12, on its stand-in server.
+     agentnarrowcases.js writes its findings as JSON into #out. -->
+<link rel="stylesheet" href="../../web/app.css">
+<link rel="stylesheet" href="../../web/shell.css">
+<link rel="stylesheet" href="../../web/walkthrough.css">
+<link rel="stylesheet" href="../../web/agent.css">
+<link rel="stylesheet" href="../../web/modal.css">
+<style>
+  #host { width: 560px; height: 640px; display: flex; flex-direction: column; }
+  #rpAgentBar { display: flex; } /* as the slot head lays it out */
+  #host > .rp-body { flex: 1; min-height: 0; display: flex; flex-direction: column; }
+  .hidden { display: none !important; }
+</style>
+</head><body>
+<div id="host"><span id="rpAgentBar"></span><div class="rp-body" id="rpAgent"></div></div>
+<div id="menu" class="hidden"></div><div id="toast" class="hidden"></div>
+<pre id="out">pending</pre>
+<script>
+'use strict';
+// ERRORS are the page's uncaught errors, which agentcases.js reports as a failure
+window.ERRORS = [];
+addEventListener('error', e => ERRORS.push(String(e.error && e.error.stack || e.message)));
+addEventListener('unhandledrejection', e => ERRORS.push(String(e.reason && e.reason.stack || e.reason)));
+// Headless Chrome under a virtual time budget draws one animation frame, at load: a frame is a timer
+// here, as in harness.html.
+window.requestAnimationFrame = cb => setTimeout(() => cb(performance.now()), 16);
+window.cancelAnimationFrame = id => clearTimeout(id);
+
+// Stubs of what app.js gives agent.js.
+const $ = (s, el = document) => el.querySelector(s);
+const esc = s => String(s).replace(/[&<>"]/g, c => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;' }[c]));
+const mem = new Map();
+const store = { get(k, d) { return mem.has(k) ? mem.get(k) : d; }, set(k, v) { mem.set(k, v); } };
+window.TOASTS = [];
+function toast(m) { TOASTS.push(m); }
+function showMenu() {}
+function hideMenu() {}
+function focusMain() {}
+window.GONE = ['api/gone.go']; // the paths the workspace does not hold
+window.OPENED = []; // the files an answer's links opened: [path, line]
+function openFile(p, o) { OPENED.push([p, o && o.line]); return Promise.resolve({}); }
+window.REVEALS = 0;
+function revealEditor() { REVEALS++; if (window.ON_REVEAL) window.ON_REVEAL(); } // ON_REVEAL: what showing the editor does to the pane (a maximized one shrinks)
+function setMarks() {}
+function revealRange() {}
+function recordHistory() {}
+function basename(p) { return String(p).split('/').pop(); }
+function highlightFence(code) { return esc(code); }
+function colorFences() {}
+// WS_ROOT is a workspace's directory, the project proj-12, whose Agent tab shows while PLACE is the
+// editor's and ACTIVE is it.
+window.WS_ROOT = '/home/you/code/spaces/PROJ-12';
+window.S = { projects: [{ id: 'proj-12', path: WS_ROOT, name: 'PROJ-12' }], pid: 'proj-12', base: '' };
+window.EMITTED = []; // the events the page emitted: [name, detail]
+window.CB = {
+  emit(n, d) { EMITTED.push([n, d]); document.dispatchEvent(new CustomEvent('cb:' + n, { detail: d })); },
+  on(n, fn) { const h = e => fn(e.detail); document.addEventListener('cb:' + n, h); return () => document.removeEventListener('cb:' + n, h); },
+  chords: [], help: [], rpTabs: {},
+};
+window.VIEW = 'board';
+window.DETAILS = []; // the keys whose details the board was asked to show
+window.STARTS = []; // the board's flows a card that starts a ticket session ran: [flow, ...its arguments]
+window.BOARD = { tickets: [{ key: 'PROJ-1036', status: 'implementing' }], todo: { issues: [{ key: 'PROJ-1040', category: 'indeterminate' }] }, untracked: { issues: [] }, jiraTeam: true };
+window.PLACE = 'editor';
+window.ACTIVE = { path: WS_ROOT, pid: 'proj-12', key: null };
+CB.rp = { place: () => PLACE, visible: () => true, active: () => 'agent', show() {}, ticket: () => '' };
+CB.ws = { active: () => ACTIVE, isTask: () => false, askSpace: () => null };
+CB.dash = { data: () => BOARD, view: () => VIEW, visible: () => true, details: key => { DETAILS.push(key); return { ok: true }; }, refresh() {}, setView() {},
+  startSession: async (key, opts) => { STARTS.push(['startSession', key, opts]); return { ok: true, text: `Started ${key}` }; },
+  createItem: async opts => { STARTS.push(['createItem', opts]); return { ok: true, text: 'Created nt-fix-the-copy' }; },
+  newTicketSession: (prefill, fill) => { STARTS.push(['newTicketSession', prefill, fill]); } };
+// The stand-in server. CONVS are the chats as GET /api/agent/session answers them; a turn runs from
+// POST /api/agent/ask until TURN.end, its events sent down GET /api/agent/stream as the server's are.
+const at = '2026-10-22T09:00:00Z';
+window.CONVS = {};
+window.CALLS = [];
+window.TURN = null;
+let n = 0;
+const answer = (v, status = 200) => new Response(typeof v === 'string' ? v : JSON.stringify(v), { status, headers: { 'Content-Type': typeof v === 'string' ? 'text/plain' : 'application/json' } });
+const summary = c => ({ id: c.id, title: c.title, created: c.created, updated: c.updated, agent: c.agent, model: '', effort: '', scope: c.scope, root: c.root, messages: c.messages.length, running: c.running });
+function startTurn(c) {
+  const enc = new TextEncoder(), sent = [];
+  let ctl = null;
+  const emit = ev => { const chunk = enc.encode(`data: ${JSON.stringify(ev)}\n\n`); if (ctl) ctl.enqueue(chunk); else sent.push(chunk); };
+  const t = TURN = {
+    id: 't' + String(++n).padStart(4, '0'), conv: c.id, text: '', tools: [],
+    stream: () => new ReadableStream({ start(k) { ctl = k; for (const ch of sent) k.enqueue(ch); } }),
+    status(text) { emit({ type: 'status', text }); },
+    tool(name, detail) { t.tools.push({ name, detail }); emit({ type: 'tool', name, detail }); },
+    text_(delta) { t.text += delta; emit({ type: 'text', delta }); },
+    // end keeps the answer as the server does, then says the turn is done: error '' for a whole answer
+    end(error = '') {
+      c.messages = [...c.messages, { id: 'b' + t.id, role: 'assistant', text: t.text, at, tools: t.tools, ...(error ? { error } : {}), durationMs: 4000 }];
+      c.running = false;
+      c.turn = '';
+      emit({ type: 'done', ok: !error, error });
+      if (ctl) ctl.close();
+      if (TURN === t) TURN = null;
+    },
+  };
+  Object.assign(c, { running: true, turn: t.id });
+  return t;
+}
+window.fetch = async (url, opts = {}) => {
+  const u = new URL(url, 'http://wb.test'), path = u.pathname.replace(/^\/api\//, '');
+  const body = opts.body ? JSON.parse(opts.body) : null;
+  CALLS.push({ method: opts.method || 'GET', path, query: u.search, body });
+  if (path === 'agent/sessions' && opts.method === 'POST') {
+    const id = 'chat' + String(Object.keys(CONVS).length + 1).padStart(4, '0');
+    CONVS[id] = { id, title: '', created: at, updated: at, agent: body.agent || 'claude', model: '', effort: '', scope: body.scope, root: WS_ROOT, kind: '', messages: [], running: false, turn: '' };
+    return answer(CONVS[id]);
+  }
+  if (path === 'agent/sessions') return answer(Object.values(CONVS).filter(c => c.scope === u.searchParams.get('scope')).map(summary));
+  if (path === 'agent/session') return CONVS[u.searchParams.get('id')] ? answer(CONVS[u.searchParams.get('id')]) : answer('no such conversation', 404);
+  if (path === 'agent/ask') {
+    const c = CONVS[body.id];
+    if (c.running) return answer({ turn: c.turn }, 409);
+    c.messages = [...c.messages, { id: 'a' + (n + 1), role: 'user', text: body.text, at }];
+    c.title = c.title || body.text.slice(0, 40);
+    startTurn(c);
+    return answer(c, 202);
+  }
+  if (path === 'agent/stream') {
+    const c = CONVS[u.searchParams.get('id')];
+    if (!c || !TURN || TURN.id !== u.searchParams.get('turn')) return answer('no such turn', 404);
+    return new Response(TURN.stream(), { status: 200, headers: { 'Content-Type': 'text/event-stream' } });
+  }
+  if (path === 'agent/stop') { if (TURN) TURN.end('stopped'); return answer({}); }
+  if (path === 'agent/models') return answer({});
+  if (path === 'artifacts') return answer({ key: u.searchParams.get('key'), artifacts: [{ name: 'proj-12_after.png', kind: 'image', url: '/api/artifacts/file?key=PROJ-12&name=proj-12_after.png', modified: '2026-01-02T10:00:00Z' }, { name: 'proj-12_run.mp4', kind: 'video', url: '/api/artifacts/file?key=PROJ-12&name=proj-12_run.mp4' }] });
+  if (path === 'artifacts/file') return new Response(new Blob(['png'], { type: 'image/png' }), { status: 200 });
+  if (path === 'file') return GONE.some(g => (u.searchParams.get('path') || '').endsWith(g)) ? answer('no such file', 404) : answer({});
+  return answer('404 page not found', 404);
+};
+</script>
+<script src="notifystub.js"></script>
+<!-- The profile the util scripts read (web/profile.js): the example's, as GET /api/profile answers it -->
+<script src="../../web/motionutil.js"></script>
+<script src="../../web/motion.js"></script>
+<script src="../../web/profile.js"></script>
+<script>
+// read reads a file beside the page (run.mjs gives Chrome --allow-file-access-from-files).
+function read(rel) {
+  const x = new XMLHttpRequest();
+  x.open('GET', new URL(rel, location.href).href, false);
+  x.send();
+  return x.responseText;
+}
+wbprofile.set(JSON.parse(read('../fixtures/profile.json')));
+document.documentElement.dataset.profile = 'fixture';
+</script>
+<script src="../../web/markdown.js"></script>
+<script src="../../web/dashutil.js"></script>
+<script src="../../web/paneutil.js"></script>
+<script src="../../web/wtutil.js"></script>
+<script src="../../web/agentutil.js"></script>
+<script src="../../web/wbutil.js"></script>
+<script src="../../web/agent.js"></script>
+<script src="../browser/narrow.js"></script>
+<script src="agentnarrowcases.js"></script>
+</body></html>

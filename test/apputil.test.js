@@ -293,6 +293,13 @@ test('each place keeps its three slots in storage, what makes no sense taken fro
   assert.strictEqual(u.PLACES_V, 3);
 });
 
+test('a place keeps the side slot it kept (its fold in a narrow window), left or right, nothing else', () => {
+  const at = kept => u.cleanPlaces({ 'ws:/h/ws/A': { right: { tab: 'prs', shown: true, w: 700 }, kept, at: 1 } })['ws:/h/ws/A'];
+  assert.strictEqual(at('left').kept, 'left');
+  assert.strictEqual(at('right').kept, 'right');
+  for (const bad of ['bottom', '', 'LEFT', 1, null, undefined]) assert.ok(!('kept' in at(bad)), JSON.stringify(bad));
+});
+
 test('v1 and v2 places migrate: a right Terminal or Agent goes to the bottom, the sidebar to the left, a bottom Find to the left Find', () => {
   const v2 = {
     'ws:/h/ws/A': { tab: 'terminal', shown: true, w: 600, max: true, at: 10, side: '', sideW: 500, bot: true, botTab: 'find', botH: 400 },

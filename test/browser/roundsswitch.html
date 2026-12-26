@@ -1,0 +1,52 @@
+<!doctype html>
+<html lang="en"><head><meta charset="utf-8"><title>Workbench: Rounds across a workspace switch, in a browser</title>
+<!-- The browser test of the Rounds pane and its strip button across workspace switches (run.mjs runs
+     it in headless Chrome, and in 412px and 380px frames; the page runs itself again in a 1440 x 900
+     one): web/index.html as the app ships it, on roundsstub.js's server, with a second workspace,
+     ACME-9, whose review has nothing (no rounds, no comments), its tab open beside ACME-12's.
+     roundsswitchcases.js writes its findings as JSON into #out. -->
+<base href="../../web/">
+<script src="../test/browser/roundsstub.js"></script>
+<script src="../test/browser/notifyfake.js"></script>
+<script src="../test/browser/activityfake.js"></script>
+<script>
+// OTHER is ACME-9's space: a project of its own, its tab open, its review read empty. LATER is
+// ACME-7's: its review has rounds, and a session before this one left its place with Rounds open;
+// not entered yet, its review is not read yet either
+window.OTHER = '/home/me/ws/ACME-9';
+window.LATER = '/home/me/ws/ACME-7';
+PROJECTS.push({ id: 'acme-9', name: 'ACME-9', path: OTHER, auto: true }, { id: 'acme-7', name: 'ACME-7', path: LATER, auto: true });
+localStorage.setItem('cb.ws.open', JSON.stringify([{ path: ROUNDS.SPACE }, { path: OTHER }, { path: LATER }]));
+localStorage.setItem('cb.rp.places', JSON.stringify({ ...JSON.parse(localStorage.getItem('cb.rp.places') || '{}'), ['ws:' + LATER]: { tab: 'rounds', shown: true, w: 640, at: 2 } }));
+(() => {
+  const inner = window.fetch;
+  const json = body => new Response(JSON.stringify(body), { status: 200, headers: { 'Content-Type': 'application/json' } });
+  window.fetch = (url, opts = {}) => {
+    const u = new URL(String(url), 'http://workbench.test'), ws = u.searchParams.get('workspace');
+    if (String(opts.method || 'GET').toUpperCase() === 'GET' && u.pathname === '/api/reviews' && (ws === OTHER || ws === LATER)) {
+      CALLS.push('GET /api/reviews' + u.search);
+      if (ws === OTHER) return Promise.resolve(json({ workspace: OTHER, key: 'ACME-9', round: 1, comments: [], rounds: [], edited: [], committed: [] }));
+      return Promise.resolve(json({ ...REVIEW, workspace: LATER, key: 'ACME-7' }));
+    }
+    return inner(url, opts);
+  };
+})();
+// INDEX is web/index.html as the app ships it, its web fonts left out: the page reaches no network.
+window.INDEX = (() => {
+  const x = new XMLHttpRequest();
+  x.open('GET', 'index.html', false);
+  x.send();
+  return x.responseText.replace(/<link[^>]*fonts\.(googleapis|gstatic)\.com[^>]*>\n?/g, '');
+})();
+const part = tag => INDEX.slice(INDEX.indexOf(`<${tag}>`) + tag.length + 2, INDEX.indexOf(`</${tag}>`));
+// OUTER is the page as run.mjs opens it at its own width: it runs no app of its own, only the 1440
+// frame (one app at a time keeps the places stored the frame's own)
+window.OUTER = window.parent === window && !location.hash;
+if (!OUTER) document.write(part('head'));
+</script>
+</head><body>
+<script>if (!OUTER) document.write(part('body'));</script>
+<pre id="out">pending</pre>
+<script src="../test/browser/narrow.js"></script>
+<script src="../test/browser/roundsswitchcases.js"></script>
+</body></html>

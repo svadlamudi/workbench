@@ -48,14 +48,15 @@
         });
         await part(async () => {
           // the sidebar kept (as above), then away to ACME-14 and back: ACME-12 comes back as it left
-          // its slots, its pane taking the room
+          // its slots, folded as it was, the sidebar drawn and its pane folded (w125a: the side a place
+          // kept is its own; it came back with the pane taking the room)
           await CB.ws.open(OV.P.a14);
           await until(() => S.pid === 'acme-14', 5000, 'ACME-14 open');
           await settle();
           await CB.ws.open(OV.P.a12);
           await until(() => S.pid === 'acme-12' && CB.panes.active('right') === 'ticket', 5000, 'back on ACME-12');
           await settle();
-          check(`at ${W}: back on a workspace that left both shown, its pane takes the room whatever the one before kept`, [seen(), inWindow()], [{ folded: ['left'], sidebar: false, pane: true, lit: true }, true]);
+          check(`at ${W}: back on a workspace left with the sidebar drawn and its pane folded: folded as it was left`, [seen(), inWindow()], [{ folded: ['right'], sidebar: true, pane: false, lit: true }, true]);
           check(`at ${W}: nothing cut off in the pane or the strips`, NARROWGUARD.cut($1('#app')), []);
         });
       }
