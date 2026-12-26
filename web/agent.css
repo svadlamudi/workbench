@@ -25,6 +25,18 @@
 .ag-conv-dot { display: none; width: 7px; height: 7px; border-radius: 50%; flex: none; background: var(--work); animation: cb-pulse var(--motion-pulse) ease-in-out infinite; } /* pulse */
 .ag-conv.running .ag-conv-dot { display: block; }
 .ag-new { flex: none; }
+/* Under 320px the bottom slot's head keeps the bar, the chats' menu and New chat, in place of its
+   title (app.css, pane-head): the Chat label and the model chip go and the chat's title ends in …, so
+   the chats stay a click away beside the controls at the widths the slot gets in a narrow window (260
+   and 228 at 412 and 380, the left slot folded). Under 200px the bar (75px at least) and the controls
+   no longer fit side by side: the bar goes and the head's title comes back, as for the terminals.
+   The left slot's head, the Agent docked there, is the same (w126d: under 200px its New chat was cut).
+   The widths are the slot's, less the head's padding, as app.css's */
+@container pane-head (calc(200px - 14px) <= width < calc(320px - 14px)) {
+  :is(#bpHead, #lpHead) > .pane-tabs:has(~ #rpAgentBar:not(.hidden)) { display: none !important; }
+  #rpAgentBar > .ag-chat-st, #rpAgentBar .ag-conv-effort { display: none; }
+}
+@container pane-head (width < calc(200px - 14px)) { :is(#bpHead, #lpHead) > #rpAgentBar { display: none !important; } }
 .ag-rename { width: 240px; max-width: 100%; height: var(--h-row, 22px); padding: 0 6px; font: 500 var(--fs-base, 13px) var(--ui-font); color: var(--text); background: var(--input-bg); border: 1px solid var(--focus); border-radius: 4px; outline: none; }
 /* the chats in app.js's menu (#menu): a running chat's dot, its title, its age and delete */
 .mi .ag-mi-dot { width: 7px; height: 7px; border-radius: 50%; flex: none; margin-left: -6px; }
@@ -247,4 +259,10 @@ code .ag-ref { color: var(--link); }
   .ag-input { padding-left: 6px; padding-right: 6px; }
   .ag-user { padding: 5px 6px; }
   .ag-empty { padding: 12px 2px; }
+}
+/* w126c: under 100px Send over the composer's line leaves its text less than the box's middle (at 68px
+   a click there pressed Send): docked short, Send goes to its own line under the text, as focused */
+@container agpane (width < 100px) {
+  .ag-short .ag-box:not(:focus-within) .ag-box-foot { position: static; padding: 0 3px 4px; }
+  .ag-short .ag-box:not(:focus-within) .ag-input { padding-right: 6px; }
 }

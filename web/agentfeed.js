@@ -36,6 +36,9 @@
     feedEl.setAttribute('tabindex', '-1');
     pane.prepend(headEl, feedEl);
     headEl.addEventListener('click', onClick);
+    // its border box, the width the pane gives it: fitHead's own padding (snug) leaves that as it was,
+    // where its content box would change in its own telling (Chrome's loop error, w126d)
+    new ResizeObserver(fitHead).observe(headEl, { box: 'border-box' });
     feedEl.addEventListener('toggle', onToggle, true);
     feedEl.addEventListener('click', onQuestion);
     feedEl.addEventListener('keydown', onQuestion);
@@ -54,14 +57,16 @@
   // The pane's collapsed line (its strip icon's tooltip): the session's state in a word, "Working".
   if (CB.pane && CB.pane.summary) CB.pane.summary('agent', () => { const it = current(), w = stateWord(it, it && CB.crew ? CB.crew.activity(it.path) : null); return w ? w[0].toUpperCase() + w.slice(1) : ''; });
 
+  const TAB_ICON = { feed: 'list', chats: 'comment', terminal: 'terminal' };
   function headHTML(it, s) {
     const a = it && CB.crew ? CB.crew.activity(it.path) : null;
     const word = stateWord(it, a), feed = !!s;
     const tabs = [['feed', 'Feed', !feed ? 'No agent session in this workspace' : ''], ['chats', 'Chats', ''], ['terminal', 'Open terminal', !feed ? 'No agent session in this workspace' : '']];
+    const label = (icon, text) => `${CB.icon(icon, 12)}<span class="af-tab-l" data-whole="${esc(text)}">${esc(text)}</span>`;
     // D-02: this line is the ticket session's, named so beside the chats: "Session · waiting"
     return `<span class="af-title" title="The workspace's agent session, not the chat below">${CB.icon('bot', 12)}<b>Session</b>${word ? ` <span class="af-state" data-st="${esc(it.state)}" data-mo="">${esc(word)}</span>` : ''}</span>`
-      + `<span class="af-switch" role="tablist">${tabs.map(([id, label, off]) => `<button class="af-tab" role="tab" data-af="${id}" aria-selected="${mode === id && !(off && id === 'feed') ? 'true' : 'false'}"${off ? ` disabled title="${esc(off)}"` : ''}>${esc(label)}</button>`).join('')}</span>`
-      + `<span class="af-tools">${it && it.state === 'work' && feed ? `<button class="btn af-stop" data-af="stop" title="Interrupts the agent at once (Esc Esc)">${CB.icon('stop', 12)}<span>Stop</span></button>` : ''}`
+      + `<span class="af-switch" role="tablist">${tabs.map(([id, name, off]) => `<button class="af-tab" role="tab" data-af="${id}" aria-selected="${mode === id && !(off && id === 'feed') ? 'true' : 'false'}"${off ? ` disabled title="${esc(off)}" data-tip="${esc(off)}"` : ''}>${label(TAB_ICON[id], name)}</button>`).join('')}</span>`
+      + `<span class="af-tools">${it && it.state === 'work' && feed ? `<button class="btn af-stop" data-af="stop" title="Interrupts the agent at once (Esc Esc)" data-tip="Interrupts the agent at once (Esc Esc)">${label('stop', 'Stop')}</button>` : ''}`
       + '</span>';
   }
 
@@ -189,7 +194,7 @@
     t.innerHTML = html;
     const now = [...t.content.children], had = [...headEl.children].filter(c => !c.classList.contains('mo-ghost'));
     const same = M && now.length === had.length && now.every((n, i) => n.className === had[i].className);
-    if (!same) { headEl.innerHTML = html; return; }
+    if (!same) { headEl.innerHTML = html; fitHead(); return; }
     const [title, tabs, tools] = now, [title0, tabs0, tools0] = had;
     const w = title.querySelector('.af-state'), w0 = title0.querySelector('.af-state');
     if (w && w0) { w0.dataset.st = w.dataset.st; M.text(w0, w.textContent); }
@@ -198,15 +203,75 @@
     if (bs.length === bs0.length && bs.every((b, i) => b.dataset.af === bs0[i].dataset.af)) {
       bs.forEach((b, i) => {
         const b0 = bs0[i];
-        for (const k of ['aria-selected', 'title']) if (b.hasAttribute(k)) b0.setAttribute(k, b.getAttribute(k)); else b0.removeAttribute(k);
+        for (const k of ['aria-selected', 'title', 'data-tip']) if (b.hasAttribute(k)) b0.setAttribute(k, b.getAttribute(k)); else b0.removeAttribute(k);
         b0.disabled = b.disabled;
-        if (b0.textContent !== b.textContent) b0.textContent = b.textContent;
+        const l0 = b0.querySelector('.af-tab-l');
+        if (!l0 || l0.dataset.whole !== b.querySelector('.af-tab-l').dataset.whole) b0.innerHTML = b.innerHTML;
       });
     } else tabs0.innerHTML = tabs.innerHTML;
     const stop = tools.querySelector('.af-stop'), stop0 = tools0.querySelector('.af-stop:not(.mo-ghost)');
-    if (stop && !stop0) { tools0.append(stop); M.enter(stop, { axis: 'x', dy: 0 }); }
-    else if (!stop && stop0) M.leave(stop0, null, { axis: 'x', dy: 0 });
+    // fitted before Stop comes in, so that it grows to the width it keeps; fitted again once it has gone
+    fitHead();
+    if (stop && !stop0) { tools0.append(stop); fitHead(); M.enter(stop, { axis: 'x', dy: 0 }); }
+    else if (!stop && stop0) M.leave(stop0, fitHead, { axis: 'x', dy: 0 });
   }
+
+  // fitHead keeps the head's title, tabs and Stop inside it at every width the pane gets (the bottom
+  // pane beside the left slot in a narrow window: 228px at 380), none scrolled under a hidden
+  // scrollbar (w126a: "Open terminal" was 11px past a 177px switch). As the head narrows its gaps and
+  // padding close (10 → 4 and 6px), the title gives its state word and then "Session" (its icon
+  // left), "Open terminal" is cut at a word ("Open…"), and then each control down to its icon, Open
+  // terminal, Stop, Chats and Feed in turn, a control cut keeping its whole name as its accessible
+  // name and its tooltip (as the composer's pickers do, agent.js fitPicks); then the title's icon goes
+  // (all of that fits 88px, 118 with Stop). Narrower, a pane no one reads in (68px: the sidebar kept
+  // beside the Agent at 380), the controls not shown go in the same order rather than be cut, the
+  // tab shown staying, each then an item of the slot head's ⋯ (droppedItems); under that one the
+  // switch is clipped, never scrolled (crew.css .tight).
+  function cutLabel(b, text) {
+    const l = b.querySelector('.af-tab-l');
+    if (!l) return;
+    const whole = l.dataset.whole, tip = b.dataset.tip || '', cut = text != null && text !== whole;
+    if (l.textContent !== (cut ? text : whole)) l.textContent = cut ? text : whole;
+    b.classList.toggle('bare', cut && !text);
+    if (cut) { b.setAttribute('aria-label', whole); b.title = tip ? `${whole}: ${tip}` : whole; }
+    else { b.removeAttribute('aria-label'); if (tip) b.title = tip; else b.removeAttribute('title'); }
+  }
+  const wordCuts = whole => { const w = whole.split(' '); return [...w.slice(1).map((_, i) => `${w.slice(0, w.length - 1 - i).join(' ')}…`), '']; };
+  function fitHead() {
+    if (!headEl || !headEl.isConnected || typeof wbutil === 'undefined') return;
+    const ctl = id => headEl.querySelector(id === 'stop' ? '.af-stop:not(.mo-ghost)' : `.af-tab[data-af="${id}"]`);
+    const order = ['terminal', 'stop', 'chats', 'feed'].map(ctl).filter(Boolean);
+    headEl.classList.remove('snug', 'no-state', 'no-word', 'no-icon', 'tight');
+    for (const b of order) { cutLabel(b, null); b.classList.remove('gone'); }
+    const sw = headEl.querySelector('.af-switch');
+    if (sw) sw.scrollLeft = 0;
+    const steps = [
+      ...['snug', 'no-state', 'no-word'].map(c => () => headEl.classList.add(c)),
+      ...order.flatMap(b => wordCuts(b.querySelector('.af-tab-l').dataset.whole).map(t => () => cutLabel(b, t))),
+      () => headEl.classList.add('no-icon'),
+      ...order.filter(b => b.getAttribute('aria-selected') !== 'true').map(b => () => b.classList.add('gone')),
+      () => headEl.classList.add('tight'),
+    ];
+    for (const step of steps) {
+      if (!wbutil.overflows(headEl)) return;
+      step();
+    }
+  }
+
+  // droppedItems are the head's controls fitHead hid for room, in the head's order, as items of its
+  // slot head's ⋯ menu (CB.dock.headMenu, above the head's folded controls and the layout's): each
+  // named whole with its icon, disabled with its reason as the control is, a click on it the
+  // control's own; so a control drawn at 88px stays a click away at 68 (w126b).
+  const droppedItems = () => (headEl && headEl.isConnected && !headEl.classList.contains('hidden') ? [...headEl.querySelectorAll('.af-tab.gone, .af-stop.gone')] : []).map(b => {
+    const whole = b.querySelector('.af-tab-l').dataset.whole, tip = b.dataset.tip || '';
+    return { label: whole, icon: TAB_ICON[b.dataset.af] || b.dataset.af, disabled: b.disabled, desc: b.disabled ? tip : '', title: tip ? `${whole}: ${tip}` : whole, action: () => b.click() };
+  });
+  if (CB.dock && CB.dock.headMenu) CB.dock.headMenu('agent', (at, layout) => {
+    const own = droppedItems();
+    if (!own.length) return false;
+    showMenu(at, [...own, 'sep', ...layout]);
+    return true;
+  });
 
   function render() {
     if (!ensure()) return;

@@ -39,6 +39,11 @@
 #rpAgent .af-ref { color: var(--link); cursor: pointer; }
 #rpAgent .af-ref:hover, #rpAgent .af-ref:focus-visible { text-decoration: underline; outline: none; }
 #rpAgent .af-who { flex: none; color: var(--text-dim); font-size: var(--fs-xs, 11.5px); line-height: calc(19px * var(--k, 1)); }
+/* a prompt of yours (or a note, an ask) starts beside its "You" while its longest word fits there, and
+   otherwise goes under it, the line's whole width its own: it wraps at words as a chat's bubble does,
+   breaking a word only when wider than the line (w126d: at 68px it went a letter a line beside "You") */
+#rpAgent .af-scroll .af-line:has(> .af-who) { flex-wrap: wrap; row-gap: 0; }
+#rpAgent .af-who + .af-text { flex: 1 1 min-content; min-width: 0; overflow-wrap: break-word; }
 
 #rpAgent .af-run { border-top: 0; }
 #rpAgent .af-run > summary { height: var(--h-ctl, 24px); padding: 0 12px 0 8px; }

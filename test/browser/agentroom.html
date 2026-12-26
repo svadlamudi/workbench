@@ -1,0 +1,59 @@
+<!doctype html>
+<html lang="en"><head><meta charset="utf-8"><title>Workbench: the Agent at the bottom in a narrow window, in a browser</title>
+<!-- The browser test of the Agent in the bottom slot beside the left slot (run.mjs runs it in headless
+     Chrome, and in 412px and 380px frames): web/index.html's own head, markup and scripts as the app
+     ships them, on overviewstub.js's stand-in server (with busyfit's routes and the Agent's chats),
+     ACME-12 stored with the Project sidebar and the Agent below shown and no side kept, ACME-14 with
+     the sidebar alone; ACME-12's agent session waiting, or working while AR_WORKING is set, two prompts of yours in its feed. agentroomcases.js writes its findings as JSON into #out. -->
+<base href="../../web/">
+<script src="../test/browser/overviewstub.js"></script>
+<script>window.SETUP_DONE = true;</script>
+<script>
+  // after overviewstub.js clears the storage: ACME-12 left with the sidebar and the Agent below shown,
+  // no side kept (as if left in a wide window), ACME-14 with the sidebar alone
+  localStorage.setItem('cb.rp.v', '2');
+  localStorage.setItem('cb.rp.places', JSON.stringify({ 'ws:/home/me/ws/ACME-12': { left: { tab: 'project', shown: true, w: 340, max: false }, right: { tab: 'ticket', shown: false, w: 0, max: false }, bottom: { tab: 'agent', shown: true, h: 280, max: false }, at: Date.now() },
+    'ws:/home/me/ws/ACME-14': { left: { tab: 'project', shown: true, w: 340, max: false }, right: { tab: 'ticket', shown: false, w: 0, max: false }, bottom: { tab: 'terminal', shown: false, h: 280, max: false }, at: Date.now() - 1000 } }));
+  // the Agent's chats: none yet (overviewstub.js answers 404, the Agent off); ACME-12's session
+  // working while AR_WORKING is set (its head's Stop); its transcript two prompts of yours, the
+  // second with a word wider than the narrowest pane (the feed's You lines, w126d)
+  (() => {
+    const stub = window.fetch;
+    const json = body => new Response(JSON.stringify(body), { status: 200, headers: { 'Content-Type': 'application/json' } });
+    window.fetch = async (url, opts = {}) => {
+      const path = new URL(String(url), 'http://workbench.test').pathname;
+      if (path === '/api/agent/sessions') return json([]);
+      if (path === '/api/sessions/transcript') return json({ id: new URL(String(url), 'http://workbench.test').searchParams.get('id'), size: 1, modified: 'x', prs: [],
+        messages: [{ role: 'user', text: 'Stream the invoice exports' }, { role: 'user', text: 'Rename InvoiceExportStreamWriter' }] });
+      if (path !== '/api/dashboard' || !window.AR_WORKING) return stub(url, opts);
+      const d = await (await stub(url, opts)).json();
+      for (const s of d.sessions) if (s.ticket === 'ACME-12') s.state = 'working';
+      return json(d);
+    };
+  })();
+</script>
+<script src="../test/browser/setupstub.js"></script>
+<script src="../test/browser/audflowsstub.js"></script>
+<script src="../test/browser/segradiosstub.js"></script>
+<script src="../test/browser/busyfitstub.js"></script>
+<script src="../test/browser/notifyfake.js"></script>
+<script src="../test/browser/activityfake.js"></script>
+<script>
+// INDEX is web/index.html as the app ships it, its web fonts left out: the page reaches no network.
+window.INDEX = (() => {
+  const x = new XMLHttpRequest();
+  x.open('GET', 'index.html', false);
+  x.send();
+  return x.responseText.replace(/<link[^>]*fonts\.(googleapis|gstatic)\.com[^>]*>\n?/g, '');
+})();
+const part = tag => INDEX.slice(INDEX.indexOf(`<${tag}>`) + tag.length + 2, INDEX.indexOf(`</${tag}>`));
+document.write(part('head'));
+</script>
+</head><body>
+<script>document.write(part('body'));</script>
+<pre id="out">pending</pre>
+<script src="../test/browser/upon.js"></script>
+<script src="../test/browser/narrow.js"></script>
+<script src="../test/browser/composerpress.js"></script>
+<script src="../test/browser/agentroomcases.js"></script>
+</body></html>

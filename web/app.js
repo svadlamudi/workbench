@@ -1443,6 +1443,12 @@ const leftWanted = () => (leftTab() ? want.left : 0);
 // the side it kept, so its fold comes back as it was left (w125a).
 let kept = '';
 const SIDES = ['left', 'right'];
+// The Agent at the bottom, under the editor beside the left slot, needs AGENT_ROOM px for its
+// composer's foot on one line: where the left slot leaves it less, the Agent takes the room and the
+// left slot folds (layoutSizes), as a right pane does in a window too narrow for both side slots,
+// unless the left slot is kept (its strip button, or a place that left it kept: sideHeld).
+const AGENT_ROOM = 368;
+let sideHeld = false;
 const fitted = (keep = kept) => apputil.fitWidths({ room: sideRoom(), left: leftWanted(), right: right.shown ? rightWanted() : 0, keep });
 
 // The workspace Tree gives before the panes do: when a pane opening or the window narrowing would
@@ -1551,6 +1557,9 @@ function layoutSizes(keep = '') {
   const askedIn = (leftTab() ? asked.left : 0) + (right.shown ? asked.right : 0);
   const narrow = room < apputil.SIDE_MIN + apputil.RIGHT_MIN && askedIn > room;
   const w = maxed && !narrow ? asked : maxed ? fitted(maxed === 'bottom' ? kept : maxed) : fitted();
+  const agentTight = !maxed && !w.fold && w.left > 0 && !w.right && nowIn('bottom') === 'agent' && room - w.left < AGENT_ROOM;
+  sideHeld = agentTight && kept === 'left';
+  if (agentTight && !sideHeld) { w.left = 0; w.fold = 'left'; }
   // a window too narrow for both side slots' minimums side by side hides the one not kept, and one
   // whose side slots leave the editor no room hides the editor and the bottom slot under it (app.css)
   const side = $('#sidebar'), rp = $('#rpanel'), cut = {};
@@ -1648,12 +1657,13 @@ function applyNative(st) {
   }
 }
 
-// foldKept is the side slot kept while the other is folded (or folding) in a narrow window, '' with
-// no fold: a place left folded comes back folded the same way; one left with both drawn has no side
-// of its own, its right pane taking the room as it comes (enterPlace).
+// foldKept is the side slot kept while the other is folded (or folding) in a narrow window, or the
+// left slot kept over the Agent below (sideHeld), '' with no fold: a place left folded comes back
+// folded the same way; one left with both drawn has no side of its own, its right pane or the Agent
+// taking the room as it comes (enterPlace).
 const foldKept = () => {
   const folded = slot => !!folding[slot] || $('#app').classList.contains(`fold-${slot}`);
-  return folded('right') ? 'left' : folded('left') ? 'right' : '';
+  return folded('right') ? 'left' : folded('left') ? 'right' : sideHeld ? 'left' : '';
 };
 
 // keepPlace records the slots as their place has them now, and keeps the places in localStorage.
@@ -2011,9 +2021,13 @@ function followFind(on) {
 // takeRoom gives a side slot asked to show a pane the room, in a window too narrow for both side slots
 // (layoutSizes folds the one not kept): the other side folds. A pane asked for is drawn, not left
 // behind its slot's fold with the slot saying it shows (w124a: at 412 the right slot folded behind the
-// left, its pane changed by panes.show or its strip button, kept #rpanel display: none).
+// left, its pane changed by panes.show or its strip button, kept #rpanel display: none). The Agent
+// asked for at the bottom takes it from the left slot kept beside it, with no right pane shown.
 function takeRoom(slot) {
-  if (slot !== 'bottom' && $('#app').classList.contains(`fold-${slot}`)) layoutSizes(slot);
+  if (slot === 'bottom' && kept === 'left' && !right.shown && nowIn('bottom') === 'agent') {
+    kept = '';
+    layoutSizes();
+  } else if (slot !== 'bottom' && $('#app').classList.contains(`fold-${slot}`)) layoutSizes(slot);
 }
 
 // showSlot shows a pane in the slot that docks it (asked names the slot the caller thought of: the

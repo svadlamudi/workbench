@@ -2161,9 +2161,11 @@
     const fitShort = () => paneEl.classList.toggle('ag-short', paneEl.clientHeight > 0 && paneEl.clientHeight < agentutil.SHORT_PANE);
     // the placeholder fitted to the composer's room as it changes (its width, its padding as a short pane's
     // focus moves): a placeholder that changed grows or shrinks an empty composer in the next frame, its
-    // height no change to the size this observer was told
+    // height no change to the size this observer was told. The pickers are fitted as their row changes
+    // too, drawn again where the text keeps its size (docked short under 100px the row shows on focus
+    // or as the pane grows tall, the text as wide as before: w126c)
     const fitPh = () => { if (fitPlaceholder() && !inputEl.value) requestAnimationFrame(autosize); requestAnimationFrame(() => { fitPicks(); fitEmpty(); }); };
-    if (typeof ResizeObserver === 'function') { new ResizeObserver(fitShort).observe(paneEl); new ResizeObserver(fitHint).observe(hintEl); new ResizeObserver(fitPh).observe(inputEl); }
+    if (typeof ResizeObserver === 'function') { new ResizeObserver(fitShort).observe(paneEl); new ResizeObserver(fitHint).observe(hintEl); new ResizeObserver(fitPh).observe(inputEl); new ResizeObserver(() => requestAnimationFrame(fitPicks)).observe($('.ag-box-foot', paneEl)); }
     window.addEventListener('resize', () => { fitShort(); fitHint(); });
     fileEl = $('.ag-file', paneEl);
     fileEl.addEventListener('change', () => { takeFiles([...fileEl.files]); fileEl.value = ''; });

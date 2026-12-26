@@ -784,19 +784,22 @@ kbd { font: var(--fs-sm, 12px) var(--ui-font); color: var(--text-dim); }
 #app .pane-head:hover .pane-act.ib { color: var(--text-strong); }
 /* A pane head narrower than all it holds gives up its title before its controls (container
    pane-head): under 320px, where two tabs, the terminals' + and ▾ and the controls no longer fit, its
-   sub-tabs (the terminals', the Agent's bar) and its tabs but the one shown go, whose words then end
-   in … (the right pane's head, one tab, keeps its sub-tabs down to 270px); under 150px its title
+   sub-tabs (the terminals') and its tabs but the one shown go, whose words then end in … (the right
+   pane's head, one tab, keeps its sub-tabs down to 270px; the bottom slot's keeps the Agent's bar in
+   place of its title down to where it fits, agent.css); under 150px its title
    goes; under 110px (14px of padding, three 28px controls and their gaps) Maximize and Minimize fold
-   into its menu (⋯), which then offers them first (headAct): no control is ever cut off */
+   into its menu (⋯), which then offers them first (headAct): no control is ever cut off. Each width is
+   the slot's, the head spanning it: the query measures the head's content box, so each is written
+   less the head's 14px of padding (w126d: unsaid, they acted 14px wide of the slot's) */
 #app :is(#bpHead, #rpHead), #app #sidebar.left-docked > #lpHead { container: pane-head / inline-size; }
-@container pane-head (width < 270px) { #rpHead > .rp-sub { display: none !important; } }
-@container pane-head (width < 320px) {
-  :is(#bpHead, #lpHead) > .rp-sub, .pane-head > .pane-tabs > button:not([aria-selected="true"]) { display: none !important; }
+@container pane-head (width < calc(270px - 14px)) { #rpHead > .rp-sub { display: none !important; } }
+@container pane-head (width < calc(320px - 14px)) {
+  :is(#bpHead, #lpHead) > .rp-sub:not(#rpAgentBar), .pane-head > .pane-tabs > button:not([aria-selected="true"]) { display: none !important; }
   .pane-head > .pane-tabs { flex: 0 1 auto !important; }
   .pane-head > .pane-tabs > button { min-width: 0; overflow: hidden; text-overflow: ellipsis; }
 }
-@container pane-head (width < 150px) { .pane-head > .pane-tabs { display: none !important; } }
-@container pane-head (width < 110px) { .pane-head > .pane-act:not([data-act="menu"]) { display: none !important; } }
+@container pane-head (width < calc(150px - 14px)) { .pane-head > .pane-tabs { display: none !important; } }
+@container pane-head (width < calc(110px - 14px)) { .pane-head > .pane-act:not([data-act="menu"]) { display: none !important; } }
 #app .pane-head .pane-act.ib:hover { background: color-mix(in srgb, var(--overlay) 7%, transparent); }
 #app .pane-head .pane-act.ib svg.ic { width: 16px; height: 16px; }
 #app .pane-head .pane-tabs [data-tab] { cursor: default; }

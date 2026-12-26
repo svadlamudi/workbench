@@ -10,12 +10,22 @@
 #rpAgent .af-state[data-st="fail"] { color: var(--fail); }
 #rpAgent .af-switch { display: inline-flex; gap: 2px; }
 /* a narrow pane (a bottom pane beside the left one in a narrow window): the head keeps to its room,
-   the title giving way to its icon and the switch scrolling across, as the terminal's tabs do */
+   cut step by step (agentfeed.js fitHead): its gaps and padding close, the title gives way to its
+   icon, the controls' words to their icons, and the title's icon goes; narrower still the controls
+   not shown go, and under the one shown the switch is clipped, never scrolled under a hidden
+   scrollbar */
 #rpAgent .af-head { min-width: 0; container: afhead / inline-size; }
-#rpAgent .af-title { flex: 0 1 auto; min-width: 0; overflow: hidden; }
-#rpAgent .af-switch { flex: 0 1 auto; min-width: 0; overflow-x: auto; overflow-y: hidden; scrollbar-width: none; }
-@container afhead (max-width: 300px) { #rpAgent .af-title > b, #rpAgent .af-title > .af-state { display: none; } }
-#rpAgent .af-tab { height: var(--h-ctl, 24px); padding: 0 8px; border: 0; border-radius: 4px; background: none; color: var(--g-9e); font-size: var(--fs-xs, 11.5px); cursor: pointer; white-space: nowrap; }
+#rpAgent .af-title { flex: none; overflow: hidden; }
+#rpAgent .af-switch { flex: none; }
+#rpAgent .af-head.snug { gap: 4px; padding: 0 6px; }
+#rpAgent .af-tools:empty, #rpAgent .af-head :is(.af-tab, .af-stop).gone { display: none; }
+#rpAgent .af-head.no-state .af-title > .af-state, #rpAgent .af-head.no-word .af-title > b, #rpAgent .af-head.no-icon .af-title { display: none; }
+#rpAgent .af-head.tight .af-switch { flex: 0 1 auto; min-width: 0; overflow: clip; }
+#rpAgent .af-tab { display: inline-flex; align-items: center; height: var(--h-ctl, 24px); padding: 0 8px; border: 0; border-radius: 4px; background: none; color: var(--g-9e); font-size: var(--fs-xs, 11.5px); cursor: pointer; white-space: nowrap; }
+#rpAgent .af-tab > svg { display: none; }
+#rpAgent .af-tab.bare > svg { display: block; }
+#rpAgent :is(.af-tab, .af-stop).bare { padding: 0 6px; }
+#rpAgent :is(.af-tab, .af-stop).bare > .af-tab-l { display: none; }
 #rpAgent .af-tab[aria-selected="true"] { background: var(--g-2e); color: var(--g-ff); }
 #rpAgent .af-tab:disabled { opacity: .45; cursor: default; }
 #rpAgent .af-tools { margin-left: auto; display: inline-flex; align-items: center; gap: 4px; }
