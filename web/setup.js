@@ -34,7 +34,8 @@
   // the same rows.
   function foundRowHTML(r) {
     const todo = r.cmd ? `<button type="button" class="btn-ghost sw-btn sw-cmd" data-act="copy" data-cmd="${esc(r.cmd)}" title="Copy it, run it in a terminal, then Check again">${ic('copy')}<span>Copy</span><code>${esc(r.cmd)}</code></button>`
-      : r.action ? `<button type="button" class="btn-ghost sw-btn" data-act="jira">${esc(r.action)}</button>` : '';
+      : r.action ? `<button type="button" class="btn-ghost sw-btn" data-act="jira">${esc(r.action)}</button>`
+        : r.done ? `<button type="button" class="btn-ghost sw-btn sw-done" disabled title="Nothing to do: it is ${esc(r.done.toLowerCase())}">${esc(r.done)}</button>` : '';
     return `<div class="sw-found" data-id="${esc(r.id)}" data-need="${r.need}">${MARK[r.mark]}<b>${esc(r.name)}</b><em class="sw-need">${r.need}</em><span title="${esc(r.detail)}">${esc(r.detail)}</span>${todo}</div>`;
   }
 
@@ -123,9 +124,15 @@
       return `<button type="button" class="sw-stepbtn" data-step="${i}" data-st="${st}"${i > cur && !again ? ' disabled' : ''}>${st === 'done' ? '<span class="sw-n sw-ok">✓</span>' : `<span class="sw-n">${i + 1}</span>`}${esc(s.name)}</button>`;
     }).join('');
     wiz.querySelector('.sw-body').innerHTML = BODIES[cur]();
-    wiz.querySelector('.sw-skipbox').hidden = last || again;
+    // Skip and Back keep their places at the last and first steps, off (w127b); Setup again has no Skip
+    wiz.querySelector('.sw-skipbox').hidden = again;
+    const skip = wiz.querySelector('.sw-skip');
+    skip.disabled = last;
+    skip.title = last ? 'This is the last step' : 'Saves the defaults and opens Home';
     wiz.querySelector('.sw-skipline').textContent = SU().skipLine(picks);
-    wiz.querySelector('.sw-back').hidden = cur === 0;
+    const back = wiz.querySelector('.sw-back');
+    back.disabled = cur === 0;
+    back.title = cur === 0 ? 'This is the first step' : '';
     const next = wiz.querySelector('.sw-next');
     next.textContent = last ? (again ? 'Save' : 'Save and open Home') : 'Continue';
     next.title = last ? (again ? 'Saves these as your defaults' : 'Saves these as your defaults and opens Home') : '';

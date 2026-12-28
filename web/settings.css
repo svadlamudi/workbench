@@ -11,7 +11,8 @@
 .set-foot { margin-top: auto; padding: 0 8px; color: var(--text-dim); font-size: var(--fs-2xs, 11px); line-height: 1.5; overflow-wrap: anywhere; }
 /* the settings file's path: one line that keeps both ends (the head gives way, the tail stays), click copies it */
 .set-file { display: flex; align-items: center; width: calc(100% + 8px); min-width: 0; margin: 1px -4px 0; padding: 1px 4px; border-radius: 4px; color: inherit; font: inherit; text-align: left; white-space: nowrap; }
-.set-file:hover { background: var(--hover); color: var(--text); }
+.set-file:hover:not(:disabled) { background: var(--hover); color: var(--text); }
+.set-file:disabled { color: var(--text-disabled); cursor: default; }
 .set-file-a { flex: 0 1 auto; min-width: 2ch; overflow: hidden; text-overflow: ellipsis; }
 .set-file-b { flex: none; }
 .set-file-ok { flex: none; margin-left: auto; padding-left: 6px; color: var(--done); opacity: 0; transition: opacity var(--motion-fast) var(--motion-ease); }
@@ -55,6 +56,7 @@
 .set-found { margin-bottom: 4px; }
 .set-over { flex: none; font-size: var(--fs-2xs, 11px); color: var(--text-dim); white-space: nowrap; }
 .set-link { color: var(--text); text-decoration: underline; font-size: var(--fs-2xs, 11px); }
+.set-link:disabled { color: var(--text-disabled); text-decoration: none; cursor: default; }
 .set-seg { display: inline-flex; gap: 2px; padding: 2px; border-radius: 7px; background: color-mix(in srgb, var(--overlay) 3%, transparent); border: 1px solid var(--border-soft); }
 .set-seg .kd { height: var(--h-ctl, 24px); min-width: var(--h-ctl, 24px); padding: 0 9px; border-radius: 5px; background: none; font-size: var(--fs-xs, 11.5px); cursor: pointer; border: 0; }
 .set-seg .kd:hover:not([disabled]) { color: var(--g-ff); }

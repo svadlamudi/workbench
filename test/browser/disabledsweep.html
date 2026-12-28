@@ -1,0 +1,63 @@
+<!doctype html>
+<html lang="en"><head><meta charset="utf-8"><title>Workbench: the agent's and the terminal's controls disabled, never hidden, in a browser</title>
+<!-- The browser sweep of w127c (run.mjs runs it in headless Chrome): web/index.html's own head, markup
+     and scripts as the app ships them, on overviewstub.js's stand-in server. Each control of the Agent
+     pane, its session head, the workspace header's agent menu, the Terminals' head and menus and an
+     image being uploaded is drawn in the state that once hid it, disabled with why. ACME-12's session
+     waits (working while AR_WORKING is set), ACME-14 has none, ACME-15 is a ticket workspace that does
+     not exist yet (w127g: shown after ACME-12's feed), its Agent 420px tall; the Agent shown below in each. ACME-12's terminals: its agent's Claude, running.
+     An image upload never ends. disabledsweepcases.js writes its findings as JSON into #out. -->
+<base href="../../web/">
+<script src="../test/browser/overviewstub.js"></script>
+<script>window.SETUP_DONE = true;</script>
+<script>
+  (() => {
+    const A15 = OV.SPACES + '/ACME-15';
+    OV.P.a15 = A15;
+    const agentBelow = { left: { tab: 'project', shown: false, w: 340, max: false }, right: { tab: 'ticket', shown: false, w: 0, max: false }, bottom: { tab: 'agent', shown: true, h: 280, max: false } };
+    localStorage.setItem('cb.rp.v', '2');
+    localStorage.setItem('cb.rp.places', JSON.stringify({ ['ws:' + OV.P.a12]: { ...agentBelow, at: Date.now() }, ['ws:' + OV.P.a14]: { ...agentBelow, at: Date.now() - 1000 }, ['ws:' + A15]: { ...agentBelow, bottom: { ...agentBelow.bottom, h: 420 }, at: Date.now() - 2000 } }));
+    localStorage.setItem('cb.ws.open', JSON.stringify([...JSON.parse(localStorage.getItem('cb.ws.open')), { path: A15, key: 'ACME-15' }]));
+    const stub = window.fetch;
+    const json = body => new Response(JSON.stringify(body), { status: 200, headers: { 'Content-Type': 'application/json' } });
+    window.fetch = async (url, opts = {}) => {
+      const u = new URL(String(url), 'http://workbench.test'), method = String(opts.method || 'GET').toUpperCase();
+      if (u.pathname === '/api/agent/sessions') return json([]);
+      // ACME-12's session's transcript: one line of its own (the feed, w127g)
+      if (u.pathname === '/api/sessions/transcript') return json({ id: u.searchParams.get('id'), size: 1, modified: 'x', prs: [], messages: [{ role: 'assistant', text: 'Streamed the ACME-12 exports' }] });
+      if (u.pathname === '/api/attachments' && method === 'POST') return new Promise(() => {});
+      if (u.pathname === '/api/sessions' && method === 'GET') {
+        const all = [{ name: 'ACME-12-1', kind: 'claude', role: 'ticket', workspace: OV.P.a12, created: 1761000000, title: '' }];
+        return json(all.filter(s => !u.searchParams.get('workspace') || s.workspace === u.searchParams.get('workspace')));
+      }
+      if (u.pathname !== '/api/dashboard') return stub(url, opts);
+      const d = await (await stub(url, opts)).json();
+      d.tickets.push({ key: 'ACME-15', title: 'Sign the exports', type: 'Story', status: 'todo', column: 'todo', space: { path: A15, exists: false }, repos: [] });
+      for (const s of d.sessions) if (s.ticket === 'ACME-12' && window.AR_WORKING) s.state = 'working';
+      return json(d);
+    };
+  })();
+</script>
+<script src="../test/browser/setupstub.js"></script>
+<script src="../test/browser/audflowsstub.js"></script>
+<script src="../test/browser/segradiosstub.js"></script>
+<script src="../test/browser/busyfitstub.js"></script>
+<script src="../test/browser/notifyfake.js"></script>
+<script src="../test/browser/activityfake.js"></script>
+<script>
+// INDEX is web/index.html as the app ships it, its web fonts left out: the page reaches no network.
+window.INDEX = (() => {
+  const x = new XMLHttpRequest();
+  x.open('GET', 'index.html', false);
+  x.send();
+  return x.responseText.replace(/<link[^>]*fonts\.(googleapis|gstatic)\.com[^>]*>\n?/g, '');
+})();
+const part = tag => INDEX.slice(INDEX.indexOf(`<${tag}>`) + tag.length + 2, INDEX.indexOf(`</${tag}>`));
+document.write(part('head'));
+</script>
+</head><body>
+<script>document.write(part('body'));</script>
+<pre id="out">pending</pre>
+<script src="../test/browser/upon.js"></script>
+<script src="../test/browser/disabledsweepcases.js"></script>
+</body></html>

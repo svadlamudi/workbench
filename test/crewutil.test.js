@@ -192,31 +192,39 @@ test('composerWords: where the message goes, the question it answers, and what s
 const menuState = (over = {}) => ({ session: 'PROJ-12', sessionLabel: 'PROJ-12', live: true, working: true, sessionWord: 'working', launch: 'known', model: 'opus', permissionMode: 'auto', selection: 0, conversations: [], codex: { found: true }, ...over });
 const ids = items => items.filter(m => m !== 'sep').map(m => m.id);
 
-test('agentMenu: short, every item with an id, a label and its consequence as the tooltip; what shows under a label is a few words', () => {
+test('agentMenu: short, every item with an id, a label and its consequence as the tooltip; what shows under a label is a few words, a row\'s own only why it is disabled', () => {
   const items = u.agentMenu(menuState());
-  assert.deepStrictEqual(ids(items), ['agent.message', 'agent.attach', 'agent.terminal', 'agent.stop', 'agent.model', 'agent.permissions', 'agent.sidechat', 'agent.codex']);
+  assert.deepStrictEqual(ids(items), ['agent.message', 'agent.selection', 'agent.attach', 'agent.terminal', 'agent.stop', 'agent.model', 'agent.permissions', 'agent.sidechat', 'agent.codex']);
   for (const m of u.flatMenu(items)) {
     assert.ok(m.id && m.label && m.tip, `${m.id} names its consequence`);
     assert.ok(!m.desc || m.desc.split(' ').length <= 12, `${m.id} says a few words: ${m.desc}`);
     assert.ok(!/\bclaude\b/.test([m.label, m.desc, m.tip, m.hint].join(' ')), `${m.id} does not say "claude"`);
   }
-  assert.deepStrictEqual(items.filter(m => m !== 'sep' && m.desc).map(m => m.id), [], 'no sentence under a row of the menu itself');
+  assert.deepStrictEqual(items.filter(m => m !== 'sep' && m.desc && !m.disabled).map(m => m.id), [], 'no sentence under a row of the menu itself that can act');
   assert.strictEqual(new Set(u.flatMenu(items).map(m => m.id)).size, u.flatMenu(items).length, 'ids are unique');
 });
 
-test('agentMenu: what shows follows the state', () => {
-  const cases = new Map([
-    [{ selection: 3 }, { has: ['agent.selection'], lacks: [] }],
-    [{ selection: 0 }, { has: [], lacks: ['agent.selection'] }],
-    [{ working: false }, { has: ['agent.terminal'], lacks: ['agent.stop'] }],
-    [{ session: '', live: false }, { has: ['agent.message', 'agent.sidechat'], lacks: ['agent.terminal', 'agent.model', 'agent.permissions', 'agent.stop'] }],
-    [{ launch: 'fixed' }, { has: ['agent.terminal'], lacks: ['agent.model', 'agent.permissions'] }],
-  ]);
+test('agentMenu: a row that cannot act in the state is drawn disabled, why it cannot its second line and its tooltip (w127c)', () => {
+  // [state, {id: why}] for each row disabled there; every other row acts
+  const noSession = 'No agent session in this workspace', restart = 'No agent session to restart';
+  const cases = [
+    [{ selection: 3 }, {}],
+    [{ selection: 0 }, { 'agent.selection': 'Select lines in the editor first' }],
+    [{ working: false }, { 'agent.selection': 'Select lines in the editor first', 'agent.stop': 'Not running' }],
+    [{ session: '', live: false, working: false, selection: 2 }, { 'agent.message': 'No agent runs here', 'agent.terminal': noSession, 'agent.stop': 'Not running', 'agent.model': restart, 'agent.permissions': restart }],
+  ];
   for (const [over, want] of cases) {
-    const got = ids(u.agentMenu(menuState(over)));
-    for (const id of want.has) assert.ok(got.includes(id), `${JSON.stringify(over)} has ${id}`);
-    for (const id of want.lacks) assert.ok(!got.includes(id), `${JSON.stringify(over)} lacks ${id}`);
+    const items = u.agentMenu(menuState(over)), got = {};
+    for (const m of items) if (m !== 'sep' && m.disabled) got[m.id] = m.desc;
+    assert.deepStrictEqual(ids(items).filter(id => id !== 'agent.message'), ['agent.selection', 'agent.attach', 'agent.terminal', 'agent.stop', 'agent.model', 'agent.permissions', 'agent.sidechat', 'agent.codex'], `${JSON.stringify(over)}: every row drawn`);
+    assert.deepStrictEqual(got, want, JSON.stringify(over));
   }
+  const stop = u.agentMenu(menuState({ working: false })).find(m => m.id === 'agent.stop');
+  assert.deepStrictEqual([stop.label, stop.desc, stop.tip, stop.key], ['Stop now', 'Not running', "The agent isn't working: nothing to stop", 'Escape Escape']);
+  assert.strictEqual(u.agentMenu(menuState({ session: '', live: false, working: false })).find(m => m.id === 'agent.stop').tip, 'No agent session in this workspace');
+  assert.strictEqual(u.agentMenu(menuState({ selection: 0 })).find(m => m.id === 'agent.selection').key, 'Mod+Alt+K', 'its key still shown');
+  // a launch fixed with the session cannot take another model: left out, as it never applies there
+  assert.deepStrictEqual(ids(u.agentMenu(menuState({ launch: 'fixed' }))).filter(id => /model|permissions/.test(id)), []);
   assert.strictEqual(u.agentMenu(menuState({ selection: 3 })).find(m => m.id === 'agent.selection').tip, "Pastes the 3 selected lines into the agent's prompt, with the file and line numbers");
   assert.strictEqual(u.agentMenu(menuState({ session: '', live: false }))[0].disabled, true);
   assert.strictEqual(u.agentMenu(menuState({ selection: 3 })).find(m => m.id === 'agent.selection').key, 'Mod+Alt+K', 'a key spec, written by the one formatter');
@@ -229,10 +237,10 @@ test('agentMenu: what shows follows the state', () => {
 test('agentMenu: waiting at its prompt, one row shows the terminal and no Open its terminal follows', () => {
   const seps = items => items.map(m => (m === 'sep' ? 'sep' : m.id));
   for (const [over, want] of [
-    [{ waits: { kind: 'turn' }, working: false }, ['agent.message', 'agent.attach', 'sep', 'agent.model', 'agent.permissions', 'sep', 'agent.sidechat', 'agent.codex']],
-    [{ waits: { kind: 'turn' }, working: true }, ['agent.message', 'agent.attach', 'sep', 'agent.stop', 'sep', 'agent.model', 'agent.permissions', 'sep', 'agent.sidechat', 'agent.codex']],
-    [{ waits: { kind: 'turn' }, working: false, selection: 2 }, ['agent.message', 'agent.selection', 'agent.attach', 'sep', 'agent.model', 'agent.permissions', 'sep', 'agent.sidechat', 'agent.codex']],
-    [{ waits: { kind: 'turn' }, live: false, working: false }, ['agent.message', 'agent.attach', 'sep', 'agent.terminal', 'sep', 'agent.model', 'agent.permissions', 'sep', 'agent.sidechat', 'agent.codex']],
+    [{ waits: { kind: 'turn' }, working: false }, ['agent.message', 'agent.selection', 'agent.attach', 'sep', 'agent.stop', 'sep', 'agent.model', 'agent.permissions', 'sep', 'agent.sidechat', 'agent.codex']],
+    [{ waits: { kind: 'turn' }, working: true }, ['agent.message', 'agent.selection', 'agent.attach', 'sep', 'agent.stop', 'sep', 'agent.model', 'agent.permissions', 'sep', 'agent.sidechat', 'agent.codex']],
+    [{ waits: { kind: 'turn' }, working: false, selection: 2 }, ['agent.message', 'agent.selection', 'agent.attach', 'sep', 'agent.stop', 'sep', 'agent.model', 'agent.permissions', 'sep', 'agent.sidechat', 'agent.codex']],
+    [{ waits: { kind: 'turn' }, live: false, working: false }, ['agent.message', 'agent.selection', 'agent.attach', 'sep', 'agent.terminal', 'agent.stop', 'sep', 'agent.model', 'agent.permissions', 'sep', 'agent.sidechat', 'agent.codex']],
   ]) {
     const got = seps(u.agentMenu(menuState(over)));
     assert.deepStrictEqual(got, want, JSON.stringify(over));

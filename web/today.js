@@ -217,7 +217,7 @@
     const runs = jobRuns(r), words = runs ? (r.job && r.job.step ? 'Starting · ' + r.job.step : 'Starting its work…') : 'Not started';
     return `<span class="tk-jobrow"><button type="button" class="tk-job${runs ? '' : ' bad'}" data-tk="job" data-job="${h(r.id)}" title="${h(r.text + ': show it')}">` +
       `${runs ? '<span class="ld-spin" aria-hidden="true"></span>' : ''}<span class="tk-job-t">${h(words)}</span></button>` +
-      (runs ? '' : `<button type="button" class="tbtn" data-tk="job-retry" data-job="${h(r.id)}" title="Start it again, as it was asked">Retry</button>`) + '</span>';
+      `<button type="button" class="tbtn" data-tk="job-retry" data-job="${h(r.id)}"${runs ? ' disabled title="Still starting: it can be retried if it fails"' : ' title="Start it again, as it was asked"'}>Retry</button>` + '</span>';
   }
 
   // row is an open task: its box, its words, its deadline (orange only when due today or overdue: a
@@ -261,7 +261,7 @@
 
   function onClick(e) {
     const b = e.target.closest('[data-tk]');
-    if (!b) return;
+    if (!b || b.disabled) return;
     const id = b.closest('.tk-row').dataset.id;
     if (b.dataset.tk === 'job') { if (CB.jobs) CB.jobs.open(b.dataset.job); return; }
     if (b.dataset.tk === 'job-retry') { if (CB.activity) CB.activity.retry(b.dataset.job); return; }

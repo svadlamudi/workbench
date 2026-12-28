@@ -217,8 +217,10 @@
         check('B-10: one action per row: Undo while it counts (with its countdown ring), Stop while it runs, Open named for where it goes, Retry for a failure',
           [held.querySelector('.bl-acts').textContent, !!held.querySelector('.bl-cd svg'), /^[45]$/.test(held.querySelector('.bl-cd > span').textContent), row('r-1').querySelector('.bl-acts').textContent, !!row('r-1').querySelector('.ld-spin'), row('e-newer').querySelector('.bl-acts').textContent, row('e-new').querySelector('.bl-acts').textContent],
           ['Undo', true, true, 'Stop', true, 'Open workspace', '']);
-        check('B-10: every ended row has a ✕ that says what it does; one that runs or counts has none',
-          [$all('#bellPop .bl-row').filter(x => x.querySelector('.bl-x')).map(x => x.dataset.id), row('e-old').querySelector('.bl-x').getAttribute('aria-label')], [['e-newer', 'e-new', 'e-fail', 'e-here', 'e-old'], 'Clear this notification']);
+        check('B-10: every ended row has a ✕ that says what it does; one that runs or counts keeps its ✕ off, saying why (w127b)',
+          [$all('#bellPop .bl-row').filter(x => x.querySelector('.bl-x:not(:disabled)')).map(x => x.dataset.id), row('e-old').querySelector('.bl-x').getAttribute('aria-label'),
+            $all('#bellPop .bl-row').filter(x => x.querySelector('.bl-x:disabled')).map(x => [x.dataset.id, x.querySelector('.bl-x').title])],
+          [['e-newer', 'e-new', 'e-fail', 'e-here', 'e-old'], 'Clear this notification', [['a1', 'Still going: clear it once it ends'], ['r-1', 'Still going: clear it once it ends']]]);
         const x = row('e-old').querySelector('.bl-x'), wt = row('e-old').querySelector('.bl-wt');
         const quiet = [style(x, 'opacity'), style(wt, 'visibility')];
         row('e-old').focus();

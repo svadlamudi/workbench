@@ -40,7 +40,11 @@
   // ---- the tab and its pane
 
   const tab = document.createElement('button');
-  tab.className = 'btab hidden';
+  // the tab stands in the Find group, off until Find in Files is first opened (w127d2)
+  const TAB_OFF = 'Find in files not opened yet (⇧⌘F)';
+  tab.className = 'btab';
+  tab.disabled = true;
+  tab.title = TAB_OFF;
   tab.id = 'bTabFind';
   tab.dataset.t = 'find';
   tab.textContent = 'Find';
@@ -65,7 +69,7 @@
       <div class="pa-in f fi-maskf"><input class="cb-find-mask" type="text" spellcheck="false" autocomplete="off" placeholder="*.go, !*_test.go" aria-label="File mask" title="Comma-separated file masks; ! leaves files out"></div>
     </div>
     <div class="pa-meta fi-meta"><span class="fi-sum" aria-live="polite"></span><span class="fi-ms"></span>
-      <span class="fi-step" hidden><span class="pa-q fi-pos"></span>${P.iconBtn('chevl', { tip: 'Previous hit (K)', data: { fi: 'prev' } })}${P.iconBtn('chevr', { tip: 'Next hit (J)', data: { fi: 'next' } })}</span></div>
+      <span class="fi-step"><span class="pa-q fi-pos"></span>${P.iconBtn('chevl', { tip: 'Previous hit (K)', data: { fi: 'prev' } })}${P.iconBtn('chevr', { tip: 'Next hit (J)', data: { fi: 'next' } })}</span></div>
     <div class="fi-banner" data-mo=""></div>
     <div class="pa-body fi-body"><div class="pa-scale">
       <div class="pa-list tp-body cb-find-list" role="listbox" aria-label="Find in Files results"></div>
@@ -73,6 +77,9 @@
   bottom.appendChild(pane);
   const $p = s => pane.querySelector(s);
   const input = $p('.cb-find-q'), maskEl = $p('.cb-find-mask'), optsEl = $p('.fi-opts'), optsBtn = $p('[data-fi="options"]'), sumEl = $p('.fi-sum'), msEl = $p('.fi-ms'), stepEl = $p('.fi-step'), posEl = $p('.fi-pos'), banner = $p('.fi-banner'), list = $p('.cb-find-list'), bodyEl = $p('.fi-body');
+  // before a search the stepper says there is nothing to step through (w127d2)
+  posEl.textContent = 'No hits';
+  for (const b of stepEl.querySelectorAll('button')) { b.disabled = true; b.title = 'No hits to step through'; }
   // pa-scale (D43) with D44: the pane has a list and no detail or context region at any tier; its
   // tier (data-tier, from its own size) only lays the list out: the file groups in columns when short,
   // one under another with the full width when wide (findinfiles.css). A tier change draws again, the lines cut for their new room.
@@ -297,13 +304,16 @@
     M.enter(banner.firstElementChild, had ? { grow: false, dy: 0 } : { dy: 0 });
   }
   // drawStep shows the stepper at the meta line's right: "hit 3 of 100" and ‹ ›.
+  const NO_HITS = 'No hits to step through', STEP_TIPS = ['Previous hit (K)', 'Next hit (J)'];
   function drawStep() {
     const words = F.err || !input.value ? '' : FU.stepLine(F.matches.map(m => (m.ranges ? m.ranges.length : 1) || 1), F.sel, { more: !!(F.res && (F.res.truncated || F.res.timedOut)) });
-    stepEl.hidden = !words;
-    if (CB.motion && !stepEl.hidden) CB.motion.count(posEl, words); else posEl.textContent = words;
+    // with no hits the stepper stands, "No hits", its ‹ › off (w127d2)
+    if (CB.motion && words) CB.motion.count(posEl, words); else posEl.textContent = words || 'No hits';
     const [prev, next] = stepEl.querySelectorAll('button');
-    prev.disabled = F.sel <= 0;
-    next.disabled = F.sel >= F.matches.length - 1;
+    prev.disabled = !words || F.sel <= 0;
+    next.disabled = !words || F.sel >= F.matches.length - 1;
+    prev.title = words ? STEP_TIPS[0] : NO_HITS;
+    next.title = words ? STEP_TIPS[1] : NO_HITS;
   }
   // step goes to the hit before or after and the editor follows; the keyboard stays where it is.
   function step(dir) {
@@ -524,6 +534,8 @@
     else if (scopeDir() === null) F.opts.scope = 'project';
     syncControls();
     tab.classList.remove('hidden');
+    tab.disabled = false;
+    tab.removeAttribute('title');
     if (appFn('showBottom')) window.showBottom('find');
     else { bottom.classList.remove('hidden'); pane.classList.remove('hidden'); }
     if (query != null && query !== '') input.value = query;
@@ -533,7 +545,7 @@
 
   // name is the pane's title in its group's head, as Changes and the tree have theirs: the Find tab
   // button only shows beside another tab of the group, so alone the head would name nothing.
-  const name = () => { const t = bottom.querySelector('#bTitle'), others = [...bottom.querySelectorAll('.btab:not(.hidden)')].length; if (t && !others) t.textContent = 'Find'; };
+  const name = () => { const t = bottom.querySelector('#bTitle'), others = [...bottom.querySelectorAll('.btab:not(.hidden):not(:disabled)')].length; if (t && !others) t.textContent = 'Find'; };
   CB.bottomTabs.find = { show() { name(); syncControls(); draw(); }, hide() { clearTimeout(F.timer); } };
 
   CB.on('project', () => { clearResults(); F.base = { dir: '', repo: '' }; });

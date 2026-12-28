@@ -399,8 +399,9 @@
       await sent;
       window.fetch = slow;
       await until(() => !!rb(3) && !CB.reviews.sending(SPACE));
-      check('the server\'s answer replaces it at once: round 3 is with the agent (its glyph and bar say so), nothing reads drafting or sending', [rb(3).dataset.st, words(rb(3).querySelector('.rd-live span:nth-child(2)')), !!q('#rpRounds .rd-drafting'), CB.reviews.sending(SPACE)],
-        ['run', '', false, null]);
+      // w127e: the drafting line keeps its place, off, for the next round, which has no drafts yet
+      check('the server\'s answer replaces it at once: round 3 is with the agent (its glyph and bar say so), nothing reads sending; round 4 has no drafts', [rb(3).dataset.st, words(rb(3).querySelector('.rd-live span:nth-child(2)')), qa('#rpRounds .rd-drafting').map(b => [words(b.querySelector('.m')), b.disabled]), CB.reviews.sending(SPACE)],
+        ['run', '', [['Drafting round 4 · no drafts', true]], null]);
 
       // a round the agent took itself while it was queued (its outcome recorded) is answered, never queued
       const kept = JSON.parse(JSON.stringify({ rounds: REVIEW.rounds, comments: REVIEW.comments, round: REVIEW.round }));

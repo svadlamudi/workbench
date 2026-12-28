@@ -203,7 +203,7 @@
     const at = scope(), { work, reviews } = U.byScope(all, at);
     const { counts, loose } = U.countedChips(counted, [...work, ...reviews], { scope: at, placeOf });
     return U.treeChips(counts, chip, { reviews: U.scopeCounts(all).reviews, scope: at, withReviews: !one(), loose }).map(f =>
-      `<button class="wn-chip${f.on ? ' on' : ''}" data-act="chip" data-chip="${f.id}" aria-pressed="${f.on}" title="${esc(f.tip)}">${esc(f.name)}<span>${f.n}</span></button>`).join('');
+      `<button class="wn-chip${f.on ? ' on' : ''}" data-act="chip" data-chip="${f.id}" aria-pressed="${f.on}" title="${esc(f.tip)}"${f.off ? ' disabled' : ''}>${esc(f.name)}<span>${f.n}</span></button>`).join('');
   }
 
   // foldHTML is a folded section of its own after the rest: Parked (parked by you), Quiet (resting
@@ -357,7 +357,8 @@
   const KEY = /^[A-Z][A-Z0-9]*-\d+(-|$)/;
   function rowHTML(c, here, shownPath, depth = 0) {
     const words = c.state === 'gone' ? 'No longer a project' : c.state === 'pending' && !c.sessions ? 'Being created' : c.words;
-    const stack = c.state === 'open' && c.tab ? CB.ws.stackState(c.path) : null;
+    // a stack's chip shows with or without a tab: its click opens the tab and the menu (w127b)
+    const stack = c.state === 'open' ? CB.ws.stackState(c.path) : null;
     const it = invItem(c.path), st = J.stepOf(it || { state: 'idle' });
     const tip = [tilde(c.path), c.ask, J.stepTip(st), words && words + (c.detail ? `: ${c.detail}` : ''), c.laneName, activeLine(c.activity)].filter(Boolean).join('\n');
     const cls = ['wn-row'];
@@ -389,7 +390,8 @@
     return `<div class="wn-row wn-mrow" data-act="job-open" data-job="${esc(m.id)}" data-state="${m.state}" role="button" tabindex="0"${ended ? '' : ' data-spins'} aria-label="${esc(said)}" title="${esc(m.tip || said)}">`
       + mark + `<span class="wn-name wclip">${esc(m.name)}</span><span class="wn-step">${esc(m.words)}</span>`
       + (m.retry ? '<button class="wn-mretry" data-act="job-retry" title="Try again">Retry</button>' : '')
-      + (ended ? `<button class="wn-close" data-act="job-forget" title="Forget it: it leaves the bell too" aria-label="Forget ${esc(m.name)}">${ICON_CLOSE}</button>` : '')
+      // ✕ keeps its place while it is being made, off (w127b)
+      + `<button class="wn-close" data-act="job-forget"${ended ? ' title="Forget it: it leaves the bell too"' : ' disabled title="Still being made: forget it once it ends"'} aria-label="Forget ${esc(m.name)}">${ICON_CLOSE}</button>`
       + '</div>';
   }
   function renderMaking() {
@@ -577,7 +579,7 @@
       { html: '<span class="mcheck"></span><span>Details…</span>', title: `The epic's details and children, over the board`, action: () => showDetails(key) },
       ...(e.url ? [{ html: '<span class="mcheck"></span><span>Open in Jira</span>', action: () => { window.open(e.url, '_blank', 'noopener'); } }] : []),
       ...moveItems(id),
-      ...(paths.length ? ['sep', { html: '<span class="mcheck"></span><span>Close all</span>', title: 'Close the epic\'s workspaces; their sessions keep running', action: () => { for (const p of paths) CB.ws.close(p); render(); } }] : []),
+      'sep', paths.length ? { html: '<span class="mcheck"></span><span>Close all</span>', title: 'Close the epic\'s workspaces; their sessions keep running', action: () => { for (const p of paths) CB.ws.close(p); render(); } } : offRow('Close all', 'None of its workspaces is open'),
     ]);
   }
 
@@ -610,11 +612,14 @@
   }
 
   // moveItems are a section's Move Up and Move Down, those that can move it.
+  const offRow = (label, why) => ({ html: `<span class="mcheck"></span><span>${esc(label)}</span><span class="msub">${esc(why)}</span>`, title: why, disabled: true });
   function moveItems(id) {
     const ids = movable(), i = ids.indexOf(id), out = [];
-    if (i > 0) out.push({ html: '<span class="mcheck"></span><span>Move up</span><span class="mkey">' + wbutil.keyLabel('Alt+Up', MAC_KEYS) + '</span>', action: () => stepSection(id, -1) });
-    if (i >= 0 && i < ids.length - 1) out.push({ html: '<span class="mcheck"></span><span>Move down</span><span class="mkey">' + wbutil.keyLabel('Alt+Down', MAC_KEYS) + '</span>', action: () => stepSection(id, 1) });
-    return out.length ? ['sep', ...out] : [];
+    // a section that moves keeps both rows, the one at its end off, why its second line (w127b)
+    if (i < 0) return [];
+    out.push(i > 0 ? { html: '<span class="mcheck"></span><span>Move up</span><span class="mkey">' + wbutil.keyLabel('Alt+Up', MAC_KEYS) + '</span>', action: () => stepSection(id, -1) } : offRow('Move up', 'Already first'));
+    out.push(i < ids.length - 1 ? { html: '<span class="mcheck"></span><span>Move down</span><span class="mkey">' + wbutil.keyLabel('Alt+Down', MAC_KEYS) + '</span>', action: () => stepSection(id, 1) } : offRow('Move down', 'Already last'));
+    return ['sep', ...out];
   }
 
   const sectionMenu = (id, anchor) => (isAuthorSec(id) ? authorMenu(id, anchor) : by === 'epic' ? epicMenu(id, anchor) : groupMenu(id, anchor));
@@ -667,7 +672,7 @@
 
   el.addEventListener('click', e => {
     const a = e.target.closest('[data-act]');
-    if (!a || !el.contains(a)) return;
+    if (!a || !el.contains(a) || a.disabled) return;
     switch (a.dataset.act) {
       case 'new-group': newGroup(); break;
       case 'add': CB.ws.addMenu(a); break;

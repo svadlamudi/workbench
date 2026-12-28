@@ -637,7 +637,7 @@
     const d = dialog('as-clean', 'asCleanHead', `<h2 id="asCleanHead">Clean up ${esc(name)}</h2>
       <div class="dn-hint" title="${esc(`${tilde(path)}\n${u.cleanupDetail({ ...s, path })}`)}">${esc(u.cleanupText({ ...s, path }))}</div>
       <div class="as-plan" aria-live="polite"><div class="as-plan-line"><span class="ld-spin"></span> Checking its sessions and drafts…</div></div>
-      <label class="ds-check as-force-row hidden"><input type="checkbox" class="as-force"><span class="as-force-text"></span></label>
+      <label class="ds-check as-force-row" title="Checking its sessions and drafts…"><input type="checkbox" class="as-force" disabled><span class="as-force-text">Force</span></label>
       <div class="row-btns"><button type="button" class="btn cancel">Cancel</button><button type="button" class="btn danger ok" disabled>Clean up</button></div>`, () => busy);
     const [force, ok, planEl, forceText] = ['.as-force', '.ok', '.as-plan', '.as-force-text'].map(x => $(x, d.m));
     const enable = () => { ok.disabled = busy || !plan || plan.refused || (plan.needsForce && !force.checked); };
@@ -648,10 +648,14 @@
       plan = u.removalPlan(r.ok ? r.json : null, drafts);
       if (!r.ok) plan.lines.unshift({ tone: 'warn', text: `Could not check its terminals: ${said(r)}` });
       planEl.innerHTML = plan.lines.map(l => `<div class="as-plan-line ${l.tone}">${esc(l.text)}</div>`).join('');
-      forceText.textContent = plan.force;
       ok.textContent = plan.remove;
-      // Force shows only when it would change the outcome: something at work, or changes to lose
-      d.m.querySelector('.as-force-row').classList.toggle('hidden', plan.refused || !plan.needsForce);
+      // Force stands; it is on only when it would change the outcome: something at work, or changes to
+      // lose. Off, it says why (w127d).
+      const need = !plan.refused && plan.needsForce, row = d.m.querySelector('.as-force-row');
+      force.disabled = !need;
+      if (!need) force.checked = false;
+      forceText.textContent = need ? plan.force : 'Force: not needed';
+      row.title = need ? '' : plan.refused ? 'Force does not get past this: close that terminal first' : 'Nothing at work and nothing to lose: no force needed';
       enable();
     }
 

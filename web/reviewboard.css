@@ -301,3 +301,8 @@
 .rb-addrun-t { flex: 0 1 auto; min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
 .rb-addrun-dot { flex: none; color: var(--text-dim); }
 .rb-addrun-show { flex: none; }
+
+/* controls the board's state rules out keep their place, off, their tooltip saying why (w127e) */
+.rb-link:disabled, .rb-link:disabled:hover { color: var(--text-disabled); text-decoration: none; cursor: default; }
+.wm .rb-found .rb-fopen:disabled, .wm .rb-found .rb-fopen:disabled:hover { color: var(--text-disabled); text-decoration: none; cursor: default; }
+.rb-clean .cu-force.off { color: var(--text-disabled); cursor: default; }

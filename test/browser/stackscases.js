@@ -245,7 +245,8 @@
       const size = async (w, hgt) => { pane.style.cssText = `flex:none;width:${w}px${hgt ? `;height:${hgt}px;max-height:${hgt}px` : ''}`; dispatchEvent(new Event('resize')); await sleep(80); };
       const view = () => q('.pa-view'), detail = () => q('.pa-detail');
       const kvs = el => [...el.querySelectorAll('.pa-kv')].map(k => [k.querySelector('.k').textContent, k.querySelector('.v').textContent]);
-      const btns = el => [...el.querySelectorAll('.tp-btns .tp-btn')].map(b => b.textContent);
+      // the buttons on now: the rest stand off with why (w127d; hiddend-stacks.html checks those)
+      const btns = el => [...el.querySelectorAll('.tp-btns .tp-btn:not(:disabled)')].map(b => b.textContent);
       const marked = () => qa('.pa-row.sel').map(r => r.dataset.id);
       const fitsAll = () => fits() && qa('.pa-view, .pa-detail, .pa-ctx, .pa-crumb').every(el => !el.offsetParent || el.getBoundingClientRect().right <= pane.getBoundingClientRect().right + 1);
 
@@ -419,7 +420,7 @@
       q('.pa-crumb [data-pa="back"]').click();
       check('the back line goes back', [!!view(), S.pid], [false, 'acme-12-stack-g2']);
       crOf('G10').dispatchEvent(new MouseEvent('contextmenu', { bubbles: true, cancelable: true, clientX: 40, clientY: 200 }));
-      const ctxRows = () => [...document.querySelectorAll('.cb-mi .cb-mlabel')].map(m => m.textContent);
+      const ctxRows = () => [...document.querySelectorAll('.cb-mi:not(.disabled) .cb-mlabel')].map(m => m.textContent);
       check('a right click is the row\'s actions', ctxRows(), ['Show', 'Copy branch', 'Split off…']);
       CB.menu.close();
       crOf('G2').dispatchEvent(new MouseEvent('contextmenu', { bubbles: true, cancelable: true, clientX: 40, clientY: 200 }));
@@ -669,7 +670,7 @@
         await until(() => reads() > n0 && strip() && strip().dataset.state === 'failed');
         await idle();
         check('done: the stack is read again, the strip says how many groups do not build and how long it took, no Stop',
-          [stripLine(), !!strip().querySelector('[data-pa="check-stop"]'), !!strip().querySelector('.ld-spin')], ['1 of 2 groups does not build · 1m 48s', false, false]);
+          [stripLine(), !!strip().querySelector('[data-pa="check-stop"]:not(:disabled)'), !!strip().querySelector('.ld-spin')], ['1 of 2 groups does not build · 1m 48s', false, false]);
         check('a group that builds says "builds" with a grey tick and no colour', [evOf('G10'), !!rowOf('G10').querySelector('.tp-ev .pa-ic.sk-builds'), /\bworks?\b/.test(pane.textContent)], [['builds', '', false], true, false]);
 
         crOf('G2').click();
@@ -713,8 +714,8 @@
         push('done', { groups: 1, failing: 0, ms: 108000, stopped: false });
         await until(() => reads() > n2 && strip() && strip().dataset.state === 'done');
         await idle();
-        check('all building: "All 2 groups build" and how long, a tick, no colour; the detail has no check buttons', [stripLine(), !!strip().querySelector('.bk-prog-icon svg'), evOf('G2'), failBtns().length],
-          ['All 2 groups build · 1m 48s', true, ['here · builds', '', false], 0]);
+        check('all building: "All 2 groups build" and how long, a tick, no colour; the detail\'s check buttons stand off, Re-run reading "Builds"', [stripLine(), !!strip().querySelector('.bk-prog-icon svg'), evOf('G2'), failBtns().map(b => [b.textContent, b.disabled])],
+          ['All 2 groups build · 1m 48s', true, ['here · builds', '', false], [['Move a change…', true], ['Open output', true], ['Builds', true]]]);
 
         // a commit since the check: its result is stale, with Re-run beside it
         window.STACK_ANSWER = CHECKED({ G2: kept([res('api', 'fail', { tail: TAIL, output: true })], { state: 'fail', stale: true }), G10: kept([res('api', 'pass')], { state: 'pass' }) });
@@ -722,7 +723,7 @@
         await until(() => evOf('G2')[0] === 'here · checked before the last commit');
         await idle();
         check('a result checked before the last commit says so, in no colour, with Re-run and no hint; the strip counts it',
-          [evOf('G2'), kvs(detail()).find(k => k[0] === 'Build'), failBtns().map(b => b.textContent), !!detail().querySelector('.sk-check-hint'), stripLine()],
+          [evOf('G2'), kvs(detail()).find(k => k[0] === 'Build'), failBtns().filter(b => !b.disabled).map(b => b.textContent), !!detail().querySelector('.sk-check-hint'), stripLine()],
           [['here · checked before the last commit', '', false], ['Build', 'checked before the last commit'], ['Open output', 'Re-run'], false, '1 group builds, 1 checked before the last commit']);
 
         // a group that did not build, then waits on a check, loses the failing tone: with motion on the

@@ -154,6 +154,20 @@
         check('Z5-04: the request page opened from the Board keeps the tabs, Board marked; Esc and ⌘[ return to the Board',
           back, [[true, 'Board', false], 'board', [true, 'Board', false], 'board']);
       }
+      {
+        // w127e: at a step with nothing to do the request page keeps its primary's slot, off, saying why
+        const real = CB.shell.primary.currentFor, made = calls.length;
+        CB.shell.primary.currentFor = () => null;
+        try {
+          CB.reviewFlow.openRequest(CB.reviewFlow.requests()[0]);
+          await until(() => !!page() && !!q('#tabview section[data-tab="review-request"] .rf-frame .bp'));
+          const bp = q('#tabview section[data-tab="review-request"] .rf-frame .bp');
+          check('w127e: no primary at its step: Start review keeps its slot, off, saying why', [words(bp), bp.disabled, bp.title], ['Start review', true, 'Nothing to do at this step']);
+          bp.click();
+          await sleep(100);
+          check('w127e: a click on it starts nothing', calls.length - made, 0);
+        } finally { CB.shell.primary.currentFor = real; }
+      }
       check('the page threw no error', ERRORS, []);
     } catch (err) { OUT.error = String((err && err.stack) || err); }
     OUT.passed = `${OUT.cases.filter(c => c.ok).length} of ${OUT.cases.length}`;

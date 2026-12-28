@@ -168,7 +168,7 @@
       // ---- a pane head at every width down to its menu alone: each control whole and inside it,
       // the menu always there (the bottom pane's head, on each of its tabs, and the right pane's)
       await part(async () => {
-        const right1 = $all('#rstrip button[data-rtool]').find(b => !b.classList.contains('hidden') && b.getClientRects().length);
+        const right1 = $all('#rstrip button[data-rtool]').find(b => !b.classList.contains('hidden') && !b.disabled && b.getClientRects().length);
         const opened = right1 && $1('#rpanel.hidden') ? (right1.click(), true) : false;
         await sleep(300);
         frame();
@@ -227,7 +227,7 @@
         // side), its strip button brings it back, folding the right; nothing passes the window
         const fits = () => $all('#sidebar, #rpanel, #center, #rstrip, #statusbar').every(e => !e.checkVisibility() || e.getBoundingClientRect().right <= innerWidth + 0.5);
         const shownNow = () => ['#sidebar', '#rpanel'].map(sel => $1(sel).checkVisibility());
-        const left = $all('#toolstrip .vs-btn.active')[0], right1 = $all('#rstrip button[data-rtool]').find(b => !b.classList.contains('hidden') && b.getClientRects().length);
+        const left = $all('#toolstrip .vs-btn.active')[0], right1 = $all('#rstrip button[data-rtool]').find(b => !b.classList.contains('hidden') && !b.disabled && b.getClientRects().length);
         if (left && right1) {
           check(`in a ${W}px window the left pane shows, the right one closed`, [shownNow(), fits()], [[true, false], true]);
           // M7: the left pane eases out with the right one's push and is folded once it has, the editor
@@ -325,7 +325,7 @@
           await sleep(300);
           check(`m7c: in a ${W}px window after the Grid check, the left pane shows alone, nothing folded`, [shownNow(), folds()], [[true, false], []]);
         }
-        for (const tool of $all('#rstrip button[data-rtool]').filter(b => !b.classList.contains('hidden') && b.getClientRects().length)) {
+        for (const tool of $all('#rstrip button[data-rtool]').filter(b => !b.classList.contains('hidden') && !b.disabled && b.getClientRects().length)) {
           const title = tool.title.split('\n')[0];
           tool.click();
           await until(() => $1('#rpanel:not(.hidden)'), 3000, `${title} opens on the right`);

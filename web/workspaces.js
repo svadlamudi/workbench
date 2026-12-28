@@ -98,7 +98,7 @@
   // views, anvilcard.js); the search (⌘K) and the gear close the strip.
   bar.innerHTML = `<div class="ws-tab ws-dash" data-ws="${DASH}" data-anvil-home aria-label="Home">${anvilutil.markHTML()}<span class="ws-name">Home</span><span class="ws-badge hidden"></span></div>`
     + `<button class="ws-grid" title="Workspace map: every workspace and where it is at">${ICON_GRID}<span>Map</span><span class="ws-gbadge hidden"></span></button>`
-    + `<div class="ws-tabs"></div><button class="ws-more hidden" data-menu title="${wbutil.keyTip('All Workspace Tabs (Ctrl+Alt+W)')}">${ICON_MORE}</button>`
+    + `<div class="ws-tabs"></div><button class="ws-more" data-menu disabled title="${wbutil.keyTip('All Workspace Tabs (Ctrl+Alt+W)')}">${ICON_MORE}</button>`
     + '<button class="ws-parked hidden" data-menu title="Parked workspaces"></button>'
     + `<button class="ws-add" data-menu title="New: ticket workspace, scratch space, review, a workspace or a terminal">${ICON_PLUS}<span class="ws-add-caret">${window.CB && CB.icon ? CB.icon('chevron-down', 10) : ''}</span></button>`
     + `<button class="ws-search" data-search title="${wbutil.keyTip('Search and run anything (⌘K)')}" aria-label="Search and run commands">${window.CB && CB.icon ? CB.icon('search') : ''}</button>`
@@ -177,8 +177,11 @@
     gridBtn.classList.toggle('active', !!(CB.overview && CB.overview.view()));
     gridBtn.title = wbutil.keyTip(`Workspace map: every workspace and where it is at${nav === 'grid' ? ' (Ctrl+Alt+W)' : ''}`);
     const parked = CB.inventory && nav === 'tabs' ? CB.inventory.all().filter(i => i.parked && !i.hidden && !i.archived).length : 0;
-    parkedBtn.textContent = parked ? `+${parked} parked` : '';
-    parkedBtn.classList.toggle('hidden', !parked);
+    // in the tabs' strip it keeps its place, off at none (w127b); the other navigations list them
+    parkedBtn.textContent = parked ? `+${parked} parked` : 'None parked';
+    parkedBtn.classList.toggle('hidden', nav !== 'tabs' || !CB.inventory);
+    parkedBtn.disabled = !parked;
+    parkedBtn.title = parked ? 'Parked workspaces' : 'No parked workspaces';
     // The Grid's strip holds the current workspace's tab alone: the others are the Grid's cards
     const html = nav === 'grid'
       ? (current && tab(current) ? tabHTML(tab(current)) : '')
@@ -236,7 +239,7 @@
       return { left: r.left, right: r.right, asks: it ? it.askCount : 0 };
     }), box.left, box.right) : null;
     more.classList.toggle('ws-plus', !!tab);
-    more.title = tab ? tab.title : wbutil.keyTip('All Workspace Tabs (Ctrl+Alt+W)');
+    more.title = tab ? tab.title : more.disabled ? 'Every tab fits in the strip' : wbutil.keyTip('All Workspace Tabs (Ctrl+Alt+W)');
     const html = tab ? `${esc(tab.label)}${tab.badge ? `<b class="ws-plus-n">${esc(tab.badge)}</b>` : ''}` : ICON_MORE;
     if (more.innerHTML !== html) more.innerHTML = html;
   }
@@ -244,7 +247,8 @@
   // syncOverflow fades the edges of the strip that hide tabs and shows the button listing them all.
   function syncOverflow() {
     const o = wbutil.overflow(strip.scrollLeft, strip.clientWidth, strip.scrollWidth);
-    more.classList.toggle('hidden', !o.over);
+    // the list of every tab keeps its place while every tab fits, off (w127b)
+    more.disabled = !o.over;
     syncMore();
     strip.classList.toggle('fade-l', o.left);
     strip.classList.toggle('fade-r', o.right);
@@ -477,6 +481,8 @@
   function waitView(t) {
     const name = t.key || t.name, where = `<code>${esc(tilde(t.path))}</code>`, key = `<b>${esc(name)}</b>`;
     const btn = (act, label, primary) => `<button class="tbtn${primary ? ' primary' : ''}" data-act="${act}">${label}</button>`;
+    // off is an act that cannot run now, in its place, off with why (w127b: never hidden by state)
+    const off = (act, label, why, primary) => `<button class="tbtn${primary ? ' primary' : ''}" data-act="${act}" disabled title="${esc(why)}">${label}</button>`;
     const close = btn('close', 'Close tab');
     const spin = '<span class="ld-spin"></span>', dot = '<span class="ws-wait-dot"></span>';
     const view = (lead, msg, sub, btns, brief) => ({
@@ -485,21 +491,21 @@
       html: `<div class="ws-wait-msg"><div>${lead}${msg}</div>${sub ? `<div class="ws-wait-sub">${sub}</div>` : ''}${btns ? `<div class="ws-wait-btns">${btns}</div>` : ''}</div>`,
     });
     if (t.state === 'gone') return view('', `${where} is no longer a project`, 'Its directory was deleted, or it left the project list.', close, `${name} is no longer a project`);
-    // Show terminal only while that terminal is not the one showing already
+    // Show terminal, off while there is no terminal yet or that terminal is the one showing already
     const ph = phaseOf(t), s = ph.session, tname = s && s.tmux && s.tmux.session ? s.tmux.session : '';
-    const term = tname && !(CB.term && typeof CB.term.shown === 'function' && CB.term.shown() === tname) ? btn('terminal', 'Show terminal') : '';
+    const term = !tname ? off('terminal', 'Show terminal', 'No terminal yet') : CB.term && typeof CB.term.shown === 'function' && CB.term.shown() === tname ? off('terminal', 'Show terminal', 'Its terminal is showing') : btn('terminal', 'Show terminal');
     // how long the wait has been, from the session's start
     const began = s && s.tmux && +s.tmux.created ? +s.tmux.created * 1000 : 0, mins = began ? Math.max(0, Math.floor((Date.now() - began) / 60000)) : 0;
     const age = began ? ` · <span class="ws-wait-age">${mins < 1 ? 'just started' : mins < 60 ? `${mins} min so far` : `${Math.floor(mins / 60)} h so far`}</span>` : '';
     const FILES_LATER = 'Files list here once the workspace exists';
     switch (ph.phase) {
       case 'busy':
-        return view(spin, `${ph.label} the ticket session of ${key}…`, '', '', `${ph.label} the ticket session of ${name}…`);
+        return view(spin, `${ph.label} the ticket session of ${key}…`, '', term + close, `${ph.label} the ticket session of ${name}…`);
       case 'exited': {
         const resumable = !!s.resume && !noConversation.has(s.id || s.tmux.session);
         return view('', `The ticket session of ${key} exited (${esc(wbutil.exitText(s))}) before creating ${where}`,
           resumable ? 'Resume continues its conversation; Restart starts the ticket over.' : 'It never started a conversation, so there is nothing to resume; Restart starts the ticket over.',
-          (resumable ? btn('resume', 'Resume', true) : '') + btn('restart', 'Restart', !resumable) + term + close,
+          (resumable ? btn('resume', 'Resume', true) : off('resume', 'Resume', 'It never started a conversation: nothing to resume')) + btn('restart', 'Restart', !resumable) + term + close,
           `The ticket session of ${name} exited before creating its workspace`);
       }
       case 'none':
@@ -510,8 +516,8 @@
       }
     }
     // said once, here: the tree only says what it will hold
-    if (s && s.state === 'waiting') return view(dot, `The agent of ${key} is waiting for you${s.detail ? ` (${esc(s.detail)})` : ''}`, `It creates ${where} once it can go on.`, term, FILES_LATER);
-    return { ...view(spin, `The agent of ${key} is creating its workspace${age}`, where, term, FILES_LATER), quiet: true };
+    if (s && s.state === 'waiting') return view(dot, `The agent of ${key} is waiting for you${s.detail ? ` (${esc(s.detail)})` : ''}`, `It creates ${where} once it can go on.`, term + close, FILES_LATER);
+    return { ...view(spin, `The agent of ${key} is creating its workspace${age}`, where, term + close, FILES_LATER), quiet: true };
   }
 
   // syncWait covers the editor area while the current workspace has no project yet (or any more),
@@ -539,7 +545,7 @@
 
   function waitAction(e) {
     const b = e.target.closest('[data-act]');
-    const t = b && current ? tab(current) : null;
+    const t = b && !b.disabled && current ? tab(current) : null;
     if (!t) return;
     const s = t.state === 'pending' ? phaseOf(t).session : null;
     switch (b.dataset.act) {
@@ -743,7 +749,7 @@
     if (nav === 'grid') callOut('overview', 'toggle');
     else if (nav === 'tree') { if (CB.wsTree) CB.wsTree.toggle(); }
     else if (nav === 'one') { const f = $('#wsnav .wn-filter'); if (f) f.focus(); }
-    else openTabsMenu(more.classList.contains('hidden') ? $('.ws-add', bar) : more);
+    else openTabsMenu(more.classList.contains('hidden') || !more.getClientRects().length ? $('.ws-add', bar) : more);
   }
 
   // ---- switching, opening and closing
@@ -869,6 +875,9 @@
     try { api[fn](...args); } catch (err) { console.error(err); }
   }
 
+  // offRow is a menu row that cannot run now, in its place: disabled, why its second line and its
+  // tooltip (w127b: a menu row is never left out by state)
+  const offRow = (label, why) => ({ html: mi('', esc(label), esc(why)), title: why, disabled: true });
   const mi = (icon, label, sub) => `<span class="mcheck ws-mi">${icon}</span><span>${label}</span>${sub ? `<span class="msub">${sub}</span>` : ''}`;
   // subMark is the one mark of a row that opens a submenu: the chevron at the row's right edge.
   const subMark = () => `<span class="mkey mmore">${CB.icon ? CB.icon('chevron-right', 12) : '›'}</span>`;
@@ -937,7 +946,7 @@
     const key = dashutil.workspaceTicket(dash, path, askSpaces.get(path) || null);
     const items = key ? [{ html: mi(ICON_TICKET, 'Ticket details', esc(key)), title: `Show ${key}'s details in the Ticket tab beside its code (${TICKET_SHORTCUT})`, action: () => ticketDetails(path) }] : [];
     if (key && (tab(path) || {}).state === 'open' && CB.pullMain && CB.pullMain.applies(path)) items.push({ html: mi(ICON_PULL, 'Pull in latest main…'), title: `Fetch origin main in each repo, choose what to do with each, then have ${key}'s Claude session do it (${wbprofile.opLabel('pullMain', key)} …)`, action: () => CB.pullMain.open(path) });
-    if (key && CB.dash && typeof CB.dash.cleanable === 'function' && CB.dash.cleanable(path) === key) {
+    if (key && CB.dash && typeof CB.dash.ownTicket === 'function' && CB.dash.ownTicket(path) === key) {
       items.push({ html: mi(ICON_BROOM, 'Clean up…'), title: `End ${key}'s sessions and jobs, then remove its workspace; shows what goes and asks first`, action: () => CB.dash.cleanWorkspace(path) });
     }
     items.push(...localCleanItems(path));
@@ -945,8 +954,9 @@
     items.push(...groupItems([path], el));
     items.push('sep');
     items.push({ html: '<span class="mcheck"></span><span>Close tab</span><span class="mkey">Middle-click</span>', title: 'Its sessions keep running', action: () => close(path) });
-    if (others.length) items.push({ html: '<span class="mcheck"></span><span>Close other tabs</span>', title: 'Their sessions keep running', action: () => closeTabs(others, path) });
-    if (right.length) items.push({ html: '<span class="mcheck"></span><span>Close tabs to the right</span>', title: 'Their sessions keep running', action: () => closeTabs(right, path) });
+    // each Close keeps its row, off with why where there is nothing to close (w127b)
+    items.push(others.length ? { html: '<span class="mcheck"></span><span>Close other tabs</span>', title: 'Their sessions keep running', action: () => closeTabs(others, path) } : offRow('Close other tabs', 'No other tab open'));
+    items.push(right.length ? { html: '<span class="mcheck"></span><span>Close tabs to the right</span>', title: 'Their sessions keep running', action: () => closeTabs(right, path) } : offRow('Close tabs to the right', 'No tab to its right'));
     if ((askSpaces.get(path) || {}).kind === 'review') items.push('sep', { html: mi(ICON_PR, 'Run reviewer'), title: `Claude reviews the PRs in a terminal at the space's root (${wbprofile.opLabel('reviewPrs')})`, action: () => callAsk('runReviewer', path) });
     if (askSpaces.has(path)) items.push('sep', { html: '<span class="mcheck"></span><span>Clean up space…</span>', title: 'End its terminals, then remove its worktrees and its folder; names what goes and asks first. The clones stay', action: () => callAsk('cleanUp', path) });
     showMenu(el, items);
@@ -958,7 +968,7 @@
     const key = dashutil.workspaceTicket(dash, path, askSpaces.get(path) || null);
     const items = key ? [{ html: mi(ICON_TICKET, 'Ticket details', esc(key)), title: `Show ${key}'s details in the Ticket tab beside its code (${TICKET_SHORTCUT})`, action: () => ticketDetails(path) }] : [];
     if (key && (tab(path) || {}).state === 'open' && CB.pullMain && CB.pullMain.applies(path)) items.push({ html: mi(ICON_PULL, 'Pull in latest main…'), title: `Fetch origin main in each repo, choose what to do with each, then have ${key}'s Claude session do it`, action: () => CB.pullMain.open(path) });
-    if (key && CB.dash && typeof CB.dash.cleanable === 'function' && CB.dash.cleanable(path) === key) items.push({ html: mi(ICON_BROOM, 'Clean up…'), title: `End ${key}'s sessions and jobs, then remove its workspace; shows what goes and asks first`, action: () => CB.dash.cleanWorkspace(path) });
+    if (key && CB.dash && typeof CB.dash.ownTicket === 'function' && CB.dash.ownTicket(path) === key) items.push({ html: mi(ICON_BROOM, 'Clean up…'), title: `End ${key}'s sessions and jobs, then remove its workspace; shows what goes and asks first`, action: () => CB.dash.cleanWorkspace(path) });
     items.push(...localCleanItems(path));
     if (items.length) items.push('sep');
     items.push(...groupItems([path], anchor || document.body));
@@ -984,7 +994,7 @@
   function groupItems(paths, anchor) {
     const ins = paths.map(p => G.groupOf(groups, p)), in1 = ins[0], same = ins.every(g => g === in1);
     const items = [{ html: mi(ICON_GROUP, same && in1 ? 'Move to group' : 'Add to group') + subMark(), title: 'Put it in a group: its tabs sit together behind the group\'s chip, and the Tree shows it there', items: () => addToGroupItems(paths), action: () => { addToGroupMenu(paths, anchor); return true; } }];
-    if (ins.some(Boolean)) items.push({ html: mi('', same && in1 ? `Remove from ${esc(in1.name)}` : 'Remove from group'), action: () => { saveGroups(G.unassign(groups, paths)); } });
+    items.push(ins.some(Boolean) ? { html: mi('', same && in1 ? `Remove from ${esc(in1.name)}` : 'Remove from group'), action: () => { saveGroups(G.unassign(groups, paths)); } } : offRow('Remove from group', 'Not in a group'));
     return items;
   }
 
@@ -1120,7 +1130,7 @@
   addEventListener('storage', e => { if (e.key === 'cb.ws.groupBy' && storedBy() !== groupBy) { groupBy = storedBy(); applyGroupBy(); } });
   addEventListener('storage', e => { if (e.key === 'cb.ws.scope' && storedScope() !== scope) { scope = storedScope(); emit('ws-scope', { scope }); } });
   addEventListener('storage', e => { if (e.key === 'cb.ws.epicOrder') { epicOrder = storedEpicOrder(); emit('ws-epics', { order: [...epicOrder] }); } });
-  more.addEventListener('click', e => { if (more.classList.contains('ws-plus') && CB.wsJump) CB.wsJump.open(); else openTabsMenu(e.currentTarget); });
+  more.addEventListener('click', e => { if (more.disabled) return; if (more.classList.contains('ws-plus') && CB.wsJump) CB.wsJump.open(); else openTabsMenu(e.currentTarget); });
   strip.addEventListener('click', e => {
     const chip = e.target.closest('.ws-stack'), el = chip && chip.closest('.ws-tab');
     if (!el) return;
@@ -1500,8 +1510,8 @@
     }
     if (nav === 'tabs' && isOpen(path)) {
       const paths = open.map(t => t.path), others = paths.filter(p => p !== path), right = paths.slice(paths.indexOf(path) + 1);
-      if (others.length) out.push({ label: 'Close other tabs', title: 'Their sessions keep running', run: () => closeTabs(others, path) });
-      if (right.length) out.push({ label: 'Close tabs to the right', title: 'Their sessions keep running', run: () => closeTabs(right, path) });
+      out.push(others.length ? { label: 'Close other tabs', title: 'Their sessions keep running', run: () => closeTabs(others, path) } : { label: 'Close other tabs', desc: 'No other tab open', disabled: 'No other tab open' });
+      out.push(right.length ? { label: 'Close tabs to the right', title: 'Their sessions keep running', run: () => closeTabs(right, path) } : { label: 'Close tabs to the right', desc: 'No tab to its right', disabled: 'No tab to its right' });
     }
     return out;
   }

@@ -1,0 +1,33 @@
+<!doctype html>
+<html lang="en"><head><meta charset="utf-8"><title>Workbench: the Home tab's merge ladder in a narrow window, in a browser</title>
+<!-- w127i: the merge ladder's Merge, drawn on every PR since w127d2, kept inside the window and its
+     rung (run.mjs runs it in headless Chrome, then in a 412 and a 380 wide frame: narrow.js): web/index.html
+     as the app ships it, on overviewstub.js's workspaces and homestub.js's asks. hiddendhomefitcases.js
+     writes its findings as JSON into #out. -->
+<base href="../../web/">
+<script src="../test/browser/overviewstub.js"></script>
+<script src="../test/browser/homestub.js"></script>
+<script>
+// the ladder's PRs with long repo names and numbers, as a real org's are: each PR's words take most of
+// a narrow rung (the W127 walk's world), so where its Merge goes is what the rung's room decides
+INBOX.mine.forEach(p => { p.number += 4000; p.repo = p.repo.replace('acme/', 'acme/payments-reconciliation-'); p.url = `https://github.com/${p.repo}/pull/${p.number}`; });
+</script>
+<script src="../test/browser/notifyfake.js"></script>
+<script src="../test/browser/activityfake.js"></script>
+<script>
+// INDEX is web/index.html as the app ships it, its web fonts left out: the page reaches no network.
+window.INDEX = (() => {
+  const x = new XMLHttpRequest();
+  x.open('GET', 'index.html', false);
+  x.send();
+  return x.responseText.replace(/<link[^>]*fonts\.(googleapis|gstatic)\.com[^>]*>\n?/g, '');
+})();
+const part = tag => INDEX.slice(INDEX.indexOf(`<${tag}>`) + tag.length + 2, INDEX.indexOf(`</${tag}>`));
+document.write(part('head'));
+</script>
+</head><body>
+<script>document.write(part('body'));</script>
+<pre id="out">pending</pre>
+<script src="../test/browser/narrow.js"></script>
+<script src="../test/browser/hiddendhomefitcases.js"></script>
+</body></html>

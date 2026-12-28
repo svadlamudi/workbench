@@ -60,7 +60,7 @@
     if (settle) settle();
     for (const [k, c] of now) {
       const o = was.get(k);
-      if (!o) { M().enter(c, { axis: 'x' }); continue; }
+      if (!o || (!o.box.w && c.getClientRects().length)) { M().enter(c, { axis: 'x' }); continue; }
       recount(c.querySelector(numSel), o.n);
       M().resize(c, null, { from: o.box });
     }
@@ -179,12 +179,16 @@
     const cs = getComputedStyle(head), gap = parseFloat(cs.columnGap) || 0;
     const parts = [...head.children].filter(c => c.getClientRects().length && !c.classList.contains('ov-spacer'));
     const chipRow = $('.ov-chips', head), chipGap = parseFloat(getComputedStyle(chipRow).columnGap) || 0, chipEls = [...chipRow.children].filter(c => !c.classList.contains('mo-ghost'));
+    chipRow.classList.remove('fit');
     // a sheet still easing in is drawn scaled: its rects are taken back to layout pixels
     const k = head.getBoundingClientRect().width / head.offsetWidth || 1, w0 = x => x.getBoundingClientRect().width / k;
-    const width = c => (c === chipRow ? chipEls.reduce((w, x) => w + w0(x), 0) + chipGap * Math.max(0, chipEls.length - 1)
+    const width = (c, chips) => (c === chipRow ? chips.reduce((w, x) => w + w0(x), 0) + chipGap * Math.max(0, chips.length - 1)
       : c === input ? parseFloat(getComputedStyle(c).minWidth) || w0(c) : w0(c));
-    const need = parts.reduce((w, c) => w + width(c), 0) + gap * (parts.length - 1);
-    head.classList.toggle('chips-below', need > head.clientWidth - parseFloat(cs.paddingLeft) - parseFloat(cs.paddingRight));
+    const need = chips => parts.reduce((w, c) => w + width(c, chips), 0) + gap * (parts.length - 1);
+    // the chips at none, off, give way first (fit, w127d2): the row moves under only when the others do not fit
+    const room = head.clientWidth - parseFloat(cs.paddingLeft) - parseFloat(cs.paddingRight), whole = need(chipEls) <= room, lit = need(chipEls.filter(c => !c.disabled || c.matches('.is-busy, [aria-busy="true"]'))) <= room;
+    chipRow.classList.toggle('fit', !whole && lit);
+    head.classList.toggle('chips-below', !whole && !lit);
   }
   let headWidth = 0;
   new ResizeObserver(() => { if (head.clientWidth !== headWidth) { headWidth = head.clientWidth; placeChips(); } }).observe(head);
@@ -281,7 +285,7 @@
   function chipsOf(cs) {
     const { counts, loose } = U.countedChips(counted, cs.filter(c => U.match(c, text)), { scope: scope(), narrowed: !!text, placeOf });
     return U.treeChips(counts, filter, { withReviews: false, loose }).map(f =>
-      `<button class="ov-chip${f.on ? ' on' : ''}" data-filter="${f.id}" title="${esc(f.tip)}${f.on ? ' (click again for every workspace)' : ''}" aria-pressed="${f.on}"${f.id === 'you' && f.n ? ' data-hot' : ''}>${esc(f.name)}<span>${f.n}</span></button>`).join('');
+      `<button class="ov-chip${f.on ? ' on' : ''}" data-filter="${f.id}" title="${esc(f.tip)}${f.on ? ' (click again for every workspace)' : ''}" aria-pressed="${f.on}"${f.id === 'you' && f.n ? ' data-hot' : ''}${f.off ? ' disabled' : ''}>${esc(f.name)}<span>${f.n}</span></button>`).join('');
   }
 
   // renderMap draws the Mission Control map (mapview.js) of the inventory's items whose cards the

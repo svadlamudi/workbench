@@ -150,8 +150,10 @@
       return `<a class="tp-row tp-pr" href="${h(p.url)}" target="_blank" rel="noopener noreferrer" title="${h(p.url)}">${ic('pr', 13)}<span class="tp-t">${h(text)}</span>` +
         `<span class="tp-r">${ci.text ? `<span class="tp-dot" data-st="${ci.tone}"></span>${h(ci.text)}` : ''}</span></a>`;
     });
+    // the plan's row stands with none yet, off, saying so (w127d)
     const plan = m.plans[0];
-    if (plan) rows.push(`<button class="tp-row tp-plan" data-tp="plan" title="Opens the Plan pane">${ic('file', 13)}<span class="tp-t">${h(dashutil.docLabel(plan.name, ctx.key) || 'Plan')}</span><span class="tp-r">${ic('arrow', 11)}</span></button>`);
+    rows.push(plan ? `<button class="tp-row tp-plan" data-tp="plan" title="Opens the Plan pane">${ic('file', 13)}<span class="tp-t">${h(dashutil.docLabel(plan.name, ctx.key) || 'Plan')}</span><span class="tp-r">${ic('arrow', 11)}</span></button>`
+      : `<button class="tp-row tp-plan" data-tp="plan" disabled title="No plan yet: the ticket session writes it as it plans the work">${ic('file', 13)}<span class="tp-t">No plan yet</span></button>`);
     // beside the columns the plan shows its content, not only a link (A2-L15): its top headings, each a
     // click to the Plan at that heading, once the Plan pane has read it
     const secs = plan && CB.plan && CB.plan.sections ? CB.plan.sections() : [];
@@ -166,7 +168,9 @@
   function handoffHTML(ctx, m) {
     const hd = m.handoff;
     if (!hd && ctx.docsError && unreached(ctx.docsError)) return ''; // said once, over the pane
-    if (!hd) return sec('Hand-off', `<div class="tp-none">${ctx.docsError ? `Cannot read the docs: ${h(ctx.docsError)}` : 'No hand-off yet. The agent writes it once its work is reviewed and verified.'}</div>`);
+    // Walk the change stands with no hand-off yet, off, saying why (w127d)
+    const noWalk = `<button class="tp-btn tp-quiet hit" data-ho="walk" disabled title="${ctx.docsError ? `Cannot read the docs: ${h(ctx.docsError)}` : 'No hand-off yet: the agent writes it once its work is reviewed'}">Walk the change</button>`;
+    if (!hd) return sec('Hand-off', `<div class="tp-none">${ctx.docsError ? `Cannot read the docs: ${h(ctx.docsError)}` : 'No hand-off yet. The agent writes it once its work is reviewed and verified.'}</div><div class="tp-hfoot"><span class="tp-sp"></span>${noWalk}</div>`, 'tp-ho');
     const at = m.handoffDoc.modified, when = at ? `<span class="tp-hwhen" title="${h(P.whenTip(at))}">${h(P.when(at))}</span>` : '';
     const rank = repo => (typeof prsutil !== 'undefined' && prsutil.mergeRank ? prsutil.mergeRank(repo) : 0);
     const repos = handoffutil.ordered(hd.repos, rank);
@@ -407,7 +411,7 @@
   function onClick(box, e) {
     if (e.target.closest && e.target.closest('.pa-down [data-pa="retry"], .pa-still [data-pa="retry"]')) { const v = views.get(box); if (v && v.ctx.retry) v.ctx.retry(); else if (CB.dash && CB.dash.refresh) CB.dash.refresh(); return; }
     const b = e.target.closest && e.target.closest('[data-tp]');
-    if (b && box.contains(b) && ACTS[b.dataset.tp]) ACTS[b.dataset.tp](box, b);
+    if (b && !b.disabled && box.contains(b) && ACTS[b.dataset.tp]) ACTS[b.dataset.tp](box, b);
   }
 
   function onKey(box, e) {

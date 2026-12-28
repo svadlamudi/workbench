@@ -458,8 +458,10 @@ func planReviews(ctx context.Context, p *github.PROps, prs []config.AskspaceRevi
 
 // postReview posts a PR's review as planned, with ask's event and body: refused for a PR that cannot
 // take it (its plan's error, a head moved), for the user's own PR an approval or a request for
-// changes, and for a review that comments or requests changes with neither a body nor a comment;
-// else through the write gate (PROps.write), answering its review's address.
+// changes, for a review that comments or requests changes with neither a body nor a comment, and for
+// a request for changes without the reviewer's own words (GitHub needs them); else through the write
+// gate (PROps.write), answering its review's address. An empty body is left out of the post: the
+// comments and the event go alone, with no summary comment.
 func postReview(ctx context.Context, p *github.PROps, plan githubPRPlan, ask github.GithubReviewAsk) github.GithubPosted {
 	res := github.GithubPosted{URL: plan.URL, Event: ask.Event, Posted: len(plan.lines), Folded: len(plan.folds)}
 	fail := func(err string) github.GithubPosted { res.Error, res.Posted, res.Folded = err, 0, 0; return res }
@@ -478,6 +480,8 @@ func postReview(ctx context.Context, p *github.PROps, plan githubPRPlan, ask git
 		return fail(fmt.Sprintf("GitHub does not let you %s your own pull request", words.Own))
 	case ask.Event != "approve" && body == "" && len(plan.lines) == 0:
 		return fail("write the review's body: a review that comments or requests changes needs words or comments")
+	case ask.Event == "request_changes" && ask.Body == "":
+		return fail("request changes needs a summary on GitHub: write the review's body")
 	case len(body) > github.MaxGitHubText:
 		return fail(fmt.Sprintf("the review's body is %d bytes with the drafts folded into it, at most %d: post fewer at once", len(body), github.MaxGitHubText))
 	}

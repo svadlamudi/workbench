@@ -281,14 +281,15 @@
   // headHTML is the head of the plan shown: its name, which picks another of several, a brief's chip,
   // when it changed and its size, or that it changed on disk with Show while its re-render is held
   // (held), the chip of its comments, the outline's toggle while the plan shows (shows), and Open in
-  // editor.
+  // editor. Show and the picker stand: Show reads "Up to date" while nothing is held, and the picker
+  // of a ticket with one plan is off, saying so (w127d).
   function headHTML(p, t, shows, held = false) {
     const plans = plansHere() || [], m = U.headOf(p, rendered && rendered.name === p.name ? rendered.markdown : (t && t.markdown) || '');
     const right = held ? `<span class="pa-age pl-meta held">changed on disk</span>${P.btn('Show', { data: { pl: 'show' }, tip: 'The plan changed on disk since it was drawn: show the new version' })}`
-      : `<span class="pl-meta">${P.age(`edited ${P.when(p.modified)}`, { tip: `Modified ${P.whenTip(p.modified)} · ${U.sizeText(p.size)}` })}</span>`;
-    const where = `${tilde(p.path)} · edited ${P.when(p.modified)}`;
-    return P.head({ key: U.shortName(m.name, here().key), ui: true, icon: 'file', menu: plans.length > 1, tip: plans.length > 1 ? `${where}\n${plans.length} plans: pick the one to show` : where, chip: m.chip, right })
-      .replace('class="pa-keyt"', 'class="pa-keyt pl-name"').replace('data-pa="menu"', 'data-pa="menu" data-pl="pick" data-menu');
+      : `<span class="pl-meta">${P.age(`edited ${P.when(p.modified)}`, { tip: `Modified ${P.whenTip(p.modified)} · ${U.sizeText(p.size)}` })}</span>${P.btn('Up to date', { data: { pl: 'show' }, disabled: true, tip: 'The plan shown is the latest version' })}`;
+    const where = `${tilde(p.path)} · edited ${P.when(p.modified)}`, one = plans.length < 2;
+    return P.head({ key: U.shortName(m.name, here().key), ui: true, icon: 'file', menu: true, tip: one ? `${where}\nThis ticket has one plan` : `${where}\n${plans.length} plans: pick the one to show`, chip: m.chip, right })
+      .replace('class="pa-keyt"', 'class="pa-keyt pl-name"').replace('data-pa="menu"', `data-pa="menu" data-pl="pick" data-menu${one ? ' disabled' : ''}`);
   }
 
   // ---- the tabs and the columns: Document | Outline | Comments while narrow, the three side by side
@@ -329,13 +330,17 @@
     const p = name ? { name } : shownPlan(h), st = h.key && CB.reviews ? CB.reviews.state(spaceOf(h.key)) : null;
     return p ? U.threadsOf(list(st && st.comments).filter(c => R.isDoc(c)), h.key, p.name, { resolved: true }) : [];
   }
-  const threadActs = r => (r.st === 'draft' ? [['edit', 'Edit', 'E'], ['delete', 'Discard', '']] : r.st === 'ok' ? [['reopen', 'Reopen', '']] : [['edit', 'Edit', 'E'], ['resolve', 'Resolve', '']]);
+  // threadActs are a comment's actions [act, label, key, why it is off]: Edit and Discard stand on
+  // every comment, off with their reason where they do not apply (w127d)
+  const threadActs = r => [['edit', 'Edit', 'E', r.st === 'ok' ? 'Reopen it to edit it' : ''], ['delete', 'Discard', '', r.st === 'draft' ? '' : 'Only a draft can be discarded'],
+    ...(r.st === 'draft' ? [] : r.st === 'ok' ? [['reopen', 'Reopen', '', '']] : [['resolve', 'Resolve', '', '']])];
+  const actBtns = (r, acts) => acts.map(([a, l, k, off], i) => P.btn(l, { key: off ? '' : k, quiet: i > 0, disabled: !!off, tip: off, data: { pl: 'thread', act: a, id: r.id } })).join('');
   // answerHTML is the agent's answer under a comment, as Comments shows it (an outdated one's too)
   const answerHTML = r => { const did = ((r.c && r.c.resolution) || {}).did; return did ? `<div class="cm-out" data-st="${esc(r.st)}">${P.avatar('bot')}${CB.pane.words(did)}</div>` : ''; };
   function threadDetail(r) {
     const quote = String((r.c.doc && r.c.doc.quote) || '').trim(), by = R.authorLabel ? R.authorLabel(r.c) : '';
     return `${quote ? `<div class="pl-quote">${esc(quote)}</div>` : ''}${CB.pane.words(r.c.body)}${by ? `<div class="tp-dim pl-by">${esc(by)}</div>` : ''}${answerHTML(r)}`
-      + `<div class="tp-btns">${threadActs(r).map(([a, l, k], i) => P.btn(l, { key: k, quiet: i > 0, data: { pl: 'thread', act: a, id: r.id } })).join('')}</div>`;
+      + `<div class="tp-btns">${actBtns(r, threadActs(r))}</div>`;
   }
   const threadRowHTML = r => P.row({ id: r.id, st: r.st, text: r.text || '(no text)', tag: r.tag, ev: esc(r.word), open: isOpen('cm', r.id), detail: threadDetail(r), data: { list: 'cm' } });
   // drawComments lists the plan's comments: the open ones (the tab's and the head's one count), then
@@ -355,7 +360,7 @@
   function docRowHTML(r) {
     const by = R.authorLabel ? R.authorLabel(r.c) : '';
     const detail = `${CB.pane.words(r.c.body)}${by ? `<div class="tp-dim pl-by">${esc(by)}</div>` : ''}${answerHTML(r)}`
-      + `<div class="tp-btns">${docActs(r).map(([a, l, k], i) => P.btn(l, { key: k, quiet: i > 0, data: { pl: 'thread', act: a, id: r.id } })).join('')}</div>`;
+      + `<div class="tp-btns">${actBtns(r, docActs(r))}</div>`;
     return P.row({ id: r.id, st: r.st, text: r.text || '(no text)', tag: r.tag, ev: esc(r.word), open: docOpen.has(r.id), detail, data: { list: 'doc' } });
   }
   const docRowOf = c => ({ id: String(c.id), c, ...U.threadRow(c) });
@@ -674,11 +679,11 @@
   }
   const opensInPlace = el => (el.dataset.list === 'outline' ? el.classList.contains('pl-om') : el.dataset.list === 'cm');
   function rowMenu(el) {
-    const d = el.dataset, item = (label, action, kbd = '') => ({ label, kbd, action });
+    const d = el.dataset, item = (label, action, kbd = '', off = '') => (off ? { label, desc: off, disabled: true, action() {} } : { label, kbd, action });
     if (d.list === 'outline' || !el.matches('.pa-row')) return [];
     if (d.list === 'plans') return [item('Open in editor', () => { const p = (plansHere() || []).find(x => x.name === d.name); if (p) openInEditor(p.path); }, 'O')];
     const r = threadAt(d.id);
-    return r ? threadActs(r).map(([a, l, k]) => item(l, () => threadAct(r.id, a), k)) : [];
+    return r ? threadActs(r).map(([a, l, k, off]) => item(l, () => threadAct(r.id, a), k, off)) : [];
   }
   function wireRows() {
     const root = $('.pl', pane), inDoc = e => !!(e.target.closest && e.target.closest('.pl-doc, .pl-state'));
@@ -704,7 +709,8 @@
     root.addEventListener('keydown', e => {
       if (e.defaultPrevented || inDoc(e) || e.ctrlKey || e.metaKey || e.altKey || (e.target.closest && e.target.closest('input, textarea'))) return;
       const row = e.target.closest && e.target.closest('.pa-row[data-list="cm"]');
-      if (row && (e.key === 'e' || e.key === 'E')) { e.preventDefault(); e.stopPropagation(); threadAct(row.dataset.id, 'edit'); }
+      // E does what Edit does: nothing on a resolved comment, whose Edit is off (w127d)
+      if (row && (e.key === 'e' || e.key === 'E')) { e.preventDefault(); e.stopPropagation(); const r = threadAt(row.dataset.id); if (!r || r.st !== 'ok') threadAct(row.dataset.id, 'edit'); }
     });
   }
 

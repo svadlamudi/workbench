@@ -117,6 +117,28 @@
         check('w123c2: a box moved into a display: none wrapper is told 0×0 at 0,0',
           [inWrap, getComputedStyle(moved).width], [['moved 0,0,0x0|0x0'], '50.5px']);
       }
+      {
+        // w127l: a focus moved changes a size by style alone (a short-docked composer's pickers' row
+        // shows on :focus-within), with no DOM change and, past the load, no frame of Chrome's to tell it
+        const wrap = document.createElement('div'), input = document.createElement('input'), grows = document.createElement('div');
+        document.head.insertAdjacentHTML('beforeend', '<style>.w127l-grows { height: 10px; } .w127l:focus-within .w127l-grows { height: 30px; }</style>');
+        wrap.className = 'w127l'; grows.className = 'w127l-grows';
+        wrap.append(input, grows);
+        document.body.append(wrap);
+        const told = [], ro = new ResizeObserver(es => { for (const e of es) told.push(e.contentRect.height); });
+        ro.observe(grows);
+        await sleep(100);
+        const first = told.splice(0);
+        input.focus();
+        await sleep(100);
+        const focused = told.splice(0);
+        input.blur();
+        await sleep(100);
+        const blurred = told.splice(0);
+        ro.disconnect();
+        wrap.remove();
+        check('w127l: a focus moved in and out tells the observer of the sizes it changed by style alone', [first, focused, blurred], [[10], [30], [10]]);
+      }
     } catch (e) {
       OUT.error = String(e && e.stack || e);
     }

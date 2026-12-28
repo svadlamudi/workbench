@@ -35,6 +35,8 @@ test('the found rows mark what is there, optional or missing', () => {
   const connected = Object.fromEntries(u.connectRows({ ...STATE, jira: { connected: true, site: 'acme.atlassian.net' } }).map(r => [r.id, r]));
   assert.deepStrictEqual([connected.jira.mark, connected.jira.action, connected.jira.detail], ['ok', '', 'connected · acme.atlassian.net']);
   assert.strictEqual(u.connectRows({ probe: { failed: 'timed out' } })[0].id, 'probe');
+  // what is there says so in its fix's place (w127b); the plugin row never had a fix
+  assert.deepStrictEqual(Object.fromEntries(Object.values(connected).map(r => [r.id, r.done])), { git: 'Installed', gh: 'Signed in', claude: 'Installed', codex: '', ticket: '', jira: 'Connected' });
   const folders = u.folderRows(STATE);
   assert.deepStrictEqual(folders.map(f => [f.path, f.plugin]), [['~/code', false], ['~/code/spaces', true]]);
   assert.match(folders[0].detail, /^14 repos found/);

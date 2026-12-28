@@ -824,7 +824,8 @@
     const hidden = u.hiddenCount(a, ctx());
     if (!hidden) st.showDismissed = false; // nothing removed: the next removal hides its card at once
     patch(st.parts.shown, (narrow ? `<span class="rb-filter">${n} of ${plural(all, 'card')}<button type="button" class="bd-filter-x" data-rb="show-all" title="Clear the search, CI and Unreviewed (Esc)" aria-label="Show every card">${ICON.x}</button></span>` : '') +
-      (hidden ? `<button type="button" class="rb-link" data-rb="dismissed" aria-pressed="${st.showDismissed}">${st.showDismissed ? 'Hide' : 'Show'} ${plural(hidden, 'removed PR')}</button>` : ''));
+      (hidden ? `<button type="button" class="rb-link" data-rb="dismissed" aria-pressed="${st.showDismissed}">${st.showDismissed ? 'Hide' : 'Show'} ${plural(hidden, 'removed PR')}</button>`
+        : '<button type="button" class="rb-link" data-rb="dismissed" aria-pressed="false" disabled title="No PRs removed from the board">No removed PRs</button>'));
   }
 
   // renderNotes draws the notes under the bar: why the last read failed, then the answer's own (the
@@ -931,12 +932,16 @@
     const closed = c.prs.length && c.prs.every(p => p.closed && !p.merged);
     const when = c.lane === 'merged' ? `<span class="rb-age" title="${h(paneutil.stamp(c.merged))}">${h(closed ? `closed ${paneutil.when(Math.min(Date.parse(c.merged), now), now)}` : u.mergedText(c.merged, now))}</span>`
       : `<span class="rb-age" data-tone="${ru.ageTone(c.created, now)}" title="${h(`Its oldest PR opened ${paneutil.stamp(c.created)}`)}">${h(ru.ageText(c.created, now))}</span>`;
+    // Run reviewer and Open keep their place on the card, off with why, while it has no review
+    // workspace yet or an add holds it (w127e)
+    const held = add ? addWords(add) : '';
     const open = c.space
-      ? `<button type="button" class="tbtn sm rb-act" data-rb="open" aria-label="Open" title="${h(u.spaceTip(c, a, st.prefs.card))}">${ICON.space}<span class="bd-label">Open</span></button>`
-      : `<button type="button" class="tbtn sm rb-act" data-rb="open" aria-label="Open review workspace" title="${h(u.spaceTip(c, a, st.prefs.card))}"${busy === 'open' ? ' disabled' : ''}>` +
+      ? `<button type="button" class="tbtn sm rb-act" data-rb="open" aria-label="Open" title="${h(held || u.spaceTip(c, a, st.prefs.card))}"${held ? ' disabled' : ''}>${ICON.space}<span class="bd-label">Open</span></button>`
+      : `<button type="button" class="tbtn sm rb-act" data-rb="open" aria-label="Open review workspace" title="${h(held || u.spaceTip(c, a, st.prefs.card))}"${busy === 'open' || held ? ' disabled' : ''}>` +
         `${busy === 'open' ? '<span class="ld-spin"></span><span class="bd-label">Opening…</span>' : `${ICON.space}<span class="bd-label">Open review workspace</span>`}</button>`;
-    const run = c.review ? `<button type="button" class="tbtn sm rb-act" data-rb="run" aria-label="Run reviewer" title="${h(`Claude reviews the PRs in a terminal at the space's root (${wbprofile.opLabel('reviewPrs')})`)}"${busy === 'run' ? ' disabled' : ''}>` +
-      `${busy === 'run' ? '<span class="ld-spin"></span>' : ICON.run}<span class="bd-label">Run reviewer</span></button>` : '';
+    const run = c.review ? `<button type="button" class="tbtn sm rb-act" data-rb="run" aria-label="Run reviewer" title="${h(held || `Claude reviews the PRs in a terminal at the space's root (${wbprofile.opLabel('reviewPrs')})`)}"${busy === 'run' || held ? ' disabled' : ''}>` +
+      `${busy === 'run' ? '<span class="ld-spin"></span>' : ICON.run}<span class="bd-label">Run reviewer</span></button>`
+      : `<button type="button" class="tbtn sm rb-act" data-rb="run" aria-label="Run reviewer" disabled title="${h(held || 'No review workspace yet: open the review workspace first')}">${ICON.run}<span class="bd-label">Run reviewer</span></button>`;
     const lane = id => (u.LANES.find(l => l.id === id) || {}).name || id;
     const moved = c.placed ? `<span class="rb-moved" title="${h(`You moved it here; it goes back to ${lane(c.auto)} once a PR of it changes, or with Return to ${lane(c.auto)} in its menu`)}">moved</span>` : '';
     const slack = c.slack ? `<a class="rb-slack" href="${h(c.slack)}" target="_blank" rel="noopener" title="Open the Slack message its PRs came from" aria-label="Open the Slack message">${ICON.slack}<span>Slack</span></a>` : '';
@@ -949,7 +954,7 @@
       `<div class="bc-title wclip" title="${h(title)}">${h(title)}</div>${meta ? `<div class="bc-meta" title="${h(meta)}">${h(meta)}</div>` : ''}` +
       `<ul class="rb-prs">${c.prs.map(pr => prHTML(pr, now, c)).join('')}</ul>` + (add && add.state === 'failed' ? addFailHTML(add) : '') +
       `<div class="bc-foot"><span class="bc-id"><span class="bc-key${lone ? ' rb-dup' : ''}" title="${h(c.key ? `${c.key}: ${c.summary}` : c.name)}">${h(c.name)}</span>${add ? '' : when}${moved}${slack}</span>` +
-      `${add ? addLineHTML(add) : `<span class="bc-marks">${run}${open}</span>`}</div></article>`;
+      `${add ? addLineHTML(add) : ''}<span class="bc-marks">${run}${open}</span></div></article>`;
   }
 
   // addWords say how a card an add holds stands: its PRs being read, its review starting, or why it stopped.
@@ -1149,20 +1154,25 @@
     const gh = pr => () => { window.open(pr.url, '_blank', 'noopener'); };
     const ref = pr => `${ru.shortRepo(pr.repo)}#${pr.number}`;
     const moves = u.LANES.map(l => ({ l, rule: u.dropRule(c, l.id) })).filter(x => x.rule && !x.rule.refuse);
+    // a row the card's state rules out keeps its place, off, why its second line (w127e)
+    const offRow = (label, why) => ({ label, disabled: true, desc: why, title: why }), lane = id => (u.LANES.find(l => l.id === id) || {}).name || '';
+    const startWhy = c.space ? 'Its review workspace exists: Open it' : c.gone ? 'Removed from the board: restore it first' : c.lane === 'merged' ? 'Its PRs merged: nothing to review' : '';
+    const track = u.trackState(c, { tracked: st.tracked });
+    const keepWhy = c.gone ? 'Removed from the board: restore it first' : track === 'tracked' ? 'Already kept on the board' : track !== 'team' ? 'On the board for you already: no team chip brought it' : '';
     CB.menu.openAt(anchor, [
       { label: c.space ? 'Open' : 'Open review workspace', action: () => openCard(c) },
-      { label: 'Start review…', hidden: !!c.space || c.gone || c.lane === 'merged', action: () => startReview(c) },
-      { label: 'Run reviewer', hidden: !c.review, action: () => runReviewer(c) },
+      startWhy ? offRow('Start review…', startWhy) : { label: 'Start review…', action: () => startReview(c) },
+      c.review ? { label: 'Run reviewer', action: () => runReviewer(c) } : offRow('Run reviewer', 'No review workspace yet: open the review workspace first'),
       '-',
-      { label: 'Move to', hidden: !moves.length, items: moves.map(({ l, rule }) => ({ label: rule.act === 'start' ? `${l.name}: Start Review…` : l.name, action: () => perform(rule, c, l.id) })) },
-      { label: `Return to ${(u.LANES.find(l => l.id === c.auto) || {}).name || ''}`, hidden: !c.placed, action: () => returnCard(c) },
+      moves.length ? { label: 'Move to', items: moves.map(({ l, rule }) => ({ label: rule.act === 'start' ? `${l.name}: Start Review…` : l.name, action: () => perform(rule, c, l.id) })) } : offRow('Move to', c.gone ? 'Removed from the board: restore it first' : 'No lane it can go to now'),
+      c.placed ? { label: `Return to ${lane(c.auto)}`, action: () => returnCard(c) } : offRow(`Return to ${lane(c.lane)}`, 'Not moved by hand: it is in the lane GitHub puts it in'),
       '-',
       c.prs.length === 1 ? { label: `Open ${ref(c.prs[0])} on GitHub`, action: gh(c.prs[0]) }
         : { label: 'Open on GitHub', items: c.prs.map(pr => ({ label: ref(pr), action: gh(pr) })) },
       { label: c.prs.length === 1 ? 'Copy link' : 'Copy links', action: () => copyLinks(c) },
       { label: 'Open Slack message', hidden: !c.slack, action: () => { window.open(c.slack, '_blank', 'noopener'); } },
       '-',
-      { label: 'Keep on Review board', hidden: c.gone || u.trackState(c, { tracked: st.tracked }) !== 'team', action: () => keepOn(c) },
+      keepWhy ? offRow('Keep on Review board', keepWhy) : { label: 'Keep on Review board', action: () => keepOn(c) },
       c.gone ? { label: 'Restore to Review board', action: () => restore(c) } : { label: 'Remove from Review board', action: () => remove(c) },
     ], { select: anchor instanceof Element ? 'first' : undefined });
   }
@@ -1427,7 +1437,7 @@
       }
       const none = `<span class="rb-fnone">${missed ? 'No details from GitHub' : 'Not found on GitHub'} <i aria-hidden="true">·</i> added as a link</span>`;
       const got = rows.get(url.toLowerCase()), yours = u.isYoursRow(got), path = yours ? pathOf((got && got.key) || p.key) : '';
-      const second = yours ? `<span class="rb-fyours">${h(u.YOURS)}</span>${path ? ` <i aria-hidden="true">·</i> <button type="button" class="rb-fopen" data-pa="open" data-path="${h(path)}" title="${h(`Goes to ${String((got && got.key) || p.key).toUpperCase()}'s workspace`)}">Open</button>` : ''}`
+      const second = yours ? `<span class="rb-fyours">${h(u.YOURS)}</span>${path ? ` <i aria-hidden="true">·</i> <button type="button" class="rb-fopen" data-pa="open" data-path="${h(path)}" title="${h(`Goes to ${String((got && got.key) || p.key).toUpperCase()}'s workspace`)}">Open</button>` : ' <i aria-hidden="true">·</i> <button type="button" class="rb-fopen" data-pa="open" disabled title="No workspace for this ticket here">Open</button>'}`
         : f ? facts(p, f) : none;
       return `<div class="rb-fw" data-k="pr:${h(url)}"><label class="wm-ck rb-found rb-read${f ? '' : ' rb-none'}${yours ? ' rb-yours' : ''}" data-url="${h(url)}"${yours ? ` title="${h(u.YOURS)}"` : ''}><input type="checkbox"${yours ? ' disabled' : off.has(url) ? '' : ' checked'}>` +
         `<span class="wm-ckt"><span class="rb-f1">${CB.icon ? CB.icon('pr', 14) : ''}<b>${h(prName(url))}</b><span class="wm-t wclip">${h((f && f.title) || card || 'The card takes its name')}</span></span>` +
@@ -1719,12 +1729,18 @@
   const cleanupCands = () => u.cleanupCandidates(st.answer, { marks: st.marks, extra: st.extra.rows });
 
   // renderCleanup draws Clean up in the bar: the review and PR spaces whose PRs you all approved or
-  // that merged, counted, off at none, spinning while a run this page started goes on; none before the
-  // first list, which it counts from.
+  // that merged, counted, off at none, spinning while a run this page started goes on; before the
+  // first list, which it counts from, off reading Loading… (w127e: it keeps its place).
   function renderCleanup() {
     if (!st.parts) return;
     const b = st.parts.cleanup;
-    b.classList.toggle('hidden', !st.answer && !st.cleaning);
+    if (!st.answer && !st.cleaning) {
+      b.disabled = true;
+      b.title = 'Reading the review board…';
+      b.setAttribute('aria-label', 'Clean up: loading');
+      patch(b, `${ICON.broom}<span class="bd-label">Loading…</span>`);
+      return;
+    }
     if (st.cleaning) {
       b.disabled = true;
       b.title = `Cleaning up ${st.cleaning.done} of ${st.cleaning.total}…`;
@@ -1792,7 +1808,7 @@
     const rowHTML = (c, i) => `<label class="cu-row" data-i="${i}" data-state="checking"><input type="checkbox" class="cu-pick" checked>` +
       `<span class="cu-main"><span class="cu-head"><span class="cu-key">${h(c.key || c.name)}</span><span class="cu-title" title="${h(titleOf(c))}">${h(titleOf(c))}</span>` +
       `<span class="cu-lane">${h(u.cleanupWhy(c))}</span></span><span class="cu-plan"><span class="ld-spin"></span>Checking…</span>` +
-      '<span class="cu-force hidden"><input type="checkbox" class="cu-forced"><span>Force</span></span></span></label>';
+      '<span class="cu-force off" title="Checking whether a force would change anything…"><input type="checkbox" class="cu-forced" disabled><span>Force</span></span></span></label>';
     // the one line, the rows, then the What goes fold, as the Board's Clean up
     const goes = `<ul class="cu-goes">${u.CLEANUP_GOES.map(([ic, words]) => `<li>${CB.icon ? CB.icon(ic, 14) : ''}<span>${h(words)}</span></li>`).join('')}</ul><div class="cu-keeps">${h(u.CLEANUP_KEEPS)}</div>`;
     m.innerHTML = `<div class="form"><h2 id="rbCleanHead">Clean up review workspaces</h2><div class="dsub-note cu-what">${h(u.CLEANUP_WHAT)}</div>
@@ -1817,7 +1833,7 @@
     const picked = () => [...rows.values()].filter(r => !box(r).disabled && box(r).checked);
     const ready = () => {
       const n = picked().length;
-      ok.disabled = running || !checked || !n;
+      ok.disabled = !checked || !n;
       ok.textContent = `Clean up ${n}`;
     };
     // paint shows a row's state (checking, ready, blocked, running, cleaned, failed, or unknown when
@@ -1857,13 +1873,18 @@
       r.line = line;
       const p = u.cleanupPlan(line);
       if (!p.ok) { box(r).checked = false; box(r).disabled = true; }
-      r.el.querySelector('.cu-force').classList.toggle('hidden', !p.forceable);
+      // Force keeps its place in every row, off with why where it would change nothing (w127e)
+      const f = r.el.querySelector('.cu-force');
+      f.classList.toggle('off', !p.forceable);
+      f.title = p.forceable ? 'Removes the worktrees even with changes left in them' : 'Nothing a force would change';
+      forced(r).disabled = !p.forceable;
       paint(r, p.ok ? 'ready' : 'blocked', p.goes);
       ready();
     });
     if (closed) return;
     for (const r of rows.values()) {
       if (r.line) continue;
+      r.el.querySelector('.cu-force').title = 'Not checked: nothing a force would change is known';
       box(r).checked = false;
       box(r).disabled = true;
       paint(r, 'blocked', 'Not checked: ' + (preview.ok ? 'the dry run gave no answer for it' : preview.text));
@@ -1879,7 +1900,10 @@
       st.cleaning = { done: 0, total: go.length };
       m.querySelector('.cu-rows').dataset.wmFit = 'order'; // its rows are the run's progress now: one column, read in order
       for (const r of rows.values()) { box(r).disabled = true; forced(r).disabled = true; }
-      ok.classList.add('hidden');
+      // Clean up keeps its place, its state as its label, while the run goes and after (w127e)
+      ok.disabled = true;
+      ok.textContent = 'Cleaning up…';
+      ok.title = 'The clean up is running: each row says how it goes';
       cancel.textContent = 'Close';
       cancel.classList.add('primary');
       cancel.focus();
@@ -1913,6 +1937,8 @@
         renderCleanup();
       });
       running = false;
+      ok.textContent = 'Cleaned up';
+      ok.title = 'The clean up ran: each row says how it went';
       st.cleaning = null;
       job.end();
       jobEl.classList.add('hidden');

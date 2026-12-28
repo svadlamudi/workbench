@@ -23,24 +23,85 @@
 .rf-keys { margin-left: auto; color: var(--g-8c); font-size: var(--fs-2xs, 11px); white-space: nowrap; }
 .rf-note, .rf-empty { color: var(--g-8c); }
 
-/* Submit review (FR04, r16): a dialog (CB.modal, L) whose body is a row per PR with its tick,
-   verdict and kinds; the summary; exactly what posts. The verdict's tint eases (CB.motion.tint). */
-.pb-page { padding: 2px 0 4px; display: flex; flex-direction: column; gap: 10px; outline: none; color: var(--text); font-size: var(--fs-sm, 12px); }
+/* Submit review (FR04, r16; two panes w127a, the owner's mockup design/submit-review-2pane): a dialog
+   (CB.modal, XL) whose left pane (348px) holds each PR with its tick, count and verdict (three buttons),
+   then the summary, always a field, the PRs' names picking whose words it holds; the right pane holds
+   Covers, every draft by PR then file, which alone scrolls. The verdict's tint eases (CB.motion.tint).
+   Under 900px of window it is one column at L, the body scrolling as one. */
+.pb-page { outline: none; color: var(--text); font-size: var(--fs-sm, 12px); }
+:root .modal.wm.wm.pb-two { max-height: min(680px, calc(92vh - 48px)); }
+:root .modal.wm.wm.pb-two > .form { display: flex; flex-direction: column; overflow: hidden; }
+:root .modal.wm.wm.pb-two > .form > * { flex: none; }
+:root .modal.wm.wm.pb-two > .form > .pb-page { flex: 1 1 auto; min-height: 0; display: grid; grid-template-columns: 348px minmax(0, 1fr); gap: 0; padding: 0; }
+:root .modal.wm.wm.pb-two > .form > .row-btns.wm-ft.wm-ft { align-self: stretch; }
+.p2-left { display: flex; flex-direction: column; gap: 10px; min-width: 0; min-height: 0; padding-right: 16px; }
+.p2-right { display: flex; flex-direction: column; gap: 10px; min-width: 0; min-height: 0; padding-left: 16px; border-left: 1px solid var(--wm-hair); }
+.pb-two .wm-lbl { margin-bottom: -4px; align-items: center; min-height: 20px; }
 .pb-prs { border: 1px solid var(--g-2e); border-radius: 6px; background: var(--g-1e); overflow: hidden; }
-.pb-pr { display: flex; align-items: center; gap: 12px; height: 35px; padding: 0 12px; border-top: 1px solid var(--g-26); white-space: nowrap; }
-.pb-pr:first-child { border-top: 0; }
-.pb-pr.off { opacity: .55; }
 .pb-tick { flex: none; width: 15px; height: 15px; display: inline-flex; align-items: center; justify-content: center; padding: 0; border: 1px solid var(--g-5a); border-radius: 3px; background: var(--g-2a); color: var(--g-ff); cursor: pointer; }
 .pb-tick[aria-checked="true"] { background: var(--g-e0); border-color: var(--g-e0); color: var(--g-1e); }
-.pb-ref { width: 118px; flex: none; color: var(--g-ff); font-weight: 600; text-decoration: none; }
-.pb-verdict { flex: none; height: var(--h-pill, 20px); padding: 0 4px; border: 0; border-radius: 4px; background: var(--g-2a); color: var(--g-bd); font-size: var(--fs-2xs, 11px); font-weight: 600; }
-.pb-verdict.bad { background: var(--fail-bg); color: var(--fail-text); }
-.pb-verdict.ok { background: var(--done-bg); color: var(--done-text); }
+.pb-ref { flex: none; color: var(--g-ff); font-weight: 600; text-decoration: none; }
 .pb-kinds { color: var(--g-8c); }
-.pb-why { color: var(--you-text); overflow: hidden; text-overflow: ellipsis; min-width: 0; flex: 1; }
-.pb-link { margin-left: auto; border: 0; background: none; color: var(--g-8c); cursor: pointer; font-size: var(--fs-2xs, 11px); padding: 0; }
+.pb-link { border: 0; background: none; color: var(--g-8c); cursor: pointer; font-size: var(--fs-2xs, 11px); padding: 0; white-space: nowrap; }
 .pb-link:hover { color: var(--g-ff); }
-.pb-preview { padding: 6px 12px 10px 39px; border-top: 1px solid var(--g-26); display: flex; flex-direction: column; gap: 4px; }
+.pb-page .btn { display: inline-flex; align-items: center; height: var(--h-ctl, 24px); padding: 0 9px; border: 1px solid var(--g-35); border-radius: 5px; background: var(--g-2a); color: var(--text); cursor: pointer; white-space: nowrap; font-size: var(--fs-2xs, 11px); }
+
+/* a PR: its tick, its name and what goes; under them its verdict, one click each; under that why it is
+   held back or cannot go, whole, on as many lines as it takes */
+.p2-pr { display: grid; grid-template-columns: 15px minmax(0, 1fr); gap: 7px 10px; align-items: center; padding: 9px 12px 10px; border-top: 1px solid var(--g-26); }
+.p2-pr:first-child { border-top: 0; }
+.p2-pr > .p2-top { display: flex; align-items: baseline; gap: 10px; min-width: 0; white-space: nowrap; }
+.p2-pr .pb-kinds { flex: 0 1 auto; min-width: 0; overflow: hidden; text-overflow: ellipsis; }
+.p2-pr > .p2-seg, .p2-pr > .p2-note { grid-column: 2; }
+.p2-pr > .p2-note { min-width: 0; color: var(--g-99); font-size: var(--fs-2xs, 11px); line-height: 1.4; overflow-wrap: anywhere; }
+.p2-pr.off > :not(.p2-note) { opacity: .55; }
+.p2-seg { justify-self: start; display: inline-flex; flex-wrap: wrap; gap: 2px; padding: 2px; border-radius: 6px; background: var(--g-18); box-shadow: inset 0 0 0 1px var(--g-2e); }
+.p2-seg button { height: var(--h-pill, 20px); padding: 0 9px; border: 0; border-radius: 4px; background: none; color: var(--g-8c); font: 600 var(--fs-2xs, 11px) Inter, -apple-system, "Segoe UI", system-ui, sans-serif; white-space: nowrap; cursor: pointer; }
+.p2-seg button:hover:not(:disabled) { color: var(--g-ff); }
+.p2-seg button:disabled { opacity: .45; cursor: default; }
+.p2-seg button[aria-checked="true"] { background: var(--g-35); color: var(--g-ff); }
+.p2-seg .pb-verdict[aria-checked="true"].bad { background: var(--fail-bg); color: var(--fail-text); }
+.p2-seg .pb-verdict[aria-checked="true"].ok { background: var(--done-bg); color: var(--done-text); }
+.p2-seg button:focus-visible, .p2-tabs button:focus-visible { outline: none; box-shadow: 0 0 0 1.5px color-mix(in srgb, var(--overlay) 45%, transparent); }
+
+/* the summary: always a field, one per PR; with several PRs their names pick whose words it holds */
+.p2-tabs { margin-left: auto; display: inline-flex; flex-wrap: wrap; justify-content: flex-end; gap: 2px; }
+.p2-tabs button { height: var(--h-pill, 20px); padding: 0 8px; border: 0; border-radius: 4px; background: none; color: var(--g-8c); font: 500 var(--fs-2xs, 11px) Inter, sans-serif; white-space: nowrap; cursor: pointer; }
+.p2-tabs button[aria-selected="true"] { background: var(--g-35); color: var(--g-ff); }
+:root .modal.wm.wm.pb-two .form textarea.pb-body { flex: 1 1 132px; min-height: 132px; width: 100%; }
+.pb-notes { display: flex; flex-direction: column; gap: 4px; color: var(--g-8c); }
+.pb-notes:empty { display: none; }
+.pb-notes .warn, .ap-box .warn { color: var(--you-text); }
+.pb-notes .ok { color: var(--done); }
+
+/* Covers: the drafts that go, by PR then file; it alone scrolls, one Tab stop (the arrows scroll it) */
+.p2-cov { flex: 1 1 auto; min-height: 0; overflow: auto; overscroll-behavior: contain; border: 1px solid var(--g-2e); border-radius: 6px; background: var(--g-1e); outline: none; font-size: var(--fs-sm, 12px); }
+.p2-cov:focus-visible { border-color: var(--g-5a); }
+.p2-g + .p2-g { border-top: 1px solid var(--g-2e); }
+.p2-gh { position: sticky; top: 0; z-index: 1; display: flex; flex-wrap: wrap; align-items: center; gap: 0 10px; min-height: 33px; padding: 0 12px; background: var(--g-1e); border-bottom: 1px solid var(--g-26); white-space: nowrap; }
+.p2-gt { flex: 1; min-width: 0; overflow: hidden; text-overflow: ellipsis; color: var(--g-8c); }
+.p2-gn { flex: none; color: var(--g-8c); }
+.p2-gh:has(.p2-held) { padding-top: 5px; }
+.p2-held { flex: 1 0 100%; display: flex; flex-wrap: wrap; align-items: center; gap: 6px 8px; padding: 0 0 8px; white-space: normal; }
+.p2-held > span { flex: 1 1 200px; min-width: 0; color: var(--you-text); font-size: var(--fs-2xs, 11px); line-height: 1.4; overflow-wrap: anywhere; }
+.p2-f { display: flex; align-items: baseline; height: 26px; padding: 4px 12px 0; color: var(--g-99); font: var(--fs-2xs, 11px) var(--wm-mono); white-space: nowrap; }
+.p2-fd { flex: 0 1 auto; min-width: 0; overflow: hidden; text-overflow: ellipsis; }
+.p2-fn { flex: none; color: var(--g-da); font-weight: 400; }
+.p2-row { display: grid; grid-template-columns: 34px 56px minmax(0, 1fr) auto; align-items: center; gap: 0 8px; min-height: 25px; padding: 0 12px; white-space: nowrap; }
+.p2-g > .p2-row:last-child, .p2-g > .pb-preview:last-child { margin-bottom: 6px; }
+.p2-ln { font: var(--fs-2xs, 11px) var(--wm-mono); color: var(--g-8c); text-align: right; }
+.p2-k { color: var(--g-8c); font-size: var(--fs-2xs, 11px); }
+.p2-k.blocking { color: var(--g-ff); font-weight: 600; }
+.p2-w { min-width: 0; overflow: hidden; text-overflow: ellipsis; color: var(--g-cf); }
+.p2-g.off .p2-row, .p2-g.off .p2-f, .p2-row.off { opacity: .55; }
+.p2-old { grid-column: 2 / 4; display: flex; align-items: center; gap: 8px; min-width: 0; }
+.p2-old .p2-w { flex: 1; color: var(--g-99); }
+.p2-flag { flex: none; display: inline-flex; align-items: center; gap: 5px; color: var(--you-text); font-size: var(--fs-2xs, 11px); font-weight: 600; }
+.p2-flag svg { width: 12px; height: 12px; color: var(--you); }
+.p2-row .pb-link { margin-left: 6px; text-decoration: underline; text-underline-offset: 2px; }
+
+/* a PR's Preview, in Covers in place of its rows: exactly what posts */
+.pb-preview { padding: 6px 12px 10px 20px; display: flex; flex-direction: column; gap: 4px; }
 .pb-pv-h { color: var(--g-ff); font-weight: 600; }
 .pb-pv-line { display: flex; flex-direction: column; align-items: flex-start; gap: 2px; padding: 4px 0 4px 10px; border-left: 2px solid var(--g-2e); }
 .pb-pv-file { font-family: 'JetBrains Mono', monospace; font-size: var(--fs-2xs, 11px); color: var(--g-8c); overflow-wrap: anywhere; }
@@ -51,21 +112,19 @@
 .pb-pv-more { margin-left: 0; padding: 0; }
 .pb-pv-body { margin: 0; padding: 7px 10px; background: var(--g-18); border-radius: 4px; font-size: var(--fs-xs, 11.5px); color: var(--text); }
 .pb-pv-body > .cm-words { margin: 0; color: var(--g-cf); }
-.pb-sum > span:first-child { flex: none; white-space: nowrap; }
-.pb-sum { display: flex; align-items: center; gap: 8px; padding: 9px 12px; border: 1px solid var(--g-2e); border-radius: 6px; background: var(--g-1e); }
-.pb-sum i { color: var(--g-e0); overflow: hidden; text-overflow: ellipsis; white-space: nowrap; min-width: 0; }
-.pb-sum.editing { align-items: flex-start; }
-.pb-body { flex: 1; min-height: 44px; resize: vertical; padding: 6px 8px; border: 1px solid var(--g-35); border-radius: 4px; background: var(--g-18); color: var(--g-e0); font: inherit; }
-.pb-sum .btn, .ap-page .btn { display: inline-flex; align-items: center; height: var(--h-ctl, 24px); padding: 0 9px; border: 1px solid var(--g-35); border-radius: 5px; background: var(--g-2a); color: var(--text); cursor: pointer; white-space: nowrap; font-size: var(--fs-2xs, 11px); }
-.pb-notes { display: flex; flex-direction: column; gap: 4px; color: var(--g-8c); }
-.pb-notes .warn, .ap-box .warn { color: var(--you-text); }
-.pb-notes .ok { color: var(--done); }
-/* the verdict keeps its pill and its tint over the dialog's field look */
-:root .modal.wm.pb-dialog .form .pb-verdict { min-height: 0; height: var(--h-pill, 20px); padding: 0 4px; border-radius: 4px; box-shadow: none; background: var(--g-2a); color: var(--g-bd); font: 600 var(--fs-2xs, 11px) Inter, -apple-system, "Segoe UI", system-ui, sans-serif; }
-:root .modal.wm.pb-dialog .form .pb-verdict.bad { background: var(--fail-bg); color: var(--fail-text); }
-:root .modal.wm.pb-dialog .form .pb-verdict.ok { background: var(--done-bg); color: var(--done-text); }
-.pb-dialog .pb-kinds { flex: 0 1 auto; min-width: 0; overflow: hidden; text-overflow: ellipsis; }
-.pb-dialog .pb-pr { min-width: 0; }
+.ap-page .btn { display: inline-flex; align-items: center; height: var(--h-ctl, 24px); padding: 0 9px; border: 1px solid var(--g-35); border-radius: 5px; background: var(--g-2a); color: var(--text); cursor: pointer; white-space: nowrap; font-size: var(--fs-2xs, 11px); }
+
+/* the narrow window: one column at L, in today's order (PRs, summary, then Covers), the body scrolling as one */
+@media (max-width: 899.98px) {
+  :root .modal.wm.wm.wm-xl.pb-two { width: min(var(--wm-l), var(--wm-room)); max-height: calc(92vh - 48px); }
+  :root .modal.wm.wm.pb-two > .form { overflow: auto; }
+  :root .modal.wm.wm.pb-two > .form > .pb-page { flex: none; grid-template-columns: minmax(0, 1fr); gap: 12px; }
+  .p2-left { padding-right: 0; }
+  .p2-right { padding-left: 0; border-left: 0; }
+  .p2-cov { overflow: visible; }
+  .p2-gh { position: static; }
+  :root .modal.wm.wm.pb-two .form textarea.pb-body { flex: none; min-height: 76px; height: 76px; }
+}
 
 /* Re-review (FR05) is the Rounds pane of a review space: rounds.css draws it (.rd-ans). */
 .ap-acts { display: flex; gap: 6px; }
@@ -104,19 +163,16 @@
 
 /* Request, publish and re-review pages hold at a docked pane's width: heads wrap, rows wrap their
    tail, nothing is cut mid-word. */
-.rf-page, .pb-page { container-type: inline-size; min-width: 0; }
-.rf-head, .pb-head { flex-wrap: wrap; row-gap: 4px; white-space: normal; }
-.rf-head h2, .pb-head h2 { min-width: 0; overflow-wrap: anywhere; }
+.rf-page { container-type: inline-size; min-width: 0; }
+.rf-head { flex-wrap: wrap; row-gap: 4px; white-space: normal; }
+.rf-head h2 { min-width: 0; overflow-wrap: anywhere; }
 .rf-acts { flex-wrap: wrap; }
-.pb-sumof { margin-left: auto; }
-.pb-sumof + .pb-link { margin-left: 0; }
 @container (max-width: 560px) {
-  .rf-pr, .pb-pr { height: auto; min-height: 33px; flex-wrap: wrap; row-gap: 2px; padding-top: 6px; padding-bottom: 6px; }
-  .rf-ref, .pb-ref { width: auto; }
+  .rf-pr { height: auto; min-height: 33px; flex-wrap: wrap; row-gap: 2px; padding-top: 6px; padding-bottom: 6px; }
+  .rf-ref { width: auto; }
   .rf-title { flex: 1 1 100%; order: 5; white-space: normal; }
   .rf-keys { margin-left: 0; flex: 1 1 100%; }
   .ap-boxes { grid-template-columns: minmax(0, 1fr); }
-  .pb-sum { flex-wrap: wrap; }
 }
 
 /* Approve (FR06): a clean up that did not go names what blocks it: a red ✕ line, neutral buttons. */
@@ -127,3 +183,6 @@
 
 /* Approve on GitHub's question (bg-work round 4): the PRs a line each, as the confirm it replaced */
 .rf-post-q { margin: 0; color: var(--text); font-size: var(--fs-base, 13px); line-height: 1.5; white-space: pre-line; overflow-wrap: anywhere; }
+
+/* Pause watching keeps its place, its state as its label (w127e) */
+.ap-page .btn:disabled, .ap-page .btn:disabled:hover { background: transparent; color: var(--text-disabled); cursor: default; }

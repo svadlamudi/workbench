@@ -127,8 +127,9 @@
         const pr = ladder.rungs[0].prs[0];
         merge.click();
         check('Merge on a ready PR opens its workspace\'s PRs pane, or GitHub with none', pr.path ? went : opened, pr.path ? [['ask', 'merge', pr.path]] : [pr.url]);
-      } else check('no PR is ready, so the ladder offers no Merge', [ladder.rungs[0].prs.length, homes('.hm-merge').length], [0, 0]);
-      check('only a ready PR carries Merge', homes('.hm-merge').length, ladder.rungs[0].prs.length);
+      } else check('no PR is ready, so the ladder offers no Merge on', [ladder.rungs[0].prs.length, homes('.hm-merge:not(:disabled)').length], [0, 0]);
+      check('only a ready PR carries Merge on; every other PR\'s stands off, saying why (w127d2)', [homes('.hm-merge:not(:disabled)').length, homes('.hm-merge:disabled').length, [...new Set(homes('.hm-merge:disabled').map(b => b.title))]],
+        [ladder.rungs[0].prs.length, homes('.hm-pr').length - ladder.rungs[0].prs.length, homes('.hm-pr').length > ladder.rungs[0].prs.length ? ['Not ready to merge: checks or review still pending'] : []]);
       // polish1 C1: Merge is an action, so a neutral button; green is a merge done, not one you can do
       const neutral = c => { const [r, g, b] = (c.match(/\d+(\.\d+)?/g) || []).map(Number); return Math.max(r, g, b) - Math.min(r, g, b) < 24; };
       const mergeBtn = home('.hm-rung[data-rung="ready"] .hm-merge');
@@ -678,7 +679,8 @@
       putJob(taskJob('running', 'making the task space'));
       CB.activity.refresh();
       await until(() => jobLine(), 4000);
-      check('a task being started shows its job\'s line on its row, with the spinner', [jobLine(), !!home('.hm-tasks .tk-row[data-id="t2"] .tk-job .ld-spin')], ['Starting · making the task space', true]);
+      check('a task being started shows its job\'s line on its row, with the spinner, its Retry off saying why (w127d2)', [jobLine(), !!home('.hm-tasks .tk-row[data-id="t2"] .tk-job .ld-spin'), [home('.hm-tasks .tk-row[data-id="t2"] [data-tk="job-retry"]').disabled, home('.hm-tasks .tk-row[data-id="t2"] [data-tk="job-retry"]').title]],
+        ['Starting · making the task space · Retry', true, [true, 'Still starting: it can be retried if it fails']]);
       const jobOpened = [], jobsWas = CB.jobs.open;
       CB.jobs.open = id => jobOpened.push(id);
       home('.hm-tasks .tk-row[data-id="t2"] .tk-job').click();
@@ -716,11 +718,11 @@
       const dataWas = CB.dash.data;
       CB.dash.data = () => null;
       CB.home.render();
-      const early = [!!home('.hm-needs .pa-sks'), !!home('.hm-fleet .pa-sks'), /No workspaces yet|Nothing needs you/.test(home('.hm').textContent), getComputedStyle(home('.hm-segs')).visibility];
+      const early = [!!home('.hm-needs .pa-sks'), !!home('.hm-fleet .pa-sks'), /No workspaces yet|Nothing needs you/.test(home('.hm').textContent), (homes('.hm-seg').every(b => b.disabled && b.querySelector('.hm-seg-n').textContent === '–') ? 'unsaid' : 'said')];
       await sleep(450);
       CB.home.render();
       const later = [!!home('.hm-needs .pa-sks'), !!home('.hm-fleet .pa-sks'), /No workspaces yet|Nothing needs you/.test(home('.hm').textContent), Math.round(home('.hm-bar').getBoundingClientRect().height)];
-      check('before the board answers: nothing at first, the skeleton after 300ms, no empty line, the bar\'s numbers unsaid at its height', [early, later], [[false, false, false, 'hidden'], [true, true, false, 44]]);
+      check('before the board answers: nothing at first, the skeleton after 300ms, no empty line, the bar\'s numbers unsaid at its height (its segments off: w127d2)', [early, later], [[false, false, false, 'unsaid'], [true, true, false, 44]]);
       CB.dash.data = dataWas;
       CB.home.render();
       await until(() => !!home('.hm-row') && !home('.pa-sks'));
@@ -756,7 +758,7 @@
       await sleep(500);
       if (statsFirst) check('Stats\' first load waits as every pane does: the skeleton after 300ms, no "Reading the history…"', [!!$1('.sx-page .sx-wait .pa-sks'), /Reading the history/.test($1('.sx-page').textContent)], [true, false]);
       await until(() => !!$1('.sx-page .sx-empty'), 6000);
-      check('Stats with nothing shipped: one line and its hint, no tiles, no period switch', [text2('.sx-page .sx-empty b'), text2('.sx-page .sx-empty span'), $$('.sx-page .sx-tile').length, $1('.sx-page .sx-seg').hidden], ['Nothing shipped yet.', 'Tiles fill in as tickets ship.', 0, true]);
+      check('Stats with nothing shipped: one line and its hint, no tiles, the period switch off (w127d)', [text2('.sx-page .sx-empty b'), text2('.sx-page .sx-empty span'), $$('.sx-page .sx-tile').length, $$('.sx-page .sx-seg button:not(:disabled)').length], ['Nothing shipped yet.', 'Tiles fill in as tickets ship.', 0, 0]);
       window.fetch = statsFetch;
       await showHome();
 
@@ -784,7 +786,7 @@
       CB.home.select(rowOf('ACME-15').dataset.key);
       await until(() => !!home('.hm-detail'));
       const acts = () => homes('.hm-detail .hm-acts button').map(b => [b.classList.contains('bp') ? 'primary' : 'more', b.textContent.replace(/\s*[⌘↵]+$/, '').trim()]);
-      check('a gate with no session offers Start session… as its one primary, never Reply', [acts().filter(a => a[0] === 'primary'), acts().some(a => /^Reply/.test(a[1]))], [[['primary', 'Start session…']], false]);
+      check('a gate with no session offers Start session… as its one primary; Reply stands off, saying why (w127d2)', [acts().filter(a => a[0] === 'primary'), [...homes('.hm-detail .hm-acts [data-act="reply"]')].map(b => [b.disabled, b.title])], [[['primary', 'Start session…']], [[true, 'No agent session running to reply to']]]);
       check('it says its ticket, where nothing runs yet, and its questions', [text('.hm-detail .hm-q') !== '', homes('.hm-detail .hm-topics li').map(li => li.textContent)], [true, ['the plan', 'the cursor', 'the page size']]);
 
       // ---- ACME-12's waiting session: Reply here opens the composer

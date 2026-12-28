@@ -222,7 +222,9 @@
     let note = '';
     if (row.override) {
       const n = U().overrideCount(row.key, overrides());
-      if (n) note = `<span class="set-over">${n} workspace${n === 1 ? '' : 's'} override this · <button type="button" class="set-link" data-reset-all="${esc(row.key)}">Reset all</button></span>`;
+      // Reset all keeps its place with no override to reset, off (w127b)
+      note = n ? `<span class="set-over">${n} workspace${n === 1 ? '' : 's'} override this · <button type="button" class="set-link" data-reset-all="${esc(row.key)}">Reset all</button></span>`
+        : `<span class="set-over"><button type="button" class="set-link" data-reset-all="${esc(row.key)}" disabled title="No workspace overrides this">Reset all</button></span>`;
     }
     if (row.restart) note += '<span class="set-over">applies on restart</span>';
     const keyTip = row.store === 'server' ? ` title="config.json: ${esc(row.key)}"` : '';
@@ -271,7 +273,8 @@
   // terminal the user sees, and the binary and default model config.json keeps.
   function codexHTML() {
     const v = U().codexView(codex), mark = { ok: CB.icon('check', 12), optional: '', todo: '' }[v.mark];
-    const install = v.found || !v.install ? '' : `<button type="button" class="btn-ghost" data-act="codex-install" title="Opens a shell in this workspace with “${esc(v.install)}” typed in. Nothing runs until you press Enter.">${ic('terminal')} Install in a terminal…</button>`;
+    // found, Install says so in its place, off (w127b); with no install command it has none
+    const install = !v.install ? '' : v.found ? `<button type="button" class="btn-ghost" data-act="codex-install" disabled title="Codex is installed">${ic('terminal')} Installed</button>` : `<button type="button" class="btn-ghost" data-act="codex-install" title="Opens a shell in this workspace with “${esc(v.install)}” typed in. Nothing runs until you press Enter.">${ic('terminal')} Install in a terminal…</button>`;
     return `<div class="set-codex" data-codex="${v.found ? 'found' : codex ? 'missing' : 'loading'}"><div class="set-cap">Codex <small>the optional second agent</small></div>`
       + `<div class="set-row set-codex-status"><div class="set-lbl"><div class="set-name"><span class="sw-mark" data-mark="${v.mark}">${mark}</span> ${esc(v.head)}</div><div class="set-sub set-codex-detail" title="${esc(v.detail)}">${esc(v.detail)}</div>`
       + (install ? `<div class="set-sub">Install types <code>${esc(v.install)}</code> into a new shell; you press Enter.</div>` : '') + '</div>'
@@ -336,12 +339,13 @@
     if (rawOpen) { const raw = body.querySelector('.set-raw'); if (raw) raw.open = true; }
     page.querySelector('.set-nav-list').innerHTML = U().SECTIONS.map(sec => `<button type="button" class="set-navbtn" data-go="${sec.id}"${body.querySelector(`[data-sec="${sec.id}"]`) ? '' : ' disabled'}>${esc(sec.name)}</button>`).join('');
     const file = page.querySelector('.set-file');
-    const [head, tail] = U().pathEnds(data && data.file ? setuputil.homePath(data.file) : '');
+    const [head, tail] = data && data.file ? U().pathEnds(setuputil.homePath(data.file)) : ['Loading…', ''];
     file.querySelector('.set-file-a').textContent = head;
     file.querySelector('.set-file-b').textContent = tail;
     file.dataset.path = (data && data.file) || '';
-    file.classList.toggle('hidden', !file.dataset.path);
-    file.title = [data && data.file, data && data.profile ? 'profile: ' + data.profile : '', 'Click to copy the path'].filter(Boolean).join('\n');
+    // the path keeps its place until it is known, "Loading…", off (w127b)
+    file.disabled = !file.dataset.path;
+    file.title = !file.dataset.path ? 'Settings not loaded yet' : [data.file, data.profile ? 'profile: ' + data.profile : '', 'Click to copy the path'].filter(Boolean).join('\n');
     body.scrollTop = scroll;
     markReading();
     markSaved();

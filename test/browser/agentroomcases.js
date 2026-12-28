@@ -14,7 +14,8 @@
 // Beside the kept sidebar (100px at 412, 68 at 380) the controls the head drops for room are each an
 // item of the slot head's ⋯, named whole, disabled as the control is, and doing what it does (w126b);
 // there, docked short, a press at the middle of the chat's composer, a question written, gives its
-// text the focus and sends nothing (w126c: at 68px it landed on Send).
+// text the focus and sends nothing (w126c: at 68px it landed on Send); focused there, the composer
+// stays in the pane, Send whole in it (w127l: its pickers a line each pushed Send past the pane).
 // It writes {cases: [{label, ok, got, want}], error} into #out.
 (() => {
   const OUT = { cases: [] };
@@ -46,11 +47,12 @@
   // widths where the Agent's bar shows whole in it, where its title (its tabs) shows, where its
   // sub-tabs (the terminals') show, where Maximize and Minimize show beside its ⋯, the widths where the
   // head is not the slot's width, and anything in the head cut off
-  const slotSweep = (slotSel, from, to) => {
+  const slotSweep = async (slotSel, from, to) => {
     const slot = $1(slotSel), head = slot.querySelector(':scope > .pane-head'), barAt = [], titleAt = [], subAt = [], actsAt = [], off = [], cut = [];
     for (let w = from; w <= to; w++) {
       slot.style.width = w + 'px';
       slot.style.minWidth = '0';
+      await told(head);
       const b = bar(head), hw = head.getBoundingClientRect().width;
       if (b.chats && b.new) barAt.push(w);
       if (b.title) titleAt.push(w);
@@ -60,6 +62,7 @@
       for (const c of NARROWGUARD.cut(head)) cut.push(`${w}: ${c}`);
     }
     slot.style.width = slot.style.minWidth = '';
+    await told(head);
     return { bar: spans(barAt), title: spans(titleAt), sub: spans(subAt), acts: spans(actsAt), off: off.slice(0, 3), cut: cut.length > 4 ? [...cut.slice(0, 4), `and ${cut.length - 4} more`] : cut };
   };
   // told waits on the frame that tells el's new size: an observer made after the head's own is told
@@ -117,9 +120,8 @@
   const working = async on => {
     window.AR_WORKING = on;
     await CB.dash.refresh();
-    await until(() => !!afHead().querySelector('.af-stop:not(.mo-ghost)') === on, 5000, `the session ${on ? 'working' : 'waiting'}`);
+    await until(() => !!afHead().querySelector('.af-stop:not(:disabled)') === on, 5000, `the session ${on ? 'working' : 'waiting'}`);
     for (const an of document.getAnimations()) if (an.effect.getComputedTiming().endTime !== Infinity) an.finish();
-    await until(() => !afHead().querySelector('.af-stop.mo-ghost'), 3000, 'Stop gone');
   };
   // sweep sets the Agent's pane to each width from 160 to 400 and lists what headFit finds there
   const sweep = async () => {
@@ -154,9 +156,12 @@
         const disabled = row.getAttribute('aria-disabled') === 'true';
         calls.length = 0;
         row.click();
+        // a disabled row takes no click: the menu stays until closed
+        const kept = disabled && shown($1('#menu'));
+        if (kept) CB.menu.close();
         await until(() => !shown($1('#menu')), 3000, 'the menu closed');
-        const did = b.dataset.af === 'feed' || b.dataset.af === 'chats' ? `mode ${CB.agentFeed.mode()}` : calls.join(', ');
-        out.push(`${name}: ${disabled ? 'disabled' : 'enabled'} ${disabled === b.disabled ? 'as' : 'unlike'} the control, ${did}`);
+        const did = [b.dataset.af === 'feed' || b.dataset.af === 'chats' ? `mode ${CB.agentFeed.mode()}` : calls.join(', '), kept ? 'the menu kept' : ''].filter(Boolean).join(', ');
+        out.push(`${name}: ${disabled ? `disabled (${(row.querySelector('.cb-mdesc') || {}).textContent})` : 'enabled'} ${disabled === b.disabled ? 'as' : 'unlike'} the control${did ? `, ${did}` : ''}`);
       }
     } finally { Object.assign(CB.crew, was); }
     return out;
@@ -183,7 +188,7 @@
           check('at the page\'s width the feed\'s prompts of yours start beside their "You", no word broken', await youFit(), { bad: [], beside: [true, true] });
         });
         await part(async () => {
-          check('at the page\'s width the session head shows whole, nothing cut', cutsOf(), [[], ['Feed', 'Chats', 'Open terminal']]);
+          check('at the page\'s width the session head shows whole, nothing cut', cutsOf(), [[], ['Feed', 'Chats', 'Open terminal', 'Not running']]);
           check('the session head (waiting) across pane widths 160–400: within its box, nothing scrolled, each control whole or cut at a word down to its icon, named whole', await sweep(), []);
           await working(true);
           check('the session head (working, Stop) across pane widths 160–400: within its box, nothing scrolled, each control whole or cut at a word down to its icon, named whole', await sweep(), []);
@@ -193,24 +198,24 @@
           // w126d: a pane head's widths are its slot's: the head's own padding (14px) is not taken off
           // them (the bar went under a 214px slot, at 352–365px windows; in the right slot under 284)
           check('the bottom slot with the Agent, at widths 100–400: its bar shows from 200px, its title under 200 down to 150 and from 320, Maximize and Minimize from 110, nothing cut',
-            slotSweep('#bpanel', 100, 400), { bar: ['200–400'], title: ['150–199', '320–400'], sub: [], acts: ['110–400'], off: [], cut: [] });
+            await slotSweep('#bpanel', 100, 400), { bar: ['200–400'], title: ['150–199', '320–400'], sub: [], acts: ['110–400'], off: [], cut: [] });
           CB.panes.show('terminal', 'api');
           await until(() => CB.panes.active('bottom') === 'terminal', 3000, 'the Terminals shown');
           await settle();
           check('the bottom slot with the Terminals, at widths 100–400: its title from 150, the terminals\' tabs from 320, Maximize and Minimize from 110, nothing cut',
-            slotSweep('#bpanel', 100, 400), { bar: [], title: ['150–400'], sub: ['320–400'], acts: ['110–400'], off: [], cut: [] });
+            await slotSweep('#bpanel', 100, 400), { bar: [], title: ['150–400'], sub: ['320–400'], acts: ['110–400'], off: [], cut: [] });
           CB.dock.move('agent', 'right');
           CB.panes.show('agent', 'api');
           await until(() => CB.panes.active('right') === 'agent' && $1('#rpHead #rpAgentBar'), 3000, 'the Agent in the right slot');
           await settle();
           check('the right slot with the Agent, at widths 240–400: its bar shows from 270px, its title throughout, nothing cut',
-            slotSweep('#rpanel', 240, 400), { bar: ['270–400'], title: ['240–400'], sub: [], acts: ['240–400'], off: [], cut: [] });
+            await slotSweep('#rpanel', 240, 400), { bar: ['270–400'], title: ['240–400'], sub: [], acts: ['240–400'], off: [], cut: [] });
           CB.dock.move('agent', 'left');
           CB.panes.show('agent', 'api');
           await until(() => CB.panes.active('left') === 'agent' && $1('#lpHead #rpAgentBar') && $1('#sidebar.left-docked'), 3000, 'the Agent in the left slot');
           await settle();
           check('the left slot with the Agent, at widths 100–400: its bar shows from 200px, its title under 200 down to 150 and from 320, nothing cut',
-            slotSweep('#sidebar', 100, 400), { bar: ['200–400'], title: ['150–199', '320–400'], sub: [], acts: ['110–400'], off: [], cut: [] });
+            await slotSweep('#sidebar', 100, 400), { bar: ['200–400'], title: ['150–199', '320–400'], sub: [], acts: ['110–400'], off: [], cut: [] });
           CB.dock.reset();
           CB.panes.show('agent', 'api');
           await until(() => CB.panes.active('bottom') === 'agent' && $1('#bpHead #rpAgentBar'), 3000, 'the Agent back in the bottom slot');
@@ -244,7 +249,7 @@
           check(`at ${W}: with the Agent under 200px its bar goes, the head's controls whole`, [bar().chats, bar().new, NARROWGUARD.cut($1('#bpanel'))], [false, false, []]);
           const at = OV.P.a12, kept = R - $1('#sidebar').offsetWidth;
           check(`at ${W}: beside the kept sidebar (${kept}px) the session head (waiting) drops for room only what its slot head's ⋯ offers, each item doing what the control does`,
-            await overflow(), W === 412 ? [] : [`Open terminal: enabled as the control, terminal ${at}`]);
+            await overflow(), W === 412 ? [`Open terminal: enabled as the control, terminal ${at}`] : [`Open terminal: enabled as the control, terminal ${at}`, 'Not running: disabled (The agent isn\'t working: nothing to stop) as the control, the menu kept']);
           check(`at ${W}: beside the kept sidebar (${kept}px) the feed's prompts of yours wrap at words, a word broken only when wider than its line`, (await youFit()).bad, []);
           if (W === 380) {
             // a control disabled as it drops (its tabs are, with no session): its item is disabled, with its reason
@@ -277,8 +282,44 @@
           }
           check(`at ${W}: docked short beside the kept sidebar (${kept}px), a press at the middle of the chat's composer or of its text, empty or a word written, gives the text the focus, never Send`, pressed, []);
           check(`at ${W}: the word is still in the composer, nothing sent`, [ta.value, CALLS.slice(asked).filter(c => /^POST /.test(c))], ['Hi', []]);
+          // w127l: focused there, the pickers' row (a line each at 100px) made the composer taller than
+          // the pane under its session head, Send past the pane's foot (o-home's walk at 412: past the
+          // window): the composer, Send whole in it, stays in the pane, focused and not
+          const inside = (r, b) => r.left >= b.left - 0.5 && r.right <= b.right + 0.5 && r.top >= b.top - 0.5 && r.bottom <= b.bottom + 0.5;
+          // three times over at the one size: the fit follows the focus itself, not only a size change
+          const foot = [];
+          for (const focused of [true, false, true, false, true, false]) {
+            if (focused) ta.focus(); else ta.blur();
+            await settle();
+            const p = $1('#rpAgent'), pr = p.getBoundingClientRect(), box = p.querySelector('.ag-box').getBoundingClientRect(), send = p.querySelector('.ag-send');
+            const win = { left: 0, top: 0, right: innerWidth, bottom: innerHeight }, sr = send.getBoundingClientRect();
+            foot.push([focused, send.checkVisibility() && sr.width > 0, inside(sr, box), inside(box, pr), inside(sr, win)]);
+          }
+          check(`at ${W}: docked short beside the kept sidebar (${kept}px), focused and not (three times), the composer lies in the pane and Send whole in it, inside the window`, foot, [true, false, true, false, true, false].map(f => [f, true, true, true, true]));
+          // w127l: as o-home's walk had it on review-proj-21: a file open in the editor, its line over the
+          // text (21px more), focused. The composer reached 920px of #app (overflow hidden) in its 900, Send to
+          // 909, cut: the composer stays in the pane, Send whole inside the window, #app no taller
           ta.value = '';
           ta.dispatchEvent(new Event('input', { bubbles: true }));
+          const README = OV.P.a12 + '/api/README.md', served = window.fetch;
+          window.fetch = (url, opts) => { const u = new URL(String(url), location.href); return u.pathname === '/api/file' && u.searchParams.get('path') === README
+            ? Promise.resolve(new Response(JSON.stringify({ path: README, content: '# api\n\nThe uploads.\n', writable: true, size: 22, mtime: new Date().toISOString() }), { headers: { 'Content-Type': 'application/json' } })) : served(url, opts); };
+          // the page is a file: URL under <base>, whose history refuses the app's #p= link of an open file
+          // (a SecurityError a served page never sees): dropped while the file is open, as roundsstub.js does
+          const hist = ['pushState', 'replaceState'].map(k => [k, history[k]]);
+          for (const [k, real] of hist) history[k] = (...a) => { try { real.apply(history, a); } catch (err) { if (err.name !== 'SecurityError') throw err; } };
+          await CB.groups.open(README, { focus: false });
+          await until(() => shown($1('#rpAgent .ag-ctx')), 3000, 'the file the editor shows over the text');
+          ta.focus();
+          await settle();
+          {
+            const p = $1('#rpAgent'), pr = p.getBoundingClientRect(), box = p.querySelector('.ag-box').getBoundingClientRect(), sr = p.querySelector('.ag-send').getBoundingClientRect(), app = $1('#app');
+            check(`at ${W}: beside the kept sidebar (${kept}px), the editor's file over the text, focused: the composer in the pane, Send whole inside the window, #app no taller than the window`,
+              [seen().sidebar, inside(box, pr), inside(sr, { left: 0, top: 0, right: innerWidth, bottom: innerHeight }), app.scrollHeight <= app.clientHeight], [true, true, true, true]);
+          }
+          ta.blur();
+          window.fetch = served;
+          for (const [k, real] of hist) history[k] = real;
           CB.agentFeed.setMode('feed');
           await away();
           check(`at ${W}: back on a workspace left with the sidebar kept beside the Agent: kept as it was left`, [seen().folded, seen().sidebar, keptOf('ws:/home/me/ws/ACME-12')], [[], true, 'left']);
@@ -307,10 +348,10 @@
             await CB.ws.open(OV.P.a14);
             await until(() => S.pid === 'acme-14', 5000, 'ACME-14 open');
             CB.panes.show('agent', 'api');
-            await until(() => CB.panes.active('bottom') === 'agent' && !shown(afHead()), 5000, 'ACME-14\'s Agent shown, no session head');
+            await until(() => CB.panes.active('bottom') === 'agent' && afHead().querySelector('.af-tab[data-af="feed"]').disabled, 5000, 'ACME-14\'s Agent shown, its session head with no session');
             await settle();
             await CB.ws.open(OV.P.a12);
-            await until(() => S.pid === 'acme-12' && shown(afHead()), 5000, 'back on ACME-12, its session head drawn');
+            await until(() => S.pid === 'acme-12' && shown(afHead()) && !afHead().querySelector('.af-tab[data-af="feed"]').disabled, 5000, 'back on ACME-12, its session head drawn');
             await settle();
             heads.push(cutsOf()[0].join(' '));
           }

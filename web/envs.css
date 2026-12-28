@@ -103,6 +103,8 @@ a.envs-build:hover .envs-age { color: var(--link); text-decoration: underline; }
 .envs-qwho { width: 170px; color: var(--g-ff); white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
 .envs-qwhat { flex: 1; min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
 .envs-wacts { display: flex; gap: 6px; }
+.envs-wacts .btn:disabled, .envs-dhead .btn-ghost:disabled { opacity: .45; cursor: default; }
+.envs-dhead .btn-ghost:disabled:hover { background: none; }
 .envs-card { background: var(--g-20); border: 1px solid var(--g-2c); border-radius: 8px; padding: 12px 14px; line-height: 1.5; }
 .envs-card .envs-sec { margin-bottom: 4px; }
 .envs-you { color: var(--text-strong); }

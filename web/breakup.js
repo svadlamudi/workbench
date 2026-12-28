@@ -341,7 +341,7 @@
       const rows = L.rowsHTML(i, files) || `<div class="bk-empty">${i < 0 ? 'Every file is in a group.' : 'Drop files here, or select some and pick this group in Move to.'}</div>`;
       if (i < 0) {
         return `<div class="bk-bucket bk-left" role="listitem" data-to="-1"><div class="bk-head"><span class="bk-btitle">Not in a group</span>${lines}` +
-          (files.length ? `<button type="button" class="tbtn bk-mini" data-act="selbucket" title="Select every file here">Select all</button>` : '') + `</div><div class="bk-files" role="tree" aria-multiselectable="true" aria-label="Not in a group">${rows}</div></div>`;
+          `<button type="button" class="tbtn bk-mini" data-act="selbucket" title="${files.length ? 'Select every file here' : 'Every file is in a group'}"${files.length ? '' : ' disabled'}>Select all</button></div><div class="bk-files" role="tree" aria-multiselectable="true" aria-label="Not in a group">${rows}</div></div>`;
       }
       const p = plan.pieces[i], need = U.blocker(plan), bad = need.at === i ? need.field : '', bases = pv.repos.map(r => `<span class="bk-on" title="${h(r.repo)}'s branch starts on ${h(r.base)}">${h(r.repo)} ← ${h(r.base)}</span>`).join('');
       return `<div class="bk-bucket${bad === 'files' ? ' bk-need' : ''}" role="listitem" data-to="${i}"><div class="bk-head"><span class="bk-id">${h(pv.id)}</span>` +
@@ -350,7 +350,7 @@
         `<button type="button" class="icon-btn" data-act="down" title="Later"${i === plan.pieces.length - 1 ? ' disabled' : ''}>${ICON.down}</button>` +
         `<button type="button" class="icon-btn" data-act="remove" title="Remove the group; its files go back to Not in a group">${ICON.close}</button></span></div>` +
         `<div class="bk-meta">${branchHTML(pv)}${bases}${lines}` +
-        `<button type="button" class="tbtn bk-mini" data-act="selbucket" title="Select every file of the group"${files.length ? '' : ' disabled'}>Select all</button></div>` +
+        `<button type="button" class="tbtn bk-mini" data-act="selbucket" title="${files.length ? 'Select every file of the group' : 'No files in this group'}"${files.length ? '' : ' disabled'}>Select all</button></div>` +
         (p.why ? `<div class="bk-why">${h(p.why)}</div>` : '') + `<div class="bk-files" role="tree" aria-multiselectable="true" aria-label="${h(pv.id)}">${rows}</div></div>`;
     }
 
@@ -364,7 +364,10 @@
       to.disabled = !n || !!busy;
       $('[data-act="newpiece"]', m).textContent = n ? 'New group from selected' : 'New group';
       $('[data-act="newpiece"]', m).disabled = !!busy || plan.pieces.length >= U.MAX_PIECES;
-      $('[data-act="clearsel"]', m).classList.toggle('hidden', !n);
+      // Clear selection stands, off with nothing selected (w127d)
+      const clear = $('[data-act="clearsel"]', m);
+      clear.disabled = !n;
+      clear.title = n ? '' : 'Nothing selected';
     }
 
     function drawFoot() {
@@ -426,6 +429,7 @@
       if (busy || m.dataset.job) return;
       if (L.click(e)) return;
       const b = e.target.closest('[data-act]'), bucket = e.target.closest('.bk-bucket'), i = bucket ? Number(bucket.dataset.to) : -1;
+      if (b && b.disabled) return;
       if (b) {
         const act = b.dataset.act;
         if (act === 'propose') propose();
@@ -635,7 +639,11 @@
       const clock = p.state === 'running' ? paneutil.jobClock(Date.now() - p.t0) : '';
       $('.bk-prog-time', el).textContent = clock;
       $('.bk-usual', el).hidden = !clock;
-      $('.bk-prog-stop', el).classList.toggle('hidden', p.state !== 'running');
+      // Stop stands once Claude was asked, reading "Not running" when it is not (w127d)
+      const stopBtn = $('.bk-prog-stop', el), running = p.state === 'running';
+      stopBtn.disabled = !running;
+      stopBtn.textContent = running ? 'Stop' : 'Not running';
+      stopBtn.title = running ? 'Stop Claude: the groups stay as they are' : 'Claude is not suggesting groups now';
       const toggle = $('.bk-prog-toggle', el), body = $('.bk-prog-body', el);
       toggle.setAttribute('aria-expanded', String(p.open));
       toggle.title = p.open ? 'Hide the steps' : 'Show the steps';
@@ -825,6 +833,9 @@
     // takes says whether it takes the workspace at path (a stack's ticket space, for the Stacks tab and
     // the stack chip's menu)
     takes,
+    // whyAt says why it does not take the workspace at path, '' when it does (a stack's ticket space,
+    // for the Stacks tab's Break up changes, standing off with it)
+    whyAt: whyNot,
     // whyNot says why it does not take the current workspace, '' when it does (the palette's greyed row)
     whyNot: () => { const w = CB.ws && CB.ws.active(); return !w || !w.path ? 'Open a workspace first' : w.stack ? U.whyNot(w.path, spaces(), true) : whyNot(w.path); },
     open: (ws, o) => open(ws || here(), o || {}),

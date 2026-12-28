@@ -594,7 +594,9 @@ if (typeof window !== 'undefined' && window.CB) (() => {
     function chipEl(it) {
       const img = `<img src="${esc(it.thumb)}" alt="">`, t = document.createElement('template');
       t.innerHTML = `<span class="attach-chip${it.state === 'busy' ? ' busy' : ''}" title="${esc(u.chipTip(it))}">` +
-        (it.state === 'busy' ? `${img}<span class="ld-spin"></span>` : `<button type="button" class="attach-open" data-attach-open="${it.id}" aria-label="Show ${esc(it.name)} full size">${img}</button>`) +
+        // uploading, the thumbnail stays a button, disabled, saying so (w127c)
+        (it.state === 'busy' ? `<button type="button" class="attach-open" data-attach-open="${it.id}" disabled title="Uploading…" aria-label="Show ${esc(it.name)} full size">${img}</button><span class="ld-spin"></span>`
+          : `<button type="button" class="attach-open" data-attach-open="${it.id}" aria-label="Show ${esc(it.name)} full size">${img}</button>`) +
         `<button type="button" class="attach-x" data-attach-x="${it.id}" title="Remove the image" aria-label="Remove the image">${X}</button></span>`;
       const c = t.content.firstElementChild;
       c.dataset.id = it.id;
@@ -620,7 +622,7 @@ if (typeof window !== 'undefined' && window.CB) (() => {
       if (M) M.list(el, () => el.replaceChildren(...nodes), keyOf, { box: el }); else el.replaceChildren(...nodes);
     }
     el.addEventListener('click', e => {
-      const open = e.target.closest('[data-attach-open]'), shownIt = open && list.items().find(it => String(it.id) === open.dataset.attachOpen);
+      const open = e.target.closest('[data-attach-open]:not(:disabled)'), shownIt = open && list.items().find(it => String(it.id) === open.dataset.attachOpen);
       if (shownIt) { e.preventDefault(); lightbox(shownIt.url || shownIt.thumb, u.chipTip(shownIt), open); return; }
       const x = e.target.closest('[data-attach-x]');
       if (!x) return;

@@ -284,3 +284,24 @@ test('the re-check is the agent\'s turn, in words that count the answers', () =>
   assert.strictEqual(u.recheckLine(1), 'The agent is re-checking 1 answer…');
   assert.strictEqual(u.recheckLine(0), 'The agent is re-checking the answers…');
 });
+
+// w127a: Covers, the Submit dialog's right pane, lists a PR's drafts by file as GitHub orders a
+// review's comments, each with its first words, a kind's prefix left out as its kind stands beside them
+test('Covers lists the drafts by file, the new side first, each by its first words', () => {
+  const c = (id, file, start, body, side = 'new') => ({ id, file, start, side, body });
+  const files = u.coverFiles([c('b', 'edge-412/internal/lease.go', 240, 'x'), c('a', 'edge-412/internal/lease.go', 212, 'x', 'old'), c('r', 'edge-412/README.md', 3, 'x'), c('z', 'edge-412/internal/lease.go', 9, 'x')]);
+  assert.deepStrictEqual(files.map(f => [f.path, f.dir, f.name, f.drafts.map(x => x.id)]),
+    [['README.md', '', 'README.md', ['r']], ['internal/lease.go', 'internal', 'lease.go', ['z', 'b', 'a']]]);
+  const words = [
+    ['Blocking: the retry loop never backs off.\nMore.', 'The retry loop never backs off.'],
+    ['nit: a table-driven test.', 'A table-driven test.'],
+    ['Q: who can unblock?', 'Who can unblock?'],
+    ['  point:  return the error', 'Return the error'],
+    ['Log the job id.', 'Log the job id.'],
+    ['', ''],
+  ];
+  for (const [body, want] of words) assert.strictEqual(u.coverWords({ body }), want, body);
+  assert.strictEqual(u.coversCount(7, 7, 5), '7 comments in 5 files');
+  assert.strictEqual(u.coversCount(1, 1, 1), '1 comment in 1 file');
+  assert.strictEqual(u.coversCount(4, 8, 3), '4 of 8 drafts go · 3 files');
+});

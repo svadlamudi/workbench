@@ -38,7 +38,8 @@
   const key = (el, k) => el.dispatchEvent(new KeyboardEvent('keydown', { key: k, bubbles: true, cancelable: true }));
   const type = text => { const s = q('.rb-search-in'); s.value = text; s.dispatchEvent(new Event('input', { bubbles: true })); };
   const menuOf = id => { card(id).querySelector('[data-rb="menu"]').click(); return MENUS.pop(); };
-  const labels = items => items.map(i => (typeof i === 'string' ? i : i.hidden ? `(${i.label})` : i.label));
+  // a row hidden reads (label); one off, its why its second line, reads label (off) (w127e: never hidden by state)
+  const labels = items => items.map(i => (typeof i === 'string' ? i : i.hidden ? `(${i.label})` : i.disabled ? `${i.label} (off)` : i.label));
 
   try {
     // ---- the one answer state (G-02): before its first list answers, the review board draws nothing for
@@ -54,7 +55,7 @@
     await until(() => HELD.length === 1 && lanesBox());
     check('G-02: Review asked, under 300ms: nothing drawn yet', seen(), { sk: 0, still: [], own: 0 });
     await sleep(400);
-    check('G-02: at 400ms, three skeleton rows, and no Clean up count before the list', [seen(), !!q('.rb-cleanup') && q('.rb-cleanup').getClientRects().length], [{ sk: 3, still: [], own: 0 }, 0]);
+    check('G-02: at 400ms, three skeleton rows, and no Clean up count before the list: it keeps its place, off, Loading… (w127e)', [seen(), words(q('.rb-cleanup')), q('.rb-cleanup').disabled, q('.rb-cleanup').title], [{ sk: 3, still: [], own: 0 }, 'Loading…', true, 'Reading the review board…']);
     await sleep(2800);
     check('G-02: at 3.2s, "Still loading…" under them', seen(), { sk: 3, still: ['Still loading…'], own: 0 });
     HELD.shift().fail('boom');
@@ -107,19 +108,35 @@
       await WORDCUT.fill(q('#dash'), abc.querySelector('.bc-title'), 'Remind customers of overdue invoices by email before the statement closes for the month'), { wclip: true, mid: [], cut: true });
     check('a card: its summary, team and authors, a row per PR, its key and Open review workspace', [
       words(abc.querySelector('.bc-title')), words(abc.querySelector('.bc-meta')), [...abc.querySelectorAll('.rb-ref')].map(words),
-      [...abc.querySelectorAll('.rb-pr .dash-chip')].map(words), buttons(abc)], [
-      'Page the export', 'Team Red · alice', ['worker#9', 'api#175', 'web#12'], ['approved', 'requested', 'pushed since'], ['Open review workspace']]);
+      [...abc.querySelectorAll('.rb-pr .dash-chip')].map(words), buttons(abc), [...abc.querySelectorAll('.bc-marks .tbtn')].map(b => b.disabled)], [
+      'Page the export', 'Team Red · alice', ['worker#9', 'api#175', 'web#12'], ['approved', 'requested', 'pushed since'], ['Run reviewer', 'Open review workspace'], [true, false]]);
     // a merge is a moment (paneutil.when): the card's line says the moment, its chip the age
     check('a merged card says when it merged', [words(card('PROJ-200').querySelector('.rb-age')).replace(/^merged ((Sun|Mon|Tue|Wed|Thu|Fri|Sat) \d\d:\d\d|\d+h ago)$/, 'merged <when>'), words(card('PROJ-200').querySelector('.rb-merged'))], ['merged <when>', '1d']);
     check('the card a review space holds offers Run reviewer and Open', buttons(card('ABC-14')), ['Run reviewer', 'Open']);
+    {
+      // w127e: what a card's state rules out keeps its place, off, saying why; a click on it does nothing
+      const run = abc.querySelector('[data-rb="run"]'), runs = RUNS.length;
+      run.click();
+      check('w127e: a card with no review workspace keeps Run reviewer, off, saying why; a click runs nothing', [run.disabled, run.title, RUNS.length - runs], [true, 'No review workspace yet: open the review workspace first', 0]);
+      // offOf is a menu row as [label, its second line, its tooltip, whether it can run]
+      const offOf = (items, label) => { const i = items.find(x => x && x.label === label); return i ? [i.label, i.disabled ? i.desc : '', i.disabled ? i.title : '', typeof i.action === 'function'] : null; };
+      const m12 = menuOf('ABC-12'), m14 = menuOf('ABC-14'), m200 = menuOf('PROJ-200');
+      check('w127e: off menu rows say why on their second line and as their tooltip, and run nothing', [
+        offOf(m12, 'Run reviewer'), offOf(m12, 'Keep on Review board'), offOf(m12, m12.find(x => x && /^Return to /.test(x.label)).label), offOf(m14, 'Start review…'), offOf(m200, 'Start review…')], [
+        ['Run reviewer', 'No review workspace yet: open the review workspace first', 'No review workspace yet: open the review workspace first', false],
+        ['Keep on Review board', 'On the board for you already: no team chip brought it', 'On the board for you already: no team chip brought it', false],
+        ['Return to Re-review', 'Not moved by hand: it is in the lane GitHub puts it in', 'Not moved by hand: it is in the lane GitHub puts it in', false],
+        ['Start review…', 'Its review workspace exists: Open it', 'Its review workspace exists: Open it', false],
+        ['Start review…', 'Its PRs merged: nothing to review', 'Its PRs merged: nothing to review', false]]);
+    }
 
     // ---- the bar: the count, the search box, the team chips, CI and Drafts
     check('Review counts the PRs asking your review, the Reviews tab gone', [words(q('.bd-review-badge')), [...document.querySelectorAll('#dash .bd-tab')].map(e => e.dataset.view)],
       ['3', ['today', 'board', 'queue']]);
     check('the bar: the team chips counting what each brings, yours pressed; CI All, Card Ticket, Rows None; Drafts off', [
       qa('.rb-bar > .rb-chips .rb-chip').map(c => [words(c.querySelector('.bd-label')), words(c.querySelector('.rb-n')), c.getAttribute('aria-pressed')]),
-      qa('.rb-opt[aria-pressed="true"]').map(words), q('.rb-drafts').checked, words(q('.rb-shown'))],
-    [[['All', '8', 'false'], ['Team Red', '4', 'true'], ['Team Blue', '2', 'false'], ['No team', '2', 'false']], ['All', 'Ticket', 'None'], false, '']);
+      qa('.rb-opt[aria-pressed="true"]').map(words), q('.rb-drafts').checked, words(q('.rb-shown')), q('[data-rb="dismissed"]').disabled],
+    [[['All', '8', 'false'], ['Team Red', '4', 'true'], ['Team Blue', '2', 'false'], ['No team', '2', 'false']], ['All', 'Ticket', 'None'], false, 'No removed PRs', true]);
     key(q('.rb-lanes'), '/');
     check('/ on the board takes its search box', document.activeElement === q('.rb-search-in'), true);
     type('abc-12');
@@ -149,7 +166,7 @@
     items.find(i => i.label === 'Keep on Review board').action();
     check('Keep tracks its PRs', [Object.keys(store.get('reviews.tracked', {})), TOASTS.pop()], [['https://github.com/acme/web/pull/20'], 'Kept PROJ-124 on the review board']);
     q('.rb-chip[data-team="team-blue"]').click();
-    check('it stays once the chip is let go', [names().toreview, labels(menuOf('PROJ-124')).slice(-2)], [['PROJ-124', 'worker#7'], ['(Keep on Review board)', 'Remove from Review board']]);
+    check('it stays once the chip is let go', [names().toreview, labels(menuOf('PROJ-124')).slice(-2)], [['PROJ-124', 'worker#7'], ['Keep on Review board (off)', 'Remove from Review board']]);
     menuOf('PROJ-124').find(i => i.label === 'Remove from Review board').action();
     check('Remove untracks it, off the board', [names().toreview, store.get('reviews.tracked'), TOASTS.pop()], [['worker#7'], {}, 'Removed PROJ-124 from the review board']);
     q('.rb-chip[data-team="team-red"]').click();
@@ -196,7 +213,7 @@
 
     items = menuOf('https://github.com/acme/worker/pull/7');
     check('a card\'s menu: its space, Start Review…, Move to, each PR on GitHub, Copy link, Remove from review board', labels(items),
-      ['Open review workspace', 'Start review…', '(Run reviewer)', '-', 'Move to', '(Return to To review)', '-', 'Open worker#7 on GitHub', 'Copy link', '(Open Slack message)', '-', '(Keep on Review board)', 'Remove from Review board']);
+      ['Open review workspace', 'Start review…', 'Run reviewer (off)', '-', 'Move to', 'Return to To review (off)', '-', 'Open worker#7 on GitHub', 'Copy link', '(Open Slack message)', '-', 'Keep on Review board (off)', 'Remove from Review board']);
     items.find(i => i.label === 'Copy link').action();
     check('Copy link copies its link', COPIES, [['https://github.com/acme/worker/pull/7', 'the PR\'s link']]);
     items.find(i => i.label === 'Remove from Review board').action();
@@ -206,8 +223,8 @@
     q('[data-rb="dismissed"]').click();
     check('Show 1 removed PR brings it back, dimmed', [words(q('[data-rb="dismissed"]')), card('https://github.com/acme/worker/pull/7').classList.contains('rb-gone')], ['Hide 1 removed PR', true]);
     menuOf('https://github.com/acme/worker/pull/7').find(i => i.label === 'Restore to Review board').action();
-    check('Restore puts it back on the board', [store.get('reviews.dismissed'), card('https://github.com/acme/worker/pull/7').classList.contains('rb-gone'), q('[data-rb="dismissed"]'), TOASTS.pop()],
-      [{}, false, null, 'Restored worker#7 to the review board']);
+    check('Restore puts it back on the board; the removed link keeps its place, off (w127e)', [store.get('reviews.dismissed'), card('https://github.com/acme/worker/pull/7').classList.contains('rb-gone'), words(q('[data-rb="dismissed"]')), q('[data-rb="dismissed"]').disabled, TOASTS.pop()],
+      [{}, false, 'No removed PRs', true, 'Restored worker#7 to the review board']);
 
     q('[data-rb="refresh"]').click();
     await until(() => FRESH === 1);
@@ -622,7 +639,8 @@
     }
     const forceOf = i => qa('.rb-clean .cu-row')[i].querySelector('.cu-force');
     const picks = () => qa('.rb-clean .cu-pick').map(b => [b.checked, b.disabled]);
-    check('only the blocked row Force would clean up offers Force', qa('.rb-clean .cu-force').map(f => f.classList.contains('hidden')), [true, false]);
+    check('only the blocked row Force would clean up offers Force; the other keeps it, off, saying why (w127e)', qa('.rb-clean .cu-force').map(f => [f.classList.contains('off'), f.querySelector('.cu-forced').disabled, f.title]),
+      [[true, true, 'Nothing a force would change'], [false, false, 'Removes the worktrees even with changes left in them']]);
     forceOf(1).querySelector('span').click();
     check('ticking its Force checks the row, to clean up', [forceOf(1).querySelector('.cu-forced').checked, picks(), words(q('.rb-clean .btn.ok'))], [true, [[true, false], [true, false]], 'Clean up 2']);
     forceOf(1).querySelector('.cu-forced').click();
@@ -633,13 +651,32 @@
     MARKS.splice(MARKS.findIndex(m => m.path === P190), 1);
     CLEANUP.run[P30] = { ok: false, reason: 'cannot remove the worktree ~/code/spaces/pr-web-30/web: busy', killed: [], trees: ['web'], belongings: [] };
     q('.rb-clean .btn.ok').click();
+    const okNow = q('.rb-clean .btn.ok');
+    check('w127e: while it runs, Clean up keeps its place, off, its state as its label', [words(okNow), okNow.disabled, okNow.title], ['Cleaning up…', true, 'The clean up is running: each row says how it goes']);
     await until(() => qa('.rb-clean .cu-row[data-state="cleaned"]').length === 1 && qa('.rb-clean .cu-row[data-state="failed"]').length === 1 && words(cleanBtn()) === 'Clean up1');
     check('Clean up runs the checked ones, forcing the Force one, closes their tabs, toasts and reads the spaces again', [rowsNow().map(r => r.slice(2)),
       POSTS.filter(x => x.path === '/api/askspaces/cleanup').pop().body, CLOSED, TOASTS.pop(), words(q('.rb-clean .btn.cancel')), qa('.rb-clean .cu-forced').map(f => f.disabled)],
     [[['cleaned', true, 'Cleaned up; killed pr-190-sh; ended a review of 1 comment (1 draft)'], ['failed', true, 'cannot remove the worktree ~/code/spaces/pr-web-30/web: busy']],
       { paths: [P190, P30], force: [P30] }, [P190], 'Cleaned up pr-190; pr-web-30 not: cannot remove the worktree ~/code/spaces/pr-web-30/web: busy', 'Close', [true, true]]);
+    check('w127e: once it ran, Clean up stays, off, reading Cleaned up', [words(q('.rb-clean .btn.ok')), q('.rb-clean .btn.ok').disabled, q('.rb-clean .btn.ok').title], ['Cleaned up', true, 'The clean up ran: each row says how it went']);
+    q('.rb-clean .btn.ok').click();
+    await sleep(100);
+    check('w127e: a click on it runs nothing again', POSTS.filter(x => x.path === '/api/askspaces/cleanup' && !x.body.dryRun).length, 1);
     q('.rb-clean .btn.cancel').click();
     check('Close shuts the dialog', !!q('.rb-clean'), false);
+    {
+      // w127e: a dry run that gave no answer for a row: its Force keeps its place, off, saying why
+      const real = window.fetch;
+      window.fetch = async (url, opts = {}) => (String(url) === '/api/askspaces/cleanup' && JSON.parse(opts.body || '{}').dryRun
+        ? new Response('', { status: 200, headers: { 'Content-Type': 'application/x-ndjson' } }) : real(url, opts));
+      cleanBtn().click();
+      await until(() => !!q('.rb-clean') && qa('.rb-clean .cu-row[data-state="checking"]').length === 0);
+      check('w127e: a row the dry run gave no answer for: unchecked, its Force off, saying why', qa('.rb-clean .cu-row').map(r => [r.querySelector('.cu-pick').checked, r.querySelector('.cu-forced').disabled, r.querySelector('.cu-force').title]),
+        [[false, true, 'Not checked: nothing a force would change is known']]);
+      window.fetch = real;
+      q('.rb-clean .btn.cancel').click();
+      await until(() => !q('.rb-clean'));
+    }
 
     CB.dash.setBoardMode('implementation');
     check('Implementation hides the review board', q('#dashReviewBoard').classList.contains('hidden'), true);

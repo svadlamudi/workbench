@@ -24,7 +24,11 @@
   const tab = () => ($('.pp', pane) || { dataset: {} }).dataset.tab;
   const rows = () => [...pane.querySelectorAll('.pa-list .pp-pr')].map(r => [words($('.tp-id', r)), words($('.pp-ord', r)), $('.pa-g', r).dataset.st, words($('.tp-ev', r))]);
   const mrows = () => [...pane.querySelectorAll('.ps-row:not(.ps-step)')].map(r => [words($('.ps-ref', r)), words($('.ps-ci', r)), words($('.ps-chip', r))]);
-  const acts = () => [...pane.querySelectorAll('.ps-head .ps-acts button')].map(words);
+  // acts are the head's buttons that do something now, with Merge in order while it waits its turn
+  // (off with why); the five stand in every state, the rest off (w127d: standing below)
+  const RUN_OFF = ['Every PR is merged', 'A merge run is under way'];
+  const acts = () => [...pane.querySelectorAll('.ps-head .ps-acts button')].filter(b => !b.disabled || (b.dataset.ps === 'merge-start' && !RUN_OFF.includes(b.title))).map(words);
+  const standing = () => [...pane.querySelectorAll('.ps-head .ps-acts button')].map(b => [words(b), !b.disabled]);
   // off is why Merge in order is disabled (its title), '' while it can go
   const off = () => { const b = pane.querySelector('.ps-head .ps-acts [data-ps="merge-start"]'); return b && b.disabled ? b.title : ''; };
   const steps = () => [...pane.querySelectorAll('.ps-row.ps-step')].map(r => [words($('.ps-ref', r)), r.dataset.state]);
@@ -413,8 +417,10 @@
     check('the server run merges lib, then stops on api\'s CI failure', [posts('/api/tickets/merge'), posts('/run/merged'), words($('.ps-note.ps-bad', pane)), tab()],
       [[{ key: KEY, order: [URLS.lib, URLS.api, URLS.web], method: 'squash' }], ['acme/lib#4'], 'Stopped: CI failed on acme/api#12 (test). Try again merges from that PR on.', 'merge']);
     check('the rows say what the run did; merged is the chip\'s alone (Z6-23: never "merged … Merged")', [[...pane.querySelectorAll('.ps-row:not(.ps-step) .ps-title')].map(words), mrows()[0][2]], [['', 'CI failed on acme/api#12 (test)', 'queued'], 'Merged']);
-    check('stopped, Retry and Send to the agent sit beside the sentence; the Jira move and Clean up are the last steps of the list, greyed, Clean up not offered yet',
-      [acts(), steps(), !!$('[data-ps="clean"]', pane)], [['Try again', 'Send to the agent'], [['Jira', 'wait'], ['Clean up', 'wait']], false]);
+    check('stopped, Retry and Send to the agent sit beside the sentence; the Jira move and Clean up are the last steps of the list, greyed, Clean up off until every PR is merged',
+      [acts(), steps(), [$('[data-ps="clean"]', pane).disabled, $('[data-ps="clean"]', pane).title]], [['Try again', 'Send to the agent'], [['Jira', 'wait'], ['Clean up', 'wait']], [true, 'Clean up waits until every PR is merged']]);
+    check('stopped: the five stand, Merge and the run\'s control off (w127d)', standing(),
+      [['Ready for review', false], ['Merge 3 in order', false], ['Not running', false], ['Try again', true], ['Send to the agent', true]]);
     check('the primary turns to Merge again', PRIMARIES['merge-run'].label(item), 'Merge again');
     $('[data-ps="merge-send"]', pane).click();
     await until(() => posts('/api/tickets/merge/send').length === 1);
@@ -499,7 +505,8 @@
     refresh();
     await until(() => ($('.ps-head', pane) || { dataset: {} }).dataset.merge === 'done');
     check('all merged: the tab reads Merged, its head says so, no merge action is left and Clean up… is the step offered',
-      [words($('[data-pp-tab="merge"]', pane)), words($('.ps-head b', pane)), acts(), steps().map(x => x[1]).slice(-1), words($('[data-ps="clean"]', pane))], ['Merged', 'All 3 merged', [], ['next'], 'Clean up…']);
+      [words($('[data-pp-tab="merge"]', pane)), words($('.ps-head b', pane)), acts(), steps().map(x => x[1]).slice(-1), words($('[data-ps="clean"]', pane)), $('[data-ps="clean"]', pane).disabled], ['Merged', 'All 3 merged', [], ['next'], 'Clean up…', false]);
+    check('all merged: Merge in order stands as "Merged", off, saying so (w127d)', [standing()[1], $('[data-ps="merge-start"]', pane).title], [['Merged', false], 'Every PR is merged']);
 
     {
       // W117 C6: all merged, the Merged pills are the one green; the cycle and "3 of 3 PRs merged" are

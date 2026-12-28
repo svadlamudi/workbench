@@ -165,7 +165,9 @@
   function drawerHTML(r) {
     if (!r || !CB.env || !CB.env.cardHTML) return '';
     return `<div class="envs-dhead"><span class="envs-dtitle">${h(r.wsName)} · ${h(r.envTitle)}</span>` +
-      (r.workspace ? `<button class="btn-ghost" data-act="open-ws" title="Open ${h(r.wsName)} with its Sandbox pane">${icon('external')}Open workspace</button>` : '') +
+      // Open workspace stands; a ticket whose space is gone has it off, saying so (w127d)
+      (r.workspace ? `<button class="btn-ghost" data-act="open-ws" title="Open ${h(r.wsName)} with its Sandbox pane">${icon('external')}Open workspace</button>`
+        : `<button class="btn-ghost" data-act="open-ws" disabled title="Its workspace is gone">${icon('external')}Workspace gone</button>`) +
       `<button class="btn-ghost envs-close" data-act="close" title="Close the drawer">${icon('x', 16)}</button></div>` +
       `<div class="envs-dbody">${CB.env.cardHTML(r.card, 0, r.workspace)}</div>`;
   }
@@ -301,6 +303,7 @@
     if (open) { openWorkspace(open.dataset.open); return; }
     if (t.closest('a')) return;
     const act = t.closest('.envs-drawer [data-act]');
+    if (act && act.disabled) return;
     if (act) {
       const r = st.rows.find(x => x.id === st.sel);
       if (act.dataset.act === 'close') pick(st.sel);
@@ -408,7 +411,13 @@
 
   function waitHTML(item) {
     const d = data(), key = item.key, w = U.waiting(d, key), name = envName();
-    if (!w) return `<div class="envs-wait"><div class="envs-whead"><b>${h(key)} no longer waits for ${h(name)}</b></div></div>`;
+    // Leave the queue and Park stand once the wait is over, off, saying why (w127d)
+    if (!w) {
+      const why = `${key} is not waiting for ${name}`;
+      return `<div class="envs-wait"><div class="envs-whead"><b>${h(key)} no longer waits for ${h(name)}</b></div>` +
+        `<div class="envs-wacts"><button class="btn" data-w="leave" disabled title="${h(why)}">Not in the queue</button>` +
+        `<button class="btn" data-w="park" disabled title="${h(why)}">Park workspace</button></div></div>`;
+    }
     const rows = U.scopedQueue(d, key).map(r => `<div class="envs-qrow${r.me ? ' me' : ''}${r.holder ? ' holder' : ''}"${r.me ? '' : ` data-w="open" data-key="${h(r.key)}" title="Open ${h(r.key)}'s workspace"`}>` +
       `<b class="envs-qpos">${r.pos}</b><span class="envs-qwho">${h(r.who)}</span><span class="envs-qwhat">${h(r.what)}</span><span class="envs-dim">${h(r.when)}</span>` +
       (r.holder && !r.me ? `<button class="btn" data-w="message" data-key="${h(r.key)}" title="Type a message to ${h(r.who)}, for example to finish or release ${h(name)}">Message ${h(r.who)}</button>` : '') + `</div>`).join('');
@@ -467,7 +476,7 @@
         host.classList.add('envs-waitpane');
         host.onclick = e => {
           const b = e.target.closest('[data-w]');
-          if (!b) return;
+          if (!b || b.disabled) return;
           if (b.dataset.w === 'message') { e.stopPropagation(); messageAgent(host, b.dataset.key); return; }
           if (b.dataset.w === 'open') { openWorkspaceOf(b.dataset.key); return; }
           if (!CB.queue) return;

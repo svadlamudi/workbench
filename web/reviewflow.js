@@ -17,7 +17,7 @@
   const REFETCH_WAIT = 5000;      // the server is fetching the list anew: read what it got
   const LOCAL_FOR = 180000;       // how long what you just posted stands in for the board's next read
   const R = reviewutil, RV = () => CB.reviews;
-  const KEPT = new Map(); // workspace -> the summaries typed in its Submit dialog, by PR url, kept over Cancel
+  const KEPT = new Map(); // workspace -> the summaries typed in its Submit dialog, by PR url, kept over Cancel (one cleared too: keptOf)
   const PUB = new Map(); // workspace -> {groups, choice, plans, planState, planErr, busy, previews: Set of urls, edit}
   const plural = (n, w) => `${n} ${w}${n === 1 ? '' : 's'}`;
   const spaceOf = path => (CB.changes && CB.changes.reviewSpace ? CB.changes.reviewSpace(path) : null);
@@ -392,7 +392,9 @@
 
   function frameHTML(card) {
     const it = requestItemOf(card), primary = CB.shell.primary.currentFor(it), busy = RQ.starting === card.id;
-    const bp = primary ? `<button class="bp" data-act="start" title="${escHtml(primary.consequence)}"${busy ? ' disabled' : ''}>${busy ? '<span class="ld-spin"></span>' : ''}${escHtml(primary.label)}</button>` : '';
+    // the primary keeps its slot, off with why, at a step with nothing to do (w127e)
+    const bp = primary ? `<button class="bp" data-act="start" title="${escHtml(primary.consequence)}"${busy ? ' disabled' : ''}>${busy ? '<span class="ld-spin"></span>' : ''}${escHtml(primary.label)}</button>`
+      : '<button class="bp" data-act="start" disabled title="Nothing to do at this step">Start review</button>';
     return `<div class="rf-frame" data-frame="${escHtml(it.path)}"><div class="rf-wshead"><div class="wh-line">${SU.avatarHTML({ ...it, askCount: 0 }, { sel: false })}`
       + `<span class="wh-id"><span class="wh-top"><span class="wh-key">${escHtml(it.key || it.name)}</span><span class="wh-kind">PR review</span><span class="wh-title" title="${escHtml(it.title)}">${escHtml(it.title)}</span></span>${SU.stepperHTML(it.stage)}</span>`
       + `<span class="wh-right">${SU.nextHTML(it.next)}${bp}</span></div>`
@@ -467,10 +469,11 @@
   // preview of exactly what posts; Submit to GitHub posts it, and a toast per PR says how it went.
 
 
-  // pubCounts are what Publish posts now: comments picked on the PRs going, and those PRs.
+  // pubCounts are what Publish posts: the comments picked on the PRs going, and those PRs, one that
+  // waits for its summary among them (Submit says so, w127a); body is what posts now.
   function pubCounts(p) {
-    const body = R.githubBody(p.groups, p.choice, p.plans);
-    return { comments: body.ids.length, prs: body.reviews.length, body };
+    const body = R.githubBody(p.groups, p.choice, p.plans), on = p.groups.filter(g => goes(p, g));
+    return { comments: on.reduce((n, g) => n + g.drafts.filter(c => p.choice.picked.has(c.id)).length, 0), prs: on.length, body };
   }
 
   async function openPublish(path) {
@@ -480,11 +483,9 @@
     try { st = await CB.reviews.load(path, { maxAge: 3000 }); } catch (err) { if (!st) { CB.notify.fail({ text: 'Cannot load the review: ' + err.message }); return false; } }
     const { groups, other } = R.githubGroups(st && st.comments, space.prs);
     if (!groups.length) { toast('This review space names no pull requests', 4000); return false; }
-    const p = { groups, other, choice: R.githubStart(groups), plans: new Map(), planState: 'reading', planErr: '', busy: false, previews: new Set(), pvAll: new Set(), edit: '' };
+    const p = { groups, other, choice: R.githubStart(groups), plans: new Map(), planState: 'reading', planErr: '', busy: false, previews: new Set(), pvAll: new Set(), sum: '', typed: new Set() };
     // a blocking draft going on a PR starts its verdict at Request changes
     for (const g of groups) if (g.drafts.some(c => p.choice.picked.has(c.id) && U.kindOf(c) === 'blocking')) p.choice.events.set(g.url, R.GH_REQUEST_CHANGES);
-    // the summaries typed before a Cancel are kept for this space
-    for (const [url, text] of KEPT.get(path) || []) if (groups.some(g => g.url === url) && String(text).trim()) p.choice.bodies.set(url, text);
     // the reviewer's suggested verdict and summary per PR (workbench review --verdicts) are where it starts
     for (const [url, v] of Object.entries((st && st.verdicts) || {})) {
       const g = groups.find(x => x.url.toLowerCase() === url.toLowerCase());
@@ -492,6 +493,9 @@
       if (v.event) p.choice.events.set(g.url, v.event);
       if (v.body) p.choice.bodies.set(g.url, v.body);
     }
+    // the summaries typed before a Cancel are kept for this space over the reviewer's: one cleared
+    // stays cleared (w127a), so the review posts with no summary
+    for (const [url, text] of KEPT.get(path) || []) if (groups.some(g => g.url === url)) { p.choice.bodies.set(url, String(text)); p.typed.add(url); }
     if (PUB.has(path) && pubModals.has(path)) { const d = pubModals.get(path); d.m.querySelector('.pb-page').focus({ preventScroll: true }); return true; }
     PUB.set(path, p);
     mountPublish(path);
@@ -516,11 +520,15 @@
   async function closePublish(path) {
     const p = PUB.get(path);
     if (!p || p.busy) return;
-    if (!p.job) KEPT.set(path, new Map([...p.choice.bodies].filter(([, b]) => String(b).trim())));
+    if (!p.job) KEPT.set(path, keptOf(p.choice.bodies, p.typed));
     PUB.delete(path);
     unmountPublish(path);
     refresh();
   }
+
+  // keptOf are the summaries a Submit dialog keeps for the next: those with words, and those typed in
+  // (typed), a summary cleared among them, but for the PRs gone (gone).
+  const keptOf = (bodies, typed, gone = () => false) => new Map([...bodies].filter(([url, b]) => !gone(url) && (String(b).trim() || (typed && typed.has(url)))));
 
   // whyNotSubmit says what keeps Submit review off before the dialog opens: outdated drafts still in,
   // no draft going. With the dialog open it is whyNotPublish's.
@@ -531,7 +539,8 @@
     return commentsAt(path).some(c => c && c.status === 'draft' && !c.round && !c.out && !c.github) ? '' : 'Nothing to submit: no draft is in. Tick a draft to submit it';
   }
 
-  // whyNotPublish says what keeps Submit to GitHub off: outdated drafts still in, GitHub being read, nothing going.
+  // whyNotPublish says what keeps Submit to GitHub off: outdated drafts still in, GitHub being read, a
+  // request for changes without a summary (GitHub needs one, w127a), nothing going; each names its PRs.
   function whyNotPublish(path) {
     const p = PUB.get(path);
     if (!p) return 'Open Submit review first';
@@ -540,8 +549,19 @@
     if (p.job) return '';
     if (p.busy) return 'Posting to GitHub…';
     if (p.planState === 'reading') return 'Reading the pull requests on GitHub first';
+    const unsaid = p.groups.filter(g => goes(p, g) && p.choice.events.get(g.url) === R.GH_REQUEST_CHANGES && !String(p.choice.bodies.get(g.url) || '').trim()).map(g => U.prRef(g.url));
+    if (unsaid.length) return `Request changes needs a summary on GitHub: write one for ${unsaid.join(', ')}`;
     const moved = p.groups.filter(g => (p.plans.get(g.url) || {}).moved).map(g => U.prRef(g.url));
-    if (!pubCounts(p).prs) return moved.length ? `${moved.join(', ')} moved on GitHub: update to latest first` : 'Nothing goes: tick a PR, pick a verdict or write a summary';
+    const posts = pubCounts(p).body.reviews.length;
+    if (moved.length && !posts) return `${moved.join(', ')} moved on GitHub: update to latest first`;
+    const open = p.groups.filter(g => !refusedBy(p.plans.get(g.url)));
+    // every PR held back by GitHub: its words say why, naming the PR (most of them do already)
+    if (!posts && !open.length) {
+      if (p.groups.length > 1) return `Nothing to post: ${p.groups.map(g => U.prRef(g.url)).join(', ')} are held back: each one's note says why`;
+      const url = p.groups[0].url, err = String((p.plans.get(url) || {}).error || ''), [, , , owner, repo, , n] = url.split('/');
+      return `Nothing to post: ${err.includes(`${owner}/${repo}#${n}`) ? err : `${U.prRef(url)}: ${err}`}`;
+    }
+    if (!posts) return `Nothing to post on ${open.map(g => U.prRef(g.url)).join(', ')}: tick a draft, pick Approve or write a summary`;
     return '';
   }
 
@@ -561,7 +581,7 @@
     const job = r.json && r.json.job;
     if (job && CB.jobs) {
       CB.jobs.started(job);
-      POSTS.set(job.id, { path, bodies: new Map(p.choice.bodies) });
+      POSTS.set(job.id, { path, bodies: new Map(p.choice.bodies), typed: new Set(p.typed) });
       if (PUB.get(path) === p && pubModals.get(path) === d) {
         p.job = job.id;
         watchPost(d.m, job, () => closePublish(path), { dressed: d.handle, body: d.body });
@@ -581,7 +601,7 @@
   // (showPost). What a post changes (the PRs' rows, the review's drafts, the stage) follows its end
   // wherever it ended (postEnded).
   const POST_JOB = 'review.post';
-  const POSTS = new Map(); // job id -> {path, bodies}: the space a post of this tab is of, and the summaries it sent
+  const POSTS = new Map(); // job id -> {path, bodies, typed}: the space a post of this tab is of, and the summaries it sent
   const postBase = r => (/approv/i.test((r && r.text) || '') ? 'Approve on GitHub' : 'Submit to GitHub');
   // openPosted is a done approval's Open PRs: the space, its PRs pane where what comes next is
   function openPosted(r) {
@@ -633,7 +653,7 @@
       // refused, or nothing left to approve: the question stays, saying why
       out.className = 'rs-out warn';
       out.textContent = (r && r.said) || 'Nothing was posted';
-      if (r && r.gone) { yes.remove(); no.textContent = 'Close'; no.focus(); }
+      if (r && r.gone) { yes.disabled = true; yes.title = 'Nothing is left to approve'; no.textContent = 'Close'; no.focus(); }
     };
     // an approval cannot be taken back: the keyboard starts on Cancel, as the question did
     no.focus({ preventScroll: true });
@@ -658,7 +678,7 @@
     POSTS.delete(r.id);
     if (mine && path) {
       if (r.state === 'done') KEPT.delete(path);
-      else KEPT.set(path, new Map([...mine.bodies].filter(([url, b]) => String(b).trim() && !res.some(x => x.ok && x.url === url))));
+      else KEPT.set(path, keptOf(mine.bodies, mine.typed, url => res.some(x => x.ok && x.url === url)));
     }
     if (!path) return;
     if (RV() && RV().load) RV().load(path).catch(() => {});
@@ -670,49 +690,106 @@
     for (const r of list(e.detail && e.detail.ended)) if (r && r.kind === 'job' && r.job && r.job.name === POST_JOB) postEnded(r);
   });
 
-  const VERDICTS = [[R.GH_REQUEST_CHANGES, 'Request changes', 'bad'], [R.GH_COMMENT, 'Comment', ''], [R.GH_APPROVE, 'Approve', 'ok']];
+  // ---- The Submit dialog in two panes (w127a, the owner's mockup design/submit-review-2pane): on the
+  // left (348px) each PR with its tick, its count and its verdict (three buttons, one click each),
+  // then the summary, always a field, with the PRs' names to pick whose words it holds; on the right
+  // Covers, every draft by PR then file (line, kind, first words), which scrolls by itself and is one
+  // Tab stop, an outdated draft flagged on its own row with Show in Comments, and each PR's Preview
+  // opening there. Tab reads the left, the right, then the foot. Under 900px of window it is one
+  // column at L in this order, the body scrolling as one (reviewflow.css).
 
-  function publishHTML(path) {
-    const p = PUB.get(path);
-    const rows = p.groups.map(g => {
-      const plan = p.plans.get(g.url), own = !!(plan && plan.own), ev = p.choice.events.get(g.url) || R.GH_COMMENT;
-      const x = R.githubPRPlan(g, p.choice, plan || null), refused = refusedBy(plan), on = !refused && (g.drafts.length ? g.drafts.some(c => p.choice.picked.has(c.id)) : x.going);
-      const picked = g.drafts.filter(c => p.choice.picked.has(c.id)), tone = (VERDICTS.find(v => v[0] === ev) || [])[2] || '';
-      const opts = R.githubEvents(own).map(e => `<option value="${e.value}"${e.value === ev ? ' selected' : ''}${e.disabled ? ' disabled' : ''}${e.title ? ` title="${escHtml(e.title)}"` : ''}>${escHtml(e.label)}</option>`).join('');
-      const pv = p.previews.has(g.url) ? previewHTML(g, picked, plan, ev, p.choice.bodies.get(g.url), p.pvAll) : '';
-      const tickTip = !g.drafts.length ? 'No comments on it: pick Approve or write a summary to post a review' : on ? 'Goes: click to hold this PR back' : 'Held back: click to submit it';
-      return `<div class="pb-pr${on ? '' : ' off'}" data-url="${escHtml(g.url)}"><button class="pb-tick" data-act="tick" role="checkbox" aria-checked="${on}"${g.drafts.length && !refused ? '' : ' disabled'} title="${escHtml(refused ? x.why : tickTip)}">${on ? CB.icon('check', 12) : ''}</button>`
-        + `<a class="pb-ref" href="${escHtml(g.url)}" target="_blank" rel="noopener">${escHtml(U.prRef(g.url))}</a>`
-        + `<select class="pb-verdict ${tone}" aria-label="${escHtml(U.prRef(g.url))}'s verdict">${opts}</select>`
-        + `<span class="pb-kinds">${escHtml(picked.length ? U.kindText(picked) : g.drafts.length ? `not publishing · ${plural(g.drafts.length, 'draft')} held` : 'no drafts')}</span>`
-        + (x.why ? `<span class="pb-why" title="${escHtml(x.why)}">${escHtml(x.why)}</span>` : '')
-        + (plan && plan.moved ? `<button class="btn" data-act="catchup" title="Moves the PR's worktree to its new head; your drafts on changed lines show as outdated. Never automatic.">Update ${escHtml(U.prRef(g.url))} to latest</button>` : '')
-        + `<button class="pb-link pb-sumof" data-act="sumof" title="Write the words of ${escHtml(U.prRef(g.url))}'s review">${String(p.choice.bodies.get(g.url) || '').trim() ? 'Summary ✓' : 'Summary…'}</button>`
-        + `<button class="pb-link" data-act="preview" aria-expanded="${!!pv}">${pv ? 'Hide preview' : 'Preview'}</button></div>${pv}`;
+  const VERDICTS = [[R.GH_REQUEST_CHANGES, 'Request changes', 'bad'], [R.GH_COMMENT, 'Comment', ''], [R.GH_APPROVE, 'Approve', 'ok']];
+  const toneOf = ev => (VERDICTS.find(v => v[0] === ev) || [])[2] || '';
+  const bodyOf = (p, url) => String(p.choice.bodies.get(url) || '');
+  // staleOf are a PR's outdated drafts still in: Covers lists each on its own row, flagged
+  const staleOf = (path, g) => U.outdatedPicked(commentsAt(path)).filter(c => String(c.file || '').startsWith(g.dir + '/'));
+  // countOf is what a PR carries, on its row and over its drafts in Covers
+  function countOf(p, g, picked, { blocking = false } = {}) {
+    if ((refusedBy(p.plans.get(g.url)) || !picked.length) && g.drafts.length) return `${plural(g.drafts.length, 'draft')} held`;
+    if (!picked.length) return 'no drafts';
+    const n = blocking ? picked.filter(c => U.kindOf(c) === 'blocking').length : 0;
+    return plural(picked.length, 'comment') + (n ? ` · ${n} blocking` : '');
+  }
+
+  // prHTML is a PR's block on the left: its tick, its name and count, its verdict, and why it is held
+  // back or cannot go as it stands.
+  function prHTML(p, g) {
+    const plan = p.plans.get(g.url) || null, own = !!(plan && plan.own), ev = p.choice.events.get(g.url) || R.GH_COMMENT, ref = U.prRef(g.url);
+    const x = R.githubPRPlan(g, p.choice, plan), refused = refusedBy(plan), on = goes(p, g);
+    const picked = g.drafts.filter(c => p.choice.picked.has(c.id));
+    const tickTip = !g.drafts.length ? 'No comments on it: pick Approve or write a summary to post a review' : on ? 'Goes: click to hold this PR back' : 'Held back: click to submit it';
+    const seg = R.githubEvents(own).map(e => {
+      const at = e.value === ev;
+      return `<button type="button" role="radio" class="pb-verdict ${toneOf(e.value)}" data-act="verdict" data-url="${escHtml(g.url)}" data-ev="${e.value}" aria-checked="${at}"${at ? '' : ' tabindex="-1"'}${e.disabled ? ' disabled' : ''}${e.title ? ` title="${escHtml(e.title)}"` : ''}>${escHtml(e.label)}</button>`;
     }).join('');
-    const sumURL = summaryURL(p);
-    const sumG = p.groups.find(g => g.url === sumURL), sumText = String(p.choice.bodies.get(sumURL) || '');
-    const summary = p.edit
-      ? `<div class="pb-sum editing"><span>Summary on ${escHtml(U.prRef(sumG.url))}:</span> <textarea class="pb-body" aria-label="The review's words" rows="3" spellcheck="true" placeholder="The review's words (Markdown)">${escHtml(sumText)}</textarea><button class="btn" data-act="sumdone">Done</button></div>`
-      : `<div class="pb-sum"><span>Summary on ${escHtml(U.prRef(sumG.url))}:</span> <i>${sumText.trim() ? `“${escHtml(sumText.trim())}”` : 'none'}</i> <button class="btn" data-act="sumedit">Edit</button></div>`;
-    const stale = U.outdatedPicked(commentsAt(path)).length;
+    const note = refused ? (plan.moved ? 'Held back: it moved on GitHub' : `Held back: ${plan.error}`) : x.going && x.why ? x.why : '';
+    return `<div class="pb-pr p2-pr${on ? '' : ' off'}" data-url="${escHtml(g.url)}"><button class="pb-tick" data-act="tick" data-url="${escHtml(g.url)}" role="checkbox" aria-checked="${on}" aria-label="Submit ${escHtml(ref)}"${g.drafts.length && !refused ? '' : ' disabled'} title="${escHtml(refused ? x.why || plan.error : tickTip)}">${on ? CB.icon('check', 12) : ''}</button>`
+      + `<div class="p2-top"><a class="pb-ref" href="${escHtml(g.url)}" target="_blank" rel="noopener">${escHtml(ref)}</a><span class="pb-kinds wclip" title="${escHtml(picked.length ? U.kindText(picked) : '')}">${escHtml(countOf(p, g, picked, { blocking: true }))}</span></div>`
+      + `<div class="p2-seg" role="radiogroup" aria-label="${escHtml(ref)}'s verdict">${seg}</div>`
+      + (note ? `<span class="p2-note">${escHtml(note)}</span>` : '') + '</div>';
+  }
+
+  // sumHeadHTML is the summary's label: whose words the field holds, and with several PRs their names
+  // to pick another's, ✓ on those with words.
+  function sumHeadHTML(p, url) {
+    const one = p.groups.length === 1;
+    const tabs = one ? '' : `<span class="p2-tabs" role="tablist" aria-label="Whose summary">${p.groups.map(g => {
+      const at = g.url === url;
+      return `<button type="button" role="tab" data-act="sumof" data-url="${escHtml(g.url)}" aria-selected="${at}"${at ? '' : ' tabindex="-1"'} title="Write the words of ${escHtml(U.prRef(g.url))}'s review">${escHtml(U.prRef(g.url))}${bodyOf(p, g.url).trim() ? ' ✓' : ''}</button>`;
+    }).join('')}</span>`;
+    return `<span>Summary${one ? ` on ${escHtml(U.prRef(url))}` : ''}</span>${tabs}`;
+  }
+
+  function notesHTML(p) {
     const notes = [];
     if (p.planState === 'reading') notes.push('<div><span class="ld-spin"></span>Reading the pull requests\' diffs on GitHub…</div>');
     if (p.planErr) notes.push(`<div class="warn">Cannot read the pull requests on GitHub (${escHtml(p.planErr)}): GitHub checks each review as it goes</div>`);
-    if (stale) notes.push(`<div class="warn">${escHtml(plural(stale, 'outdated draft'))} held back: move or drop ${stale === 1 ? 'it' : 'them'} in Comments first</div>`);
     if (p.other.length) notes.push(`<div>${escHtml(plural(p.other.length, 'draft'))} on captures, documents or files of no PR stay here.</div>`);
     for (const o of list(p.outcomes)) notes.push(`<div class="${o.ok ? 'ok' : 'warn'}">${escHtml(o.text)}</div>`);
-    return `<div class="pb-prs">${rows}</div>${summary}<div class="pb-notes">${notes.join('')}</div>`;
+    return notes.join('');
   }
+
+  // coversHTML is the right pane: a block per PR, its name, title, count and Preview, held back with
+  // why and Update to latest when its head moved; its drafts by file, or its Preview when open.
+  function coversHTML(path, p) {
+    return p.groups.map(g => {
+      const plan = p.plans.get(g.url) || null, ref = U.prRef(g.url), refused = refusedBy(plan), on = goes(p, g), open = !refused && p.previews.has(g.url);
+      const picked = g.drafts.filter(c => p.choice.picked.has(c.id)), ev = p.choice.events.get(g.url) || R.GH_COMMENT;
+      const held = refused ? (plan.moved ? `Its head moved on GitHub since this space took it (${String(plan.head || '').slice(0, 7)}, now ${String(plan.moved).slice(0, 7)})` : plan.error) : '';
+      const head = `<div class="p2-gh"><a class="pb-ref" href="${escHtml(g.url)}" target="_blank" rel="noopener" tabindex="-1">${escHtml(ref)}</a><span class="p2-gt wclip" title="${escHtml(g.title)}">${escHtml(g.title)}</span>`
+        + `<span class="p2-gn">${escHtml(countOf(p, g, picked))}</span>`
+        + (refused ? '' : `<button class="pb-link" data-act="preview" data-url="${escHtml(g.url)}" aria-expanded="${open}">${open ? 'Hide preview' : 'Preview'}</button>`)
+        + (held ? `<div class="p2-held"><span>${escHtml(held)}</span>${plan.moved ? `<button class="btn" data-act="catchup" data-url="${escHtml(g.url)}" title="Moves the PR's worktree to its new head; your drafts on changed lines show as outdated. Never automatic.">Update ${escHtml(ref)} to latest</button>` : ''}</div>` : '') + '</div>';
+      const row = c => {
+        if (c.status === 'outdated') {
+          return `<div class="p2-row old" data-id="${escHtml(c.id)}" title="${escHtml(c.body)}"><span class="p2-ln">${c.start}</span><span class="p2-old"><span class="p2-flag">${CB.icon('alert', 12)}outdated</span>`
+            + `<span class="p2-w wclip">Its lines changed in a push: move or drop it first</span></span><button class="pb-link" data-act="showcm" data-id="${escHtml(c.id)}">Show in Comments</button></div>`;
+        }
+        const kind = U.kindOf(c);
+        return `<div class="p2-row${on && p.choice.picked.has(c.id) ? '' : ' off'}" data-id="${escHtml(c.id)}" title="${escHtml(c.body)}"><span class="p2-ln">${c.start}</span><span class="p2-k ${kind}">${kind}</span><span class="p2-w wclip">${escHtml(U.coverWords(c))}</span></div>`;
+      };
+      const body = open ? previewHTML(g, picked, plan, ev, bodyOf(p, g.url), p.pvAll)
+        : U.coverFiles([...g.drafts, ...staleOf(path, g)]).map(f => `<div class="p2-f">${f.dir ? `<span class="p2-fd wclip wclip-path">${escHtml(f.dir)}</span>` : ''}<b class="p2-fn">${escHtml((f.dir ? '/' : '') + f.name)}</b></div>${f.drafts.map(row).join('')}`).join('');
+      return `<section class="p2-g${on ? '' : ' off'}" data-url="${escHtml(g.url)}" aria-label="${escHtml(ref)}">${head}${body}</section>`;
+    }).join('');
+  }
+  function coversCount(path, p) {
+    const drafts = p.groups.flatMap(g => g.drafts), ids = new Set(p.groups.filter(g => goes(p, g)).flatMap(g => g.drafts.filter(c => p.choice.picked.has(c.id)).map(c => c.id)));
+    const all = drafts.length + p.groups.reduce((n, g) => n + staleOf(path, g).length, 0);
+    return U.coversCount(ids.size, all, new Set(drafts.filter(c => ids.has(c.id)).map(c => c.file)).size);
+  }
+  const PANES = '<div class="p2-left"><div class="wm-lbl"><span>Pull requests</span></div><div class="pb-prs"></div><div class="wm-lbl p2-sumhd"></div>'
+    + '<textarea class="pb-body" aria-label="The review\'s words" spellcheck="true" placeholder="The review\'s words (Markdown)"></textarea><div class="pb-notes"></div></div>'
+    + '<div class="p2-right"><div class="wm-lbl"><span>Covers</span><span class="wm-r p2-count"></span></div><div class="p2-cov" tabindex="0" role="group" aria-label="What this review covers"></div></div>';
   const pubSub = path => { const p = PUB.get(path), n = p ? pubCounts(p) : { comments: 0, prs: 0 }; return U.publishSub((RQ.answer && RQ.answer.login) || '', n.comments, n.prs); };
 
-  // summaryURL is the PR whose summary the page shows: the one being edited, else the PR you last
-  // looked at, else the first with a summary, else the first going, else the first.
   // refusedBy says GitHub cannot take a PR's review as it stands (its head moved, it cannot be read):
   // its row is held back whatever is ticked.
   const refusedBy = plan => !!(plan && (plan.moved || plan.error));
   const goes = (p, g) => { const plan = p.plans.get(g.url) || null, x = R.githubPRPlan(g, p.choice, plan); return !refusedBy(plan) && (g.drafts.length ? g.drafts.some(c => p.choice.picked.has(c.id)) : x.going); };
-  const summaryURL = p => p.edit || p.focus || (p.groups.find(g => String(p.choice.bodies.get(g.url) || '').trim()) || p.groups.find(g => goes(p, g)) || p.groups[0]).url;
+  // summaryURL is the PR whose summary the field holds: the one picked by its name or its verdict,
+  // else the first with a summary, else the first going, else the first.
+  const summaryURL = p => (p.groups.some(g => g.url === p.sum) && p.sum) || (p.groups.find(g => bodyOf(p, g.url).trim()) || p.groups.find(g => goes(p, g)) || p.groups[0]).url;
 
   // previewHTML is exactly what a PR's review posts: its verdict, its comments inline and its body,
   // the drafts outside its diff folded in, the body rendered as GitHub shows it (CB.pane.words, the
@@ -732,26 +809,48 @@
     if (!plan) return '<div class="pb-preview"><span class="ld-spin"></span>Reading the diff on GitHub…</div>';
     const pv = U.previewOf(picked, plan.folded, ev, String(body || '').trim());
     const label = (VERDICTS.find(v => v[0] === ev) || [, 'Comment'])[1];
-    return `<div class="pb-preview"><div class="pb-pv-h">${escHtml(label)} on ${escHtml(U.prRef(g.url))} · ${escHtml(plural(pv.inline.length, 'inline comment'))}${pv.folded ? ` · ${pv.folded} folded into the body` : ''}</div>`
+    return `<div class="pb-preview"><div class="pb-pv-h">${escHtml(label)} on ${escHtml(U.prRef(g.url))} · ${escHtml(plural(pv.inline.length, 'inline comment'))}${pv.folded ? ` · ${pv.folded} folded into the body` : ''}${pv.body ? '' : ' · no summary'}</div>`
       + pv.inline.map(c => `<div class="pb-pv-line" data-id="${escHtml(c.id)}"><span class="pb-pv-file">${escHtml(c.file)}</span>`
-        + `<div class="pb-pv-c${all.has(c.id) ? ' all' : ''}">${pvWords(c.body)}</div><button class="pb-link pb-pv-more" data-act="pvall" hidden>${all.has(c.id) ? 'Show less' : 'Show all'}</button></div>`).join('')
+        + `<div class="pb-pv-c${all.has(c.id) ? ' all' : ''}">${pvWords(c.body)}</div><button class="pb-link pb-pv-more" data-act="pvall" data-id="${escHtml(c.id)}" hidden>${all.has(c.id) ? 'Show less' : 'Show all'}</button></div>`).join('')
       + (pv.body ? `<div class="pb-pv-body">${pvWords(pv.body)}</div>` : '') + '</div>';
   }
 
-  // renderPublish draws the dialog's body again, and its footer: Submit to GitHub, off with the reason
-  // on the footer's left line (CB.modal), "Posting to GitHub…" while it posts. A verdict whose tint
-  // changed eases to it (CB.motion.tint); the dialog grows as a preview opens (CB.modal).
+  // keyOf names a control of the dialog across a redraw: its act, its PR and its draft or verdict.
+  const keyOf = el => (el && el.dataset && el.dataset.act ? [el.dataset.act, el.dataset.url || '', el.dataset.id || el.dataset.ev || ''] : null);
+  // refocus puts the focus back on the control a redraw replaced: a verdict's group on its verdict, the
+  // summary's names on the one picked, else the same control, else the page.
+  function refocus(host, had) {
+    const [act, url] = had, sel = `[data-act="${act}"][data-url="${CSS.escape(url)}"]`;
+    const el = act === 'verdict' ? host.querySelector(`${sel}[aria-checked="true"]`)
+      : act === 'sumof' ? host.querySelector('[data-act="sumof"][aria-selected="true"]')
+        : [...host.querySelectorAll('[data-act]')].find(x => JSON.stringify(keyOf(x)) === JSON.stringify(had));
+    (el || host).focus({ preventScroll: true });
+  }
+
+  // renderPublish draws the dialog's panes again, and its footer: Submit to GitHub, off with the reason
+  // on the footer's left line (CB.modal), "Posting to GitHub…" while it posts. The summary's field
+  // stays as it is (the words typed, the caret), and so does Covers' box, drawn again inside (its
+  // scroll kept). A verdict's three and the summary's names take the arrows as every radiogroup and
+  // tablist does (seg.js).
+  // A verdict whose tint changed eases to it (CB.motion.tint).
   function renderPublish(path) {
     const d = pubModals.get(path), p = PUB.get(path);
     if (!d || !p || p.job) return;
     const host = d.body;
-    const focused = document.activeElement && host.contains(document.activeElement) && document.activeElement.classList.contains('pb-body');
-    const at = document.activeElement && host.contains(document.activeElement) ? document.activeElement : null;
-    const keyOf = el => { const r = el.closest('.pb-pr'); return r ? [r.dataset.url, el.dataset.act || (el.matches('.pb-verdict') ? 'verdict' : '')] : null; }, had = at && keyOf(at);
-    const tints = new Map([...host.querySelectorAll('.pb-verdict')].map(v => { const cs = getComputedStyle(v); return [v.closest('.pb-pr').dataset.url, { backgroundColor: cs.backgroundColor, color: cs.color }]; }));
-    host.innerHTML = publishHTML(path);
+    if (!host.querySelector(':scope > .p2-left')) host.innerHTML = PANES;
+    const at = document.activeElement && host.contains(document.activeElement) ? document.activeElement : null, had = keyOf(at);
+    const tints = new Map([...host.querySelectorAll('[data-act="verdict"][aria-checked="true"]')].map(v => { const cs = getComputedStyle(v); return [v.dataset.url, { backgroundColor: cs.backgroundColor, color: cs.color }]; }));
+    const url = summaryURL(p), cov = host.querySelector('.p2-cov'), t = host.querySelector('.pb-body');
+    host.querySelector('.pb-prs').innerHTML = p.groups.map(g => prHTML(p, g)).join('');
+    host.querySelector('.p2-sumhd').innerHTML = sumHeadHTML(p, url);
+    if (t.dataset.url !== url || (document.activeElement !== t && t.value !== bodyOf(p, url))) { t.dataset.url = url; t.value = bodyOf(p, url); }
+    t.setAttribute('aria-label', `The words of ${U.prRef(url)}'s review`);
+    t.disabled = p.busy;
+    host.querySelector('.pb-notes').innerHTML = notesHTML(p);
+    host.querySelector('.p2-count').textContent = coversCount(path, p);
+    cov.innerHTML = coversHTML(path, p);
     clampPreview(host);
-    if (CB.motion && CB.motion.tint) for (const v of host.querySelectorAll('.pb-verdict')) { const was = tints.get(v.closest('.pb-pr').dataset.url); if (was) CB.motion.tint(v, was); }
+    if (CB.motion && CB.motion.tint) for (const v of host.querySelectorAll('[data-act="verdict"][aria-checked="true"]')) { const was = tints.get(v.dataset.url); if (was) CB.motion.tint(v, was); }
     const why = whyNotPublish(path);
     d.ok.textContent = p.busy ? 'Posting to GitHub…' : 'Submit to GitHub';
     const title = d.m.querySelector('h2'), n = pubCounts(p).comments;
@@ -759,8 +858,7 @@
     if (!p.busy && !(CB.busy && CB.busy.is && CB.busy.is(d.ok))) d.ok.disabled = !!why;
     d.cancel.disabled = p.busy;
     d.handle.refresh();
-    if (focused || p.edit) { const t = host.querySelector('.pb-body'); if (t) { t.focus(); t.setSelectionRange(t.value.length, t.value.length); } return; }
-    if (had) { const el = [...host.querySelectorAll('[data-act], .pb-verdict')].find(x => { const k = keyOf(x); return k && k[0] === had[0] && k[1] === had[1]; }); if (el) el.focus({ preventScroll: true }); else host.focus({ preventScroll: true }); }
+    if (at && !at.isConnected) { if (had) refocus(host, had); else host.focus({ preventScroll: true }); }
   }
 
   // mountPublish opens the dialog for a space being published; unmountPublish takes it away, the
@@ -770,7 +868,7 @@
     unmountPublish(path);
     const back = document.getElementById('modalBack'), opener = document.activeElement;
     const m = document.createElement('div');
-    m.className = 'modal pb-dialog';
+    m.className = 'modal pb-dialog pb-two';
     m.setAttribute('data-own-keys', '');
     m.innerHTML = '<div class="form"><h2>Submit your review to GitHub</h2><div class="pb-page" tabindex="-1"></div>'
       + '<div class="row-btns"><button class="btn cancel">Cancel</button><button class="btn primary ok">Submit to GitHub</button></div></div>';
@@ -778,12 +876,13 @@
     if (back) { back.classList.remove('hidden'); back.onclick = () => closePublish(path); }
     const d = { m, body: m.querySelector('.pb-page'), ok: m.querySelector('.ok'), cancel: m.querySelector('.cancel'), opener, handle: { refresh() {}, release() {} } };
     pubModals.set(path, d);
-    if (CB.modal) d.handle = CB.modal.adopt(m, { size: 'l', icon: 'pr', action: '.ok', sub: () => pubSub(path), reason: () => whyNotPublish(path), note: 'Posts to GitHub as you, not to an agent', close: () => closePublish(path) });
+    if (CB.modal) d.handle = CB.modal.adopt(m, { size: 'xl', icon: 'pr', action: '.ok', sub: () => pubSub(path), reason: () => whyNotPublish(path), note: 'Posts to GitHub as you, not to an agent', close: () => closePublish(path) });
     d.cancel.onclick = () => closePublish(path);
     d.ok.onclick = () => publish(path);
     m.addEventListener('keydown', e => { if (e.key === 'Escape') { e.preventDefault(); e.stopPropagation(); closePublish(path); } });
     wirePublish(d.body, path);
     renderPublish(path);
+    if (window.wordclip) wordclip.watch(d.body); // its counts, titles, paths and first words cut where a word ends (wordclip.js)
     d.body.focus({ preventScroll: true });
   }
   function unmountPublish(path) {
@@ -797,11 +896,19 @@
     if (d.opener && d.opener.isConnected && d.opener !== document.body) d.opener.focus({ preventScroll: true });
   }
 
+  // showInComments leaves the dialog for an outdated draft's row in the Comments pane, where Move,
+  // Rewrite and Drop are; the summaries typed wait for the next Submit, as on Cancel.
+  function showInComments(path, id) {
+    closePublish(path);
+    if (CB.panes) CB.panes.show('comments');
+    if (CB.commentsPane && CB.commentsPane.select) CB.commentsPane.select(id);
+  }
+
   function wirePublish(host, path) {
     host.onclick = e => {
       const p = PUB.get(path), a = e.target.closest('[data-act]');
-      if (!p || !a) return;
-      const row = a.closest('.pb-pr'), g = row && p.groups.find(x => x.url === row.dataset.url);
+      if (!p || !a || a.disabled) return;
+      const g = p.groups.find(x => x.url === a.dataset.url);
       switch (a.dataset.act) {
         case 'tick': {
           if (!g || !g.drafts.length) return;
@@ -809,24 +916,23 @@
           for (const c of g.drafts) if (on) p.choice.picked.delete(c.id); else if (!c.out) p.choice.picked.add(c.id);
           break;
         }
-        case 'preview': if (g) { p.focus = g.url; if (p.previews.has(g.url)) p.previews.delete(g.url); else p.previews.add(g.url); } break;
-        case 'sumof': if (g) { p.focus = g.url; p.edit = g.url; } break;
-        case 'pvall': { const id = a.closest('.pb-pv-line').dataset.id; if (p.pvAll.has(id)) p.pvAll.delete(id); else p.pvAll.add(id); break; }
-        case 'sumedit': p.edit = summaryURL(p); break;
+        case 'verdict': if (g) { p.sum = g.url; p.choice.events.set(g.url, a.dataset.ev); } break;
+        case 'sumof': if (g) p.sum = g.url; break;
+        case 'preview': if (g) { if (p.previews.has(g.url)) p.previews.delete(g.url); else p.previews.add(g.url); } break;
+        case 'pvall': { const id = a.dataset.id; if (p.pvAll.has(id)) p.pvAll.delete(id); else p.pvAll.add(id); break; }
         case 'catchup': if (g) catchUp(path, g.url); return;
-        case 'sumdone': p.edit = ''; break;
+        case 'showcm': showInComments(path, a.dataset.id); return;
         default: return;
       }
       renderPublish(path);
       refresh();
     };
-    host.onchange = e => {
-      const p = PUB.get(path), row = e.target.closest('.pb-pr');
-      if (p && row && e.target.matches('.pb-verdict')) { p.focus = row.dataset.url; p.choice.events.set(row.dataset.url, e.target.value); renderPublish(path); refresh(); }
-    };
     host.oninput = e => {
       const p = PUB.get(path);
-      if (p && e.target.matches('.pb-body') && p.edit) { p.choice.bodies.set(p.edit, e.target.value); const d = pubModals.get(path); if (d) { d.ok.disabled = !!whyNotPublish(path); d.handle.refresh(); } }
+      if (!p || !e.target.matches('.pb-body') || !e.target.dataset.url) return;
+      p.choice.bodies.set(e.target.dataset.url, e.target.value);
+      p.typed.add(e.target.dataset.url);
+      renderPublish(path);
     };
   }
 
@@ -1169,7 +1275,10 @@
     const row = r => `<div class="rf-pr"><a class="rf-ref" href="${escHtml(r.url)}" target="_blank" rel="noopener">${escHtml(r.ref)}</a><span class="rf-title">${escHtml(r.title)}</span>`
       + `${ciHTML(r)}<span class="rf-chip${r.gone || r.review === 'Approved' ? ' ok' : ''}">${escHtml(r.gone ? 'Merged or closed' : r.review)}</span></div>`;
     // the header holds Resume while paused and Clean up once all merged: the page repeats neither
-    const pause = gone || w.paused ? '' : '<button class="btn rf-start" data-act="pause" title="Stops watching for pushes and the clean up after merge">Pause watching</button>';
+    // Pause keeps its place, its state as its label while there is nothing to pause (w127e)
+    const pause = gone ? '<button class="btn rf-start" data-act="pause" disabled title="All its PRs merged or closed: nothing is watched">Not watching</button>'
+      : w.paused ? '<button class="btn rf-start" data-act="pause" disabled title="Watching is paused: Resume watching is in the header">Paused</button>'
+        : '<button class="btn rf-start" data-act="pause" title="Stops watching for pushes and the clean up after merge">Pause watching</button>';
     const waits = gone ? U.watchText(rows, author) : w.paused ? 'Watching is paused: pushes and merges are not read. Resume watching is in the header.' : U.watchText(rows, author);
     const blocked = block ? `<div class="ap-block"><span class="ap-x">${CB.icon('x', 12)}</span><span>Clean up did not go: ${escHtml(block.text)}</span></div>`
       + `<div class="ap-acts">${block.session ? `<button class="btn" data-act="inspect" data-session="${escHtml(block.session)}" title="Opens ${escHtml(block.session)} at the bottom so you can answer or stop it">Open ${escHtml(block.session)}</button>` : ''}`

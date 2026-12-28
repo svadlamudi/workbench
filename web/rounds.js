@@ -49,15 +49,16 @@
   const markOf = ws => (CB.ws && has(CB.ws, 'askSpace') ? CB.ws.askSpace(ws) : null);
   let replying = ''; // `${workspace}#${comment}` whose reply box is open
 
-  // offered says whether the strip offers the tab: beside the editor of a workspace whose review has
-  // rounds or comments; a review space's comments are drafts of GitHub reviews, which go in no round,
-  // so a review space offers it once it published some: its Re-review page (reviewflow.js).
+  // offered says whether the strip offers the tab: beside the editor of any workspace, as its empty
+  // pane has something to do (Open Comments: w127e, never hidden by state); a review space's comments
+  // are drafts of GitHub reviews, which go in no round, and its empty pane has nothing to do, so a
+  // review space offers it once it published some: its Re-review page (reviewflow.js).
   function offered() {
     const ws = here();
     if (!ws || !CB.rp || CB.rp.place() !== 'editor') return false;
     const mark = CB.ws && has(CB.ws, 'askSpace') ? CB.ws.askSpace(ws) : null;
     if (mark && mark.kind === 'review') return !!(state(ws) && (state(ws).comments || []).some(c => c && c.github));
-    return U.offered(state(ws));
+    return true;
   }
 
   // follow offers the strip's button while the workspace's review has something to show, and hides
@@ -300,8 +301,9 @@
   // recheckHTML is the newest review's ask: the agent re-checks the author's answers against the
   // code. Busy (CB.busy) while it is asked for, off while it runs.
   function recheckHTML(ws, s) {
-    if (!s.review || !s.latest || !s.total || !RV()) return '';
-    const b = RV().starting(ws) ? '<button class="tp-btn" data-rd="recheck">Starting the re-check…</button>'
+    if (!s.review || !s.latest || !RV()) return '';
+    const b = !s.total ? P.btn('Ask the agent to re-check', { data: { rd: 'recheck' }, disabled: true, tip: 'This review posted no comments to re-check' })
+      : RV().starting(ws) ? '<button class="tp-btn" data-rd="recheck">Starting the re-check…</button>'
       : s.live ? '<button class="tp-btn" data-rd="recheck" disabled title="The agent is re-checking the answers now">Re-checking…</button>'
         : P.btn('Ask the agent to re-check', { data: { rd: 'recheck' }, tip: 'Runs the review agent to check the author\'s answers against the code; nothing posts' });
     return `<div class="tp-btns rd-recheck">${b}</div>`;
@@ -344,12 +346,16 @@
   // the server's answer makes it a round of the list.
   // Its count is what Send carries (commentsutil.counts and going: the drafts going, the open comments
   // of earlier rounds going again, and the drafts left out).
-  const draftingHTML = (m, sending = 0, st = null) => {
+  // With no drafts it keeps its place in a list of rounds, off, saying so (w127e).
+  const draftingHTML = (m, sending = 0, st = null, listed = false) => {
     const n = C() && st ? C().counts(st.comments) : null, again = C() && st && C().going ? C().going(st.comments, st).again : 0;
     const text = U.draftingText(m.next, n ? { going: n.in, out: n.out - n.kept, again } : { going: m.drafts.length });
+    if (!m.drafts.length) return listed ? noDraftsHTML(`Drafting round ${m.next} · no drafts`, 'No drafts yet: comment in the diff, and they collect in Comments') : '';
     return m.drafts.length ? `<button class="rd-drafting"${sending === m.next ? ' data-st="sending"' : ''} data-rd="comments" title="The drafts are in Comments; the header's Send round sends them">${P.glyph(sending === m.next ? 'run' : 'draft')}<span class="m">${sending === m.next ? `Sending round ${m.next} to the agent…` : h(text)}</span><span class="pa-sp"></span>`
     + `<span class="tp-link"><span class="w">Comments</span>${P.ic('arrow', 11)}</span></button>` : '';
   };
+
+  const noDraftsHTML = (text, why) => `<button class="rd-drafting" data-rd="comments" disabled title="${h(why)}">${P.glyph('draft')}<span class="m">${h(text)}</span><span class="pa-sp"></span><span class="tp-link"><span class="w">Comments</span>${P.ic('arrow', 11)}</span></button>`;
 
   // reviewTopHTML heads a review space's list: what could not be read (GitHub, a PR), then the review
   // being written, its drafts not published yet, a way to them in Comments.
@@ -357,7 +363,8 @@
     const failed = RV() ? RV().failed(ws) : '', errs = [...(failed ? [`Cannot read GitHub (${failed}): this is what was read last`] : []), ...((stats[0] && stats[0].errors) || [])];
     const drafts = ((state(ws) || {}).comments || []).filter(c => c && (c.status === 'draft' || c.status === 'outdated') && !c.round && !c.github).length;
     return `${errs.length ? `<div class="rd-pad">${P.note(h(errs.join(' · ')))}</div>` : ''}`
-      + (drafts ? `<button class="rd-drafting" data-rd="comments" title="The drafts are in Comments; the header's Submit to GitHub… posts them">${P.glyph('draft')}<span class="m">${h(U.reviewDraftingText(stats.length + 1, drafts))}</span><span class="pa-sp"></span><span class="tp-link"><span class="w">Comments</span>${P.ic('arrow', 11)}</span></button>` : '');
+      + (drafts ? `<button class="rd-drafting" data-rd="comments" title="The drafts are in Comments; the header's Submit to GitHub… posts them">${P.glyph('draft')}<span class="m">${h(U.reviewDraftingText(stats.length + 1, drafts))}</span><span class="pa-sp"></span><span class="tp-link"><span class="w">Comments</span>${P.ic('arrow', 11)}</span></button>`
+        : stats.length ? noDraftsHTML(`Drafting review ${stats.length + 1} · no drafts`, 'No drafts yet: comment in the diff; Submit to GitHub… posts them') : '');
   }
   const reviewEmptyHTML = ws => (RV() && !RV().view(ws) ? P.loading({ rows: 3, waited: false }) : P.empty({ title: 'No review posted yet', foot: 'Each review you publish to GitHub is a round here, with what came of its comments.' }));
 
@@ -443,7 +450,8 @@
   function sentHTML(ws, s) {
     const r = s.round, st = U.stateOf(r, true), covers = r.scope ? R.scopeText(r.scope, repoLabel) : 'everything';
     const tip = `${st.text}${st.at ? ` · ${fullTime(st.at)}` : ''}`;
-    const link = r.feedback ? `<button class="tp-link" data-rd="feedback" data-n="${s.n}" title="${h(tip)}">What was sent${P.ic('arrow', 11)}</button>` : '';
+    const link = r.feedback ? `<button class="tp-link" data-rd="feedback" data-n="${s.n}" title="${h(tip)}">What was sent${P.ic('arrow', 11)}</button>`
+      : `<button class="tp-link" data-rd="feedback" data-n="${s.n}" disabled title="Not recorded for this round">What was sent${P.ic('arrow', 11)}</button>`;
     const stuck = st.error || !r.delivered ? kv('Reached', `<span class="rd-state ${h(st.id)}">${h(st.text)}${st.error ? ` · last try: ${h(st.error)}` : ''}</span>`) : '';
     return `${r.summary ? `<div class="rd-dsec"><div class="tp-h">Your summary</div><div class="rd-yours">${markdown(r.summary)}</div></div>` : ''}`
       + `<div class="rd-dsec"><div class="tp-h">Sent<span class="pa-sp"></span>${link}</div><p class="rd-sentl" title="${h(fullTime(dated(s)))}">${h(R.authorLabel(r) || 'You')} sent ${s.total} comment${s.total === 1 ? '' : 's'} ${h(whenText(dated(s)))} (${h(covers)})</p>${stuck}${sinceHTML(ws, s, statsOf(ws))}</div>`;
@@ -465,11 +473,15 @@
       const k = U.outcomeKind(c), r = c.resolution || {}, open = on === c.id;
       const detail = open ? `${CB.pane.words(r.did || c.body)}${(r.evidence || []).map(x => `<div class="rd-evd">${P.ic('file', 12)}<span>${h(x)}</span></div>`).join('')}`
         + `${r.verified ? `<div class="rd-evd">${P.ic('check', 12)}<span>verified</span><span class="pa-q">checked by the agent</span></div>` : ''}`
-        + `${c.status === 'resolved' && !c.github ? `<div class="tp-btns">${P.btn('Reopen', { data: { rd: 'reopen', id: c.id }, tip: 'Opens the comment again: it goes with the next round' })}</div>` : ''}` : '';
+        + `<div class="tp-btns">${P.btn('Reopen', { data: { rd: 'reopen', id: c.id }, ...reopenOf(c) })}</div>` : '';
       const lead = P.leadLine(c.body);
       return P.commentRow({ id: c.id, glyph: kindGlyph(s.live && k === 'open' ? 'run' : k), st: KIND_ST[k] || 'open', place: placeOf(c), text: lead.text, tag: lead.tag, word: s.live && k === 'open' ? '' : c.status === 'outdated' ? 'outdated' : W[k], tone: k === 'rp' ? 'you' : '', open, detail, menu: false });
     }).join('');
   }
+
+  // reopenOf is a round's comment's Reopen: on for one resolved here, off with why otherwise (w127e)
+  const reopenOf = c => (c.github ? { disabled: true, tip: 'Resolved on GitHub: reopen it there' } : c.status !== 'resolved' ? { disabled: true, tip: 'Not resolved: it is still open' }
+    : { tip: 'Opens the comment again: it goes with the next round' });
 
   // noteHTML is the agent's note with each comment named by its place, a link to its line (Z6-17).
   function noteHTML(ws, s) {
@@ -493,7 +505,8 @@
   function commentsView(ws, s) {
     const rows = commentRows(ws, s, 'comments'), gone = s.missing ? `<p class="tp-none rd-pad">${s.missing.toLocaleString()} resolved long ago, no longer kept here: the round's file has ${s.missing === 1 ? 'it' : 'them'}.</p>` : '';
     const declined = s.comments.filter(c => (c.resolution || {}).declined).length, newest = statsOf(ws).find(x => x.kind !== 'approved' && x.kind !== 'github');
-    const follow = declined && newest && newest.id === s.id ? `<div class="tp-btns rd-pad"><button class="tp-btn tp-quiet" data-rd="followups" title="Asks the agent to propose a Jira follow-up for each; you apply each card">File ${declined} Jira follow-up${declined === 1 ? '' : 's'}…</button></div>` : '';
+    const offWhy = !declined ? 'The agent declined no comments in this round' : !newest || newest.id !== s.id ? 'Follow-ups are filed from the newest round' : '';
+    const follow = `<div class="tp-btns rd-pad"><button class="tp-btn tp-quiet" data-rd="followups"${offWhy ? ` disabled title="${h(offWhy)}"` : ' title="Asks the agent to propose a Jira follow-up for each; you apply each card"'}>${declined ? `File ${declined} Jira follow-up${declined === 1 ? '' : 's'}…` : 'File Jira follow-ups…'}</button></div>`;
     return `<div class="rd-dsec np"><div class="tp-h rd-pad">What came of each comment<span class="pa-sp"></span><button class="tp-link" data-rd="incomments" data-n="${s.n}" title="The threads are in Comments">In Comments${P.ic('arrow', 11)}</button></div>`
       + `${rows || (gone ? '' : `<p class="tp-none rd-pad">${s.github ? `This round sent ${s.github} thread${s.github === 1 ? '' : 's'}, review${s.github === 1 ? '' : 's'} or comment${s.github === 1 ? '' : 's'} from GitHub: see PRs, under Feedback.` : 'This round sent no comments.'}</p>`)}${gone}${follow}</div>`;
   }
@@ -518,7 +531,7 @@
     const merged = U.mergedText(t) ? `<p class="tp-none rd-merged">${h(U.mergedText(t))}</p>` : '';
     const listed = files && U.isMixed(t) ? P.fold('Files', String(t.files), { open: false, id: 'mixed', body: files }) : files;
     return `<div class="rd-dsec"><div class="tp-h">${h(s.title)} → ${h(to)}</div>${merged}${listed || `<p class="tp-none">${s.live ? 'No changes yet.' : 'No file changed in this round.'}</p>`}`
-      + `${files ? `<div class="tp-btns">${P.btn('Open all', { data: { rd: 'inchanges', n: s.n }, tip: 'Opens the diff of this round in the editor, the Changes view listing its files; a click on a file opens that file\'s' })}</div>` : ''}</div>`
+      + `<div class="tp-btns">${P.btn('Open all', { data: { rd: 'inchanges', n: s.n }, ...(files ? { tip: 'Opens the diff of this round in the editor, the Changes view listing its files; a click on a file opens that file\'s' } : { disabled: true, tip: 'No file changed in this round' }) })}</div></div>`
       + `<div class="rd-dsec"><div class="tp-h">${commits.length ? `${commits.length} commit${commits.length === 1 ? '' : 's'}` : 'Commits'}</div>${log}${said}</div>`
       + `<div class="rd-dsec"><div class="tp-h">Snapshot</div>${kv('Kept', `as the round went out · ${h(whenText(dated(s)))}`)}${kv('Repos', h(Object.keys(s.round.snapshots || {}).map(repoLabel).join(', ')))}</div>`;
   }
@@ -528,7 +541,7 @@
     if (!s.results.length) return `<div class="rd-dsec np">${head}<p class="tp-none rd-pad">${s.live ? 'The checks land when the round ends.' : s.note ? 'Not recorded: the agent kept no tests or QA as data with this round. Its note may say what it ran.' : 'Not recorded.'}</p></div>`;
     return `<div class="rd-dsec np">${head}${s.results.map((x, i) => {
       const open = on === String(i);
-      const detail = open ? `${x.output ? `<pre class="rd-tout">${h(x.output)}</pre>` : '<p class="tp-none">No output was kept for this check.</p>'}<div class="tp-btns">${x.output ? P.btn('Copy output', { quiet: true, data: { rd: 'copyout', n: s.n, i } }) : ''}</div>` : '';
+      const detail = open ? `${x.output ? `<pre class="rd-tout">${h(x.output)}</pre>` : '<p class="tp-none">No output was kept for this check.</p>'}<div class="tp-btns">${P.btn('Copy output', { quiet: true, data: { rd: 'copyout', n: s.n, i }, ...(x.output ? {} : { disabled: true, tip: 'No output was kept for this check' }) })}</div>` : '';
       return P.row({ id: String(i), st: x.st, label: x.kind === 'qa' && !/^qa/i.test(x.name) ? `QA · ${x.name}` : x.name, text: x.summary || { pass: 'passed', fail: 'failed', run: 'running' }[x.state], ev: h(x.took), open, detail, cls: 'rd-ck' });
     }).join('')}</div>`;
   }
@@ -539,7 +552,7 @@
   const reviewWords = { request_changes: 'changes requested', approve: 'approved', comment: 'commented' };
   // reviewNoteView is the review as posted, PR by PR, and your re-review note on what came of it.
   function reviewNoteView(ws, s) {
-    const posted = s.records.map(p => kv(U.prRef(p.url), `${h(reviewWords[p.event] || p.event || 'posted')}${p.reviewURL ? ` · <a class="tp-link" href="${h(p.reviewURL)}" target="_blank" rel="noopener" title="Opens the review on GitHub">On GitHub${P.ic('arrow', 11)}</a>` : ''}`)).join('');
+    const posted = s.records.map(p => kv(U.prRef(p.url), `${h(reviewWords[p.event] || p.event || 'posted')} · ${p.reviewURL ? `<a class="tp-link" href="${h(p.reviewURL)}" target="_blank" rel="noopener" title="Opens the review on GitHub">On GitHub${P.ic('arrow', 11)}</a>` : `<button class="tp-link" disabled title="Posted before Workbench kept the review's link">On GitHub${P.ic('arrow', 11)}</button>`}`)).join('');
     const note = s.note ? `${s.note.summary ? `<p class="rd-sum">${h(s.note.summary)}</p>` : ''}${s.note.text ? markdown(s.note.text) : ''}`
       : '<p class="tp-none">No re-review note yet: the review agent writes one as it re-checks the answers.</p>';
     return `${s.live ? `<div class="rd-dsec">${liveHTML(s)}</div>` : ''}<div class="rd-dsec"><div class="tp-h">Re-review note<span class="pa-sp"></span>${s.note && s.note.at ? `<span class="pa-q" title="${h(fullTime(s.note.at))}">${h(s.note.by || 'agent')} · ${h(whenText(s.note.at))}</span>` : ''}</div>${note}</div>`
@@ -559,11 +572,11 @@
       const said = last ? `<span class="rd-who">${h(last.author || author)}:</span> ${h(U.commentWords(last.body).raw)}` : t.agentNote ? `<span class="rd-who">agent:</span> ${h(t.agentNote)}` : 'no answer yet';
       // open, the comment whole (past its "sAI:" line), every answer, and the thread on GitHub
       const detail = open ? `<div class="tp-crx">${CB.pane.words(String(t.body || '').replace(/^\s*sAI:[^\n]*\n+/, ''))}${(t.replies || []).map(r => `<p class="rd-reply-full"><b>${h(r.author || author)}:</b> ${h(r.body)}</p>`).join('')}`
-        + `${t.agentNote ? `<p class="rd-reply-full"><b>agent:</b> ${h(t.agentNote)}</p>` : ''}${t.threadURL ? `<div class="tp-btns"><a class="tp-link" href="${h(t.threadURL)}" target="_blank" rel="noopener">The thread on GitHub${P.ic('arrow', 11)}</a></div>` : ''}</div>` : '';
+        + `${t.agentNote ? `<p class="rd-reply-full"><b>agent:</b> ${h(t.agentNote)}</p>` : ''}<div class="tp-btns">${t.threadURL ? `<a class="tp-link" href="${h(t.threadURL)}" target="_blank" rel="noopener">The thread on GitHub${P.ic('arrow', 11)}</a>` : `<button class="tp-link" disabled title="${h(t.thread ? 'No thread link recorded' : 'Folded into the review\'s body: no thread on GitHub')}">The thread on GitHub${P.ic('arrow', 11)}</button>`}</div></div>` : '';
       const row = P.commentRow({ id: t.id, glyph: kindGlyph(k), st: KIND_ST[k] || 'open', place: c ? placeOf(c) : '', text: words.text, tag: `${U.prRef(t.pr)}${t.severity === 'blocking' ? ' · blocking' : ''}`,
         word: st.text, tone: st.tone === 'you' ? 'you' : '', open, menu: false, tip: words.raw });
       const key = `${ws}#${t.id}`, acts = `<div class="rd-acts"><button class="tp-btn tp-quiet" data-rd="verify" data-id="${h(t.id)}" title="${t.myCheck ? 'Takes back your check' : 'Marks that you checked the answer; nothing posts'}">${t.myCheck ? 'Unverify' : 'Verify'}</button>`
-        + `${t.thread ? `<button class="tp-btn tp-quiet" data-rd="reply" data-id="${h(t.id)}" title="Opens a reply to the thread on GitHub">Reply…</button>` : ''}</div>`
+        + `<button class="tp-btn tp-quiet" data-rd="reply" data-id="${h(t.id)}"${t.thread ? ' title="Opens a reply to the thread on GitHub"' : ' disabled title="Folded into the review\'s body: no thread to reply on"'}>Reply…</button></div>`
         + (replying === key ? `<div class="rd-reply"><textarea class="rd-text" rows="2" spellcheck="true" placeholder="Your reply (Markdown)" aria-label="Your reply"></textarea><button class="tp-btn" data-rd="send" data-id="${h(t.id)}" title="Posts on the thread on GitHub as you">Reply on GitHub</button></div>` : '');
       const at = row.indexOf('</button>') + '</button>'.length;
       return `${row.slice(0, at)}${open ? detail : `<div class="rd-said${last || t.agentNote ? '' : ' dim'}">${said}</div>`}${acts}${row.slice(at)}`.replace('class="pa-row pa-cr', 'class="pa-row pa-cr rd-ans');
@@ -584,15 +597,19 @@
     if (!c || !c.data) return `<div class="rd-dsec">${P.skeleton(3)}</div>`;
     const mark = markOf(ws), prOf = dir => ((mark && mark.prs) || []).find(p => p.dir === dir) || null, short = x => String(x || '').slice(0, 7);
     return (c.data.repos || []).map(r => {
-      const pr = prOf(r.repo), ref = pr ? U.prRef(pr.url) : r.repo, gh = pr && r.from && r.to && r.from !== r.to ? `<a class="tp-link" href="${h(`${pr.url}/files/${r.from}..${r.to}`)}" target="_blank" rel="noopener" title="Opens on GitHub what changed since this review">On GitHub${P.ic('arrow', 11)}</a>` : '';
+      const pr = prOf(r.repo), ref = pr ? U.prRef(pr.url) : r.repo, ghWhy = !pr ? '' : !r.from || !r.to ? 'Not recorded which commit the review saw' : r.from === r.to ? 'Not pushed since this review' : '';
+      const gh = !pr ? '' : ghWhy ? `<button class="tp-link" disabled title="${h(ghWhy)}">On GitHub${P.ic('arrow', 11)}</button>`
+        : `<a class="tp-link" href="${h(`${pr.url}/files/${r.from}..${r.to}`)}" target="_blank" rel="noopener" title="Opens on GitHub what changed since this review">On GitHub${P.ic('arrow', 11)}</a>`;
       const files = (r.files || []).map(f => fileHTML(s.n, f, { act: 'rfile', tip: 'open the file' })).join('');
-      const body = r.behind ? `<p class="tp-none">Not up to date: the space has not fetched ${h(ref)}'s newest push.</p><div class="tp-btns">${P.btn('Update to latest', { data: { rd: 'update' }, tip: 'Brings the space\'s worktrees to their PRs\' heads; drafts on changed lines show as outdated' })}</div>`
+      const update = r.behind ? P.btn('Update to latest', { data: { rd: 'update' }, tip: 'Brings the space\'s worktrees to their PRs\' heads; drafts on changed lines show as outdated' })
+        : r.error ? P.btn('Update to latest', { data: { rd: 'update' }, disabled: true, tip: `Cannot read ${ref}'s worktree: ${r.error}` }) : P.btn('Up to date', { data: { rd: 'update' }, disabled: true, tip: 'The space has the PR\'s newest push' });
+      const body = r.behind ? `<p class="tp-none">Not up to date: the space has not fetched ${h(ref)}'s newest push.</p>`
         : r.error ? `<p class="rd-errtext">${h(r.error)}</p>` : files || '<p class="tp-none">No file changed since.</p>';
       const commits = (r.commits || []).map(k => `<div class="rd-fr rd-commit" title="${h(k.sha)}">${P.ic('commit', 12)}<span class="rd-fp">${h(k.short)} · ${h(k.subject)}</span><span class="pa-sp"></span><span class="pa-q">${h(whenText(Date.parse(k.at || '') || 0))}</span></div>`).join('');
       const merged = r.merged && !r.merged.mixed ? `<p class="tp-none rd-merged">${h(r.merged.base || 'The base branch')} was merged in between${r.merged.files ? ` · ${r.merged.files} file${r.merged.files === 1 ? '' : 's'} not shown` : ''}</p>` : '';
       const same = !r.behind && !r.error && r.from && r.from === r.to;
       const span = same ? 'not pushed since' : `${short(r.from)} → ${r.behind ? 'not fetched' : short(r.to)}`;
-      return `<div class="rd-dsec"><div class="tp-h">${h(ref)}<span class="pa-q rd-span">${h(span)}</span><span class="pa-sp"></span>${gh}</div>${merged}${same ? '' : body}${r.cut ? '<p class="tp-none">More files changed than are listed here.</p>' : ''}`
+      return `<div class="rd-dsec"><div class="tp-h">${h(ref)}<span class="pa-q rd-span">${h(span)}</span><span class="pa-sp"></span>${gh}</div>${merged}${same ? '' : body}${r.cut ? '<p class="tp-none">More files changed than are listed here.</p>' : ''}<div class="tp-btns">${update}</div>`
         + `${commits ? `<div class="tp-h">${r.commits.length} commit${r.commits.length === 1 ? '' : 's'}</div>${commits}` : ''}</div>`;
     }).join('');
   }
@@ -660,7 +677,7 @@
     const m = U.model(st, { repoName: repoLabel }), stats = statsOf(ws);
     const scale = U.scaleOf(stats, diffsOf(ws, stats));
     const sending = sendingOf(ws);
-    const top = review ? reviewTopHTML(ws, stats) : draftingHTML(m, sending, st);
+    const top = review ? reviewTopHTML(ws, stats) : draftingHTML(m, sending, st, stats.length > 0);
     const html = stats.length ? `${convHTML(stats)}${lineHTML(stats)}<div class="tp-body rd-list">${top}${stats.map(s => roundHTML(ws, s, scale)).join('')}</div>`
       : `<div class="tp-body rd-list">${top}${review ? reviewEmptyHTML(ws) : emptyHTML()}</div>`;
     if (html !== listHTML) {
@@ -744,9 +761,12 @@
       return [{ label: 'Open', kbd: '↵', action: () => drill.open(s.id) }, { label: 'Comments', action: () => inComments(n) }, ...(gh.length ? ['-', ...gh] : [])];
     }
     return [{ label: 'Open', kbd: '↵', action: () => drill.open(s.id) }, { label: 'Threads (in Comments)', action: () => inComments(n) }, '-',
-      ...(s.round.feedback ? [{ label: 'What was sent', action: () => openFeedback(ws, n) }] : []),
-      ...(s.snapshots ? [{ label: 'Open all changes', action: () => showInChanges(ws, n) }] : [])];
+      s.round.feedback ? { label: 'What was sent', action: () => openFeedback(ws, n) } : offRow('What was sent', 'Not recorded for this round'),
+      s.snapshots ? { label: 'Open all changes', action: () => showInChanges(ws, n) } : offRow('Open all changes', 'Not recorded: the round went out before Workbench kept its code')];
   }
+
+  // offRow is a menu row that cannot run now: off, why its second line and its tooltip (w127e)
+  const offRow = (label, why) => ({ label, disabled: true, desc: why, title: why });
 
   const inComments = () => { if (CB.commentsPane) CB.commentsPane.show(); else if (CB.panes) CB.panes.show('comments', 'rounds'); };
   function openFeedback(ws, n) {

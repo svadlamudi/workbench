@@ -22,7 +22,9 @@
   const check = (label, got, want) => OUT.cases.push({ label, ok: JSON.stringify(got) === JSON.stringify(want), got, want });
   const words = el => (el ? el.innerText.replace(/\s+/g, ' ').trim() : '');
   const card = id => $(`#thread .cb-cm[data-id="${id}"]`);
-  const acts = id => $$('.cb-cm-head .cb-cm-act', card(id)).map(words);
+  // an action off reads "label (off)": what the state rules out keeps its place (w127e)
+  const said = b => `${words(b)}${b.disabled ? ' (off)' : ''}`;
+  const acts = id => $$('.cb-cm-head .cb-cm-act', card(id)).map(said);
   const press = (id, c) => $(`[data-c="${c}"]`, card(id)).click();
   const pop = () => $('.cb-rw-pop');
   const key = (k, o = {}) => (document.activeElement || document.body).dispatchEvent(new KeyboardEvent('keydown', { key: k, bubbles: true, cancelable: true, ...o }));
@@ -33,10 +35,11 @@
   async function card_() {
     await CB.reviews.load(WS);
     drawThread();
-    check('a draft\'s card in a review tab has Reword… beside Edit; it is discarded by the word the Comments pane uses (Z6-22)', acts('r1'), ['Edit', 'Reword…', 'Discard']);
-    check('the user\'s own draft too', acts('u1'), ['Edit', 'Reword…', 'Discard']);
+    check('a draft\'s card in a review tab has Reword… beside Edit; it is discarded by the word the Comments pane uses (Z6-22); Resolve off', acts('r1'), ['Edit', 'Reword…', 'Discard', 'Resolve (off)']);
+    check('the user\'s own draft too', acts('u1'), ['Edit', 'Reword…', 'Discard', 'Resolve (off)']);
     const sent = CB.reviews.cardOf(REVIEW.comments.find(c => c.id === 's1'), WS), outside = CB.reviews.cardOf(REVIEW.comments.find(c => c.id === 'r1'));
-    check('a sent comment\'s card has none, nor a card outside a review tab', [$$('.cb-cm-act', sent).map(words), $$('.cb-cm-act', outside).map(words)], [['Edit', 'Resolve'], ['Edit', 'Discard']]);
+    check('a sent comment\'s card has Reword… and Discard off, saying why; a card outside a review tab has no Reword…', [$$('.cb-cm-act', sent).map(said), $$('.cb-cm-act', sent).filter(b => b.disabled).map(b => b.title), $$('.cb-cm-act', outside).map(said)],
+      [['Edit', 'Reword… (off)', 'Discard (off)', 'Resolve'], ['Sent with round 1: only a draft not yet sent can be reworded', 'Sent with round 1: Resolve it instead'], ['Edit', 'Discard', 'Resolve (off)']]);
   }
 
   async function popover() {
@@ -233,8 +236,8 @@
     SHOWN.add('u1');
     drawThread();
     await until(() => !!$('.cb-rw-ready', card('u1')));
-    check('a draft edited since: no Accept, and a note', [acts('u1').length, $$('.cb-rw-head .cb-cm-act', card('u1')).map(words), words($('.cb-rw-note', card('u1')))],
-      [3, ['Edit', 'Discard'], 'The comment changed since it was reworded: Edit to compare, or Discard.']);
+    check('a draft edited since: Accept off, saying why, and a note', [acts('u1').length, $$('.cb-rw-head .cb-cm-act', card('u1')).map(said), $('.cb-rw-head [data-c="reword-accept"]', card('u1')).title, words($('.cb-rw-note', card('u1')))],
+      [4, ['Accept (off)', 'Edit', 'Discard'], 'The comment changed since it was reworded: Edit to compare', 'The comment changed since it was reworded: Edit to compare, or Discard.']);
     press('u1', 'reword-edit');
     check('Edit opens the words proposed in the edit box', EDITED.at(-1), { id: 'u1', proposed: { text: 'Could this go elsewhere?', label: 'As a question' } });
   }

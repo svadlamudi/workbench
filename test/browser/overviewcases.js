@@ -72,8 +72,8 @@
       settleDraws();
       check('Tabs: the strip\'s tabs, no Workspaces button, no side pane', [CB.ws.nav(), $1('#app').classList.contains('nav-tabs'), shown($1('#wsbar .ws-grid')), shown($1('#wsnav')), strip()],
         ['tabs', true, false, false, ['ACME-12', 'web', 'nt-tidy-docs', 'ACME-14']]);
-      check('the strip leads with the anvil (Home) and ends with +, the search and the gear', [...$1('#wsbar').children].filter(shown).map(c => c.className.split(' ').filter(x => x.startsWith('ws-') && x !== 'ws-tab')[0]).filter(c => c !== 'ws-pal'),
-        ['ws-dash', 'ws-tabs', 'ws-add', 'ws-search', 'ws-gear']);
+      check('the strip leads with the anvil (Home) and ends with the list of every tab and "None parked", each off with nothing to list (w127b), +, the search and the gear', [...$1('#wsbar').children].filter(shown).map(c => c.className.split(' ').filter(x => x.startsWith('ws-') && x !== 'ws-tab')[0]).filter(c => c !== 'ws-pal'),
+        ['ws-dash', 'ws-tabs', 'ws-more', 'ws-parked', 'ws-add', 'ws-search', 'ws-gear']);
 
       const made = CB.ws.groups.edit(null, [P.a12, P.web]);
       await until(() => $1('.ws-gdialog'));
@@ -138,7 +138,7 @@
       check('Z7-20: a card\'s Jira status is neutral, its mark too, never the working blue', laneMarks.map(([lane, bg]) => [lane, bg === dimmer]), laneMarks.map(([lane]) => [lane, true]));
       check('the current workspace\'s card says so; a card tells its next step, PRs and group', [card('ACME-12').classList.contains('current'), card('web').classList.contains('current'), card('ACME-12').querySelector('.ov-next').textContent, !!card('ACME-12').querySelector('.ov-meta'), card('ACME-12').querySelector('.ov-group').textContent],
         [true, false, 'Next ' + (wsjumputil.stepOf(CB.inventory.get(P.a12)).next || CB.inventory.get(P.a12).next.text), true, 'Exports']);
-      check('the status chips count, a chip a bucket, and add up to every workspace (N-U2): no All chip beside the All tab (N-U3)', [$all('#overview .ov-chip').map(c => c.textContent), $all('#overview .ov-chip > span').reduce((n, s) => n + +s.textContent, 0)],
+      check('the status chips count, a chip a bucket, and add up to every workspace (N-U2): no All chip beside the All tab (N-U3)', [$all('#overview .ov-chip:not(:disabled)').map(c => c.textContent), $all('#overview .ov-chip > span').reduce((n, s) => n + +s.textContent, 0)],
         [['You3', 'Working1'], 4]);
       { const head = $1('#overview .ov-head'), tops = [...head.children].filter(shown).map(c => c.getBoundingClientRect()), mid = r => r.top + r.height / 2;
         { const f = $1('#overview .ov-filter'), was = f.style.width, cs = getComputedStyle(f); f.style.flex = 'none'; f.style.width = cs.minWidth;
@@ -149,6 +149,7 @@
         const reaches = el => { el.scrollIntoView({ block: 'center' }); const r = el.getBoundingClientRect(), cx = r.left + r.width / 2, cy = r.top + r.height / 2, pts = [...(r.height < 24 ? [[cx, r.top - 1], [cx, r.bottom + 1]] : []), ...(r.width < 24 ? [[r.left - 1, cy], [r.right + 1, cy]] : [])]; return pts.every(([x, y]) => { const h = document.elementFromPoint(x, y); return !!h && (h === el || el.contains(h)); }); };
         check('the Work, Reviews and All tabs, 22px high, take a click 1px above and below (lens)', $all('#overview .ov-scopes .ws-scope').map(reaches), [true, true, true]);
         check('the chips show whole while there is room', $1('#overview .ov-chips').scrollWidth <= $1('#overview .ov-chips').clientWidth + 1, true);
+        const offs = $all('#overview .ov-chip:disabled'); offs.forEach(b => { b.disabled = false; }); // busy: the chips at none (w127d2) on for the probe
         const have = new Set($all('#overview .ov-chip').map(c => c.dataset.filter));
         for (const f of overviewutil.MAP_CHIPS.filter(x => !have.has(x.id))) { const b = document.createElement('button'); b.className = 'ov-chip'; b.dataset.filter = f.id; b.dataset.probe = ''; b.innerHTML = `${f.name}<span>0</span>`; $1('#overview .ov-chips').append(b); }
         const counts = $all('#overview .ov-chip > span, #overview .ov-scopes .ws-scount'), was = counts.map(c => c.textContent), line = () => { const t = [...head.children].filter(shown).map(c => mid(c.getBoundingClientRect())); return Math.max(...t) - Math.min(...t) < 4; };
@@ -168,7 +169,7 @@
         CB.overview.layoutHead();
         check('at 2560 the same chips are one row with the rest', [head.classList.contains('chips-below'), line(), row.scrollWidth <= row.clientWidth + 1], [false, true, true]);
         sheet.style.cssText = wasW;
-        counts.forEach((c, i) => { c.textContent = was[i]; }); $all('#overview .ov-chip[data-probe]').forEach(b => b.remove());
+        counts.forEach((c, i) => { c.textContent = was[i]; }); $all('#overview .ov-chip[data-probe]').forEach(b => b.remove()); offs.forEach(b => { b.disabled = true; });
         CB.overview.layoutHead();
         check('back to two chips: back beside the rest', [head.classList.contains('chips-below'), line()], [false, true]); }
       const input = $1('#overview .ov-filter');
@@ -300,7 +301,8 @@
       check('a drag moves nothing', [tree().map(s => s[2]), CB.ws.groups.list()[0].paths], [[['ACME-12', 'ACME-14'], ['web', 'nt-tidy-docs']], [P.a12]]);
       check('Ctrl+Alt+[ ] follow the epics\' order', CB.wsTree.order(), [P.a12, P.a14, P.web, P.nt]);
       $1('#wsnav .wn-shead[data-sec="e:ACME-1"] .wn-smore').click();
-      check('an epic\'s menu: Details, Open in Jira, Close All', menuRows(), ['Details…', 'Open in Jira', 'Close all']);
+      // a lone section keeps Move up and Move down off, why their second line (w127b)
+      check('an epic\'s menu: Details, Open in Jira, Move up and down off, Close All', menuRows(), ['Details…', 'Open in Jira', 'Move upAlready first', 'Move downAlready last', 'Close all']);
       hideMenu();
       filter.value = 'portability'; filter.dispatchEvent(new Event('input'));
       check('the filter finds a workspace by its epic', tree(), [['Data portability', false, ['ACME-12', 'ACME-14']]]);
@@ -361,7 +363,7 @@
       await until(() => !!$1('#wsnav .wn-sec[data-sec="w1"] .wn-erow'), 3000); // drawn on the next frame (CB.draws)
       check('Close closes it; its group says how many it closed', [tree().map(s => s[2]), $1('#wsnav .wn-sec[data-sec="w1"] .wn-erow').textContent], [[[], ['nt-tidy-docs']], '1 closed: ⋯ › Open All']);
       $1('#wsnav .wn-sec[data-sec="w1"] .wn-smore').click();
-      check('the group\'s menu opens and closes all of it', menuRows(), ['Rename…', 'Colour', 'Open all', 'Close all', 'Delete group']);
+      check('the group\'s menu opens and closes all of it', menuRows(), ['Rename…', 'Colour', 'Move upAlready first', 'Move downAlready last', 'Open all', 'Close all', 'Delete group']);
       $all(MI).find(m => m.textContent === 'Open all').click();
       await until(() => S.pid === 'acme-12');
       check('Open All brings the group\'s workspaces back', tree().map(s => s[2]), [['ACME-12'], ['nt-tidy-docs']]);
@@ -397,7 +399,7 @@
       frame();
       check('Alt+Up at the top moves nothing', names(), ['Docs', 'Exports', 'Ungrouped']);
       head(id2).querySelector('.wn-smore').click();
-      check('the top group\'s menu offers Move Down, not Move Up', menuRows().filter(t => t.startsWith('Move')), ['Move down' + wbutil.keyLabel('Alt+Down', /Mac|iPhone|iPad/.test(navigator.platform || ''))]);
+      check('the top group\'s menu offers Move Down; Move Up is off, "Already first" (w127b)', menuRows().filter(t => t.startsWith('Move')), ['Move upAlready first', 'Move down' + wbutil.keyLabel('Alt+Down', /Mac|iPhone|iPad/.test(navigator.platform || ''))]);
       $all(MI).find(m => m.textContent.startsWith('Move down')).click();
       frame();
       check('Move Down moves it down', names(), ['Exports', 'Docs', 'Ungrouped']);

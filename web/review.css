@@ -17,12 +17,12 @@
 .cb-rv-seg button { display: flex; align-items: center; height: 20px; padding: 0 8px; border-radius: 3px; color: var(--text-dim); font-size: var(--fs-sm, 12px); }
 /* with room the toggle is words; in a narrow tab it is its two icons, so the toolbar never cuts it */
 .cb-rv-seg button svg { display: none; }
-.cb-review.cb-rv-narrow .cb-rv-seg button { padding: 0 4px; }
-.cb-review.cb-rv-narrow .cb-rv-seg button svg { display: block; }
-.cb-review.cb-rv-narrow .cb-rv-seg-t, .cb-review.cb-rv-narrow .cb-rv-mode-more { display: none; }
+.cb-review.cb-rv-snug .cb-rv-seg button { padding: 0 4px; }
+.cb-review.cb-rv-snug .cb-rv-seg button svg { display: block; }
+.cb-review.cb-rv-snug .cb-rv-seg-t, .cb-review.cb-rv-snug .cb-rv-mode-more { display: none; }
 /* Reviewing is the resting mode: narrow, its pencil alone says it (the title names it); Editing keeps its word */
-.cb-review.cb-rv-narrow .cb-rv-mode:not(.on) .cb-rv-mode-text { display: none; }
-.cb-review.cb-rv-narrow .cb-rv-mode:not(.on) { padding: 0 5px; }
+.cb-review.cb-rv-snug .cb-rv-mode:not(.on) .cb-rv-mode-text { display: none; }
+.cb-review.cb-rv-snug .cb-rv-mode:not(.on) { padding: 0 5px; }
 .cb-rv-head-base:empty { padding: 0; border-right-color: transparent; }
 .cb-review[data-layout="unified"] .cb-rv-head-base:empty + .cb-rv-head-cur { padding-left: 10px; }
 .cb-review[data-layout="unified"] .cb-rv-head-base:empty + .cb-rv-head-cur::before { content: none; }
@@ -138,6 +138,11 @@
 .cb-cm-where { color: var(--text); font-variant-numeric: tabular-nums; overflow: hidden; text-overflow: ellipsis; }
 .cb-cm-dim { color: var(--text-dimmer); }
 .cb-cm-head > .cb-cm-dim.cb-cm-gone { display: none; }
+/* where even its actions' icons do not fit, they fold into the head's ⋯ (review.js fitHead, w127j) */
+.cb-cm-fold { display: none; flex: none; place-items: center; width: 24px; height: 20px; border-radius: 4px; color: var(--text-dim); }
+.cb-cm-fold:hover { background: var(--hover); color: var(--text); }
+.cb-cm-head.cb-cm-folded > .cb-cm-act, .cb-cm-head.cb-cm-folded > .cb-cm-act[data-ic] { display: none; }
+.cb-cm-head.cb-cm-folded > .cb-cm-fold { display: inline-grid; }
 .cb-cm-act { flex: none; height: 20px; padding: 0 6px; border-radius: 4px; color: var(--text-dim); font-size: var(--fs-sm, 12px); }
 .cb-cm-act:hover { background: var(--hover); color: var(--text); }
 /* an action's icon shows only where its head is too narrow for its words (review.js fitHead) */
@@ -406,13 +411,26 @@
 .cb-cm-head > .spacer { flex: 1 1 0; min-width: 0; }
 /* narrow, the diff toolbar fits rather than scrolls: tight separators, a short counter (reviewUtil.countShort),
    the file counter at its own width; under 400px Collapse goes to the right-click menu */
-.cb-review.cb-rv-narrow .cb-rv-sep { margin: 0 2px; }
-.cb-review.cb-rv-narrow .cb-rv-files { min-width: 0; }
-.cb-review.cb-rv-narrow .cb-rv-count { margin-left: 6px; }
+.cb-review.cb-rv-snug .cb-rv-sep { margin: 0 2px; }
+.cb-review.cb-rv-snug .cb-rv-files { min-width: 0; }
+.cb-review.cb-rv-snug .cb-rv-count { margin-left: 6px; }
 .cb-review.cb-rv-tight .cb-rv-btn[data-a="collapse"] { display: none; }
-/* tight, the file counter and its arrows, the viewer, the filter and the count go to the bar's ⋯,
+/* tight (under 400px, or where the narrow bar does not fit: review.js fitBar), Undo Revert, the file
+   counter and its arrows, the viewer, the filter and the count go to the bar's ⋯,
    which shows then alone: nothing in the bar is cut (Z7-27) */
 .cb-rv-more { display: none; }
 .cb-review.cb-rv-tight .cb-rv-more { display: grid; margin-left: auto; }
-.cb-review.cb-rv-tight :is(.cb-rv-btn[data-a="prevFile"], .cb-rv-files, .cb-rv-btn[data-a="nextFile"], .cb-rv-seg, .cb-rv-chip, .cb-rv-count, .spacer),
+/* narrow, Unreviewed only (a toggle that keeps its place, w127e) is in the ⋯ */
+.cb-review.cb-rv-snug .cb-rv-chip { display: none; }
+.cb-review.cb-rv-snug .cb-rv-more { display: grid; }
+.cb-review.cb-rv-tight :is(.cb-rv-btn[data-a="undoRevert"], .cb-rv-btn[data-a="prevFile"], .cb-rv-files, .cb-rv-btn[data-a="nextFile"], .cb-rv-seg, .cb-rv-chip, .cb-rv-count, .spacer),
 .cb-review.cb-rv-tight .cb-rv-btn[data-a="nextFile"] + .cb-rv-sep, .cb-review.cb-rv-tight .cb-rv-sep:has(+ .cb-rv-btn[data-a="prevFile"]) { display: none; }
+/* tiny (where tight does not fit either: a 412px window's editor beside the sidebar), the mode and the ⋯
+   alone: the differences' arrows, Jump to source and Ask go to the ⋯ too (w127j) */
+.cb-review.cb-rv-tiny :is(.cb-rv-btn[data-a="prev"], .cb-rv-btn[data-a="next"], .cb-rv-btn[data-a="jump"], .cb-rv-btn[data-a="ask"], .cb-rv-sep) { display: none; }
+
+/* an action a comment's state rules out keeps its place, off, its tooltip saying why (w127e) */
+.cb-cm-act:disabled, .cb-cm-act:disabled:hover, .cb-cm-btn:disabled, .cb-cm-btn:disabled:hover { background: none; color: var(--text-disabled); cursor: default; }
+/* Unreviewed only is a toggle that keeps its place: tinted while on, plain while off */
+.cb-rv-chip[aria-pressed="false"] { background: none; box-shadow: inset 0 0 0 1px var(--border); color: var(--text-dim); }
+.cb-rv-chip[aria-pressed="false"]:hover { background: var(--hover); color: var(--text); }

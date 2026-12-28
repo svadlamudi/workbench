@@ -85,7 +85,11 @@ const setuputil = (() => {
         detail: jira.connected ? 'connected · ' + str(jira.site) : 'start from tickets: your site and an API token' },
     ];
     if (p.failed) rows.unshift({ id: 'probe', name: 'Login shell', mark: 'todo', detail: 'could not look: ' + p.failed });
-    return rows.map(r => ({ cmd: '', action: '', ...r, need: REQUIRED.includes(r.id) || r.id === 'probe' ? 'required' : 'optional' }));
+    // done is the status that takes the fix's place once there is nothing to fix (w127b: the slot is
+    // kept, off): Installed, Signed in, Connected; none for a row that never had a fix (the plugin)
+    const DONE = { git: 'Installed', gh: 'Signed in', claude: 'Installed', codex: 'Installed', jira: 'Connected' };
+    return rows.map(r => ({ cmd: '', action: '', ...r, need: REQUIRED.includes(r.id) || r.id === 'probe' ? 'required' : 'optional' }))
+      .map(r => ({ ...r, done: !r.cmd && !r.action && r.mark === 'ok' ? DONE[r.id] || '' : '' }));
   }
 
   // connectHeadline is the Connect step's title and lead, true to what was found: it says "found"

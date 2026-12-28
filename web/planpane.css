@@ -9,9 +9,11 @@
 .pl-head, .pl-banner, .pl-tabs { flex: none; min-width: 0; }
 .pl-head .pl-meta { grid-column: 5; padding-right: 6px; white-space: nowrap; }
 .pl-head .pl-meta.held { color: var(--g-bd); }
-.pl-head .pl-meta.held + .tp-btn { grid-column: 6; margin-right: 2px; }
+.pl-head .pl-meta + .tp-btn { grid-column: 6; margin-right: 2px; }
+.pa .pl-head button.tp-key:disabled, .pa .pl-head button.tp-key:disabled:hover { background: none; color: inherit; cursor: default; }
+.pa .pl-head button.tp-key:disabled > .pa-ic:last-child { opacity: .35; }
 /* narrow: the name and its chip keep the head; when it was edited is in the name's tooltip */
-@container pane (max-width: 420px) { .pl-head .pl-meta:not(.held) { display: none; } }
+@container pane (max-width: 420px) { .pl-head .pl-meta:not(.held), .pl-head .pl-meta:not(.held) + .tp-btn:disabled { display: none; } }
 
 /* pa-scale (D43): the outline is the list, the plan the detail, the comments the context. plan.js
    says how many columns (data-cols, planutil.colsOf, on paneutil.tierOf, so the script and the sheet

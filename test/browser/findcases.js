@@ -69,7 +69,7 @@
       await sleep(200);
       check('Find shows in the width the slot has: no widening to 460', [$1('#sidebar').offsetWidth, CB.panes.active('left')], [before, 'find']);
       check('the pane is on the shared anatomy, with no head of its own', [pane.classList.contains('tp') && pane.classList.contains('pa'), $all('.cb-find .tp-head').length, $1('.fi-search').offsetHeight], [true, 0, 36]);
-      check('the group\'s head names the pane once: Find, as its title or as its tab beside another', [$1('#bTitle').textContent, ...$all('#bottom .btab:not(.hidden)').map(b => b.textContent)].filter(Boolean), ['Find']);
+      check('the group\'s head names the pane once: Find, as its title or as its tab beside another (a tab not used yet stands off, w127d2)', [$1('#bTitle').textContent, ...$all('#bottom .btab:not(.hidden):not(:disabled)').map(b => b.textContent)].filter(Boolean), ['Find']);
       { const reaches = el => { el.scrollIntoView({ block: 'center' }); const r = el.getBoundingClientRect(), cx = r.left + r.width / 2, cy = r.top + r.height / 2, pts = [...(r.height < 24 ? [[cx, r.top - 1], [cx, r.bottom + 1]] : []), ...(r.width < 24 ? [[r.left - 1, cy], [r.right + 1, cy]] : [])]; return pts.every(([x, y]) => { const h = document.elementFromPoint(x, y); return !!h && (h === el || el.contains(h)); }); };
         check('each toggle, drawn 21x18, takes a click 1px past each of its edges (lens)', $all('.cb-find-field .cb-find-opt').map(reaches), [true, true, true]); }
       check('the toggles sit inside the field, the sliders button beside it', [$all('.cb-find-field .cb-find-opt').map(b => b.textContent), !!$1('.fi-search > [data-fi="options"]'), focused()], [['Aa', 'W', '.*'], true, 'field']);

@@ -881,14 +881,19 @@
   }
   const toggleReviewedSel = () => { const at = list.querySelector('.pa-row:focus-within') || (sel && rowEl(sel)); if (at) toggleReviewedOf(at.dataset.k); };
 
+  // offRow is a menu row that cannot run now: disabled, why its second line and its tooltip
+  const offRow = (label, why) => ({ html: `<span class="mcheck"></span><span>${esc(label)}</span><span class="msub">${esc(why)}</span>`, title: why, disabled: true });
+
   // rowMenu are a file row's actions: its right click.
   function rowMenu(r) {
     if (!r || r.kind !== 'file') return null;
     const item = (label, action) => ({ html: `<span class="mcheck"></span><span>${label}</span>`, action });
     const rc = U.fileCounts(S.chgStops, S.reviewed).get(r.file.path), items = [item(r.deleted ? 'Open base' : 'Open diff', () => openChange(r.file.path, true))];
-    if (!r.deleted) items.push(item('Open file', () => { CB.groups.open(r.file.path, { focus: true }).catch(() => {}); }));
-    if (rc && !roundShown()) items.push(item(rc.done === rc.total ? 'Mark as not reviewed' : 'Mark as reviewed', () => toggleReviewedOf(r.key)));
-    if (r.first) items.push(item('Go to its first comment', () => { if (r.first.id) openComment(r.file.path, r.first.id, true); else CB.prs.open(r.first.github); }));
+    // each row keeps its place, off with why its second line (w127b: a menu row is never left out by state)
+    items.push(r.deleted ? offRow('Open file', 'The file was deleted') : item('Open file', () => { CB.groups.open(r.file.path, { focus: true }).catch(() => {}); }));
+    items.push(!rc ? offRow('Mark as reviewed', 'No changes to mark in it') : roundShown() ? offRow('Mark as reviewed', 'Not while a round\'s changes show')
+      : item(rc.done === rc.total ? 'Mark as not reviewed' : 'Mark as reviewed', () => toggleReviewedOf(r.key)));
+    items.push(r.first ? item('Go to its first comment', () => { if (r.first.id) openComment(r.file.path, r.first.id, true); else CB.prs.open(r.first.github); }) : offRow('Go to its first comment', 'No comments on it'));
     items.push('sep', item('Copy path', () => { copyText(r.file.rel, 'the path'); }));
     return items;
   }
@@ -907,10 +912,10 @@
     const items = [item('Refresh', () => { refresh(); }), item('Expand all', () => { collapsed().clear(); render(); }), item('Collapse all', () => collapseAll())];
     const ws = pullSpace();
     if (ws && pullable(ws.path)) items.push('sep', item('Pull in latest main…', () => { pullDialog(ws.path); }));
-    if (CB.breakup && CB.breakup.offered()) items.push('sep', item('Break up changes…', () => { CB.breakup.open(); }));
-    if (CB.reviews && CB.reviews.available() && CB.reviews.rewordCount()) items.push('sep', item('Reword reviewer drafts…', () => { CB.reviews.rewordDrafts(); }));
+    if (CB.breakup) items.push('sep', CB.breakup.offered() ? item('Break up changes…', () => { CB.breakup.open(); }) : offRow('Break up changes…', 'Nothing to break up here'));
+    if (CB.reviews && CB.reviews.available()) items.push('sep', CB.reviews.rewordCount() ? item('Reword reviewer drafts…', () => { CB.reviews.rewordDrafts(); }) : offRow('Reword reviewer drafts…', 'No reviewer drafts to reword'));
     const mine = new Set(S.chgStops.map(st => st.key));
-    if (S.reviewList.some(k => mine.has(k))) items.push('sep', item('Clear all review marks', () => setReviewed([...mine], false)));
+    items.push('sep', S.reviewList.some(k => mine.has(k)) ? item('Clear all review marks', () => setReviewed([...mine], false)) : offRow('Clear all review marks', 'No review marks'));
     return items;
   }
   if (CB.dock && CB.dock.headMenu) CB.dock.headMenu('changes', (at, layout) => {

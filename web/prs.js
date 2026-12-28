@@ -257,9 +257,11 @@
 
   const P = paneutil;
   const TAB_PRS = 'prs', TAB_FEEDBACK = 'feedback', TAB_CHECKS = 'checks', TAB_MERGE = 'merge';
+  const CHECKS_OFF = 'No failing checks';
   const STALE = 600000;   // ms after which what was read shows grey with its age
   const LINK = 'target="_blank" rel="noopener noreferrer"';
-  const menuItem = (label, action, { title = '', disabled = false, check = false } = {}) => ({ html: `<span class="mcheck">${check ? '✓' : ''}</span><span>${esc(label)}</span>`, title, disabled, action });
+  // a menu row off says why as its second line (off; w127d)
+  const menuItem = (label, action, { title = '', disabled = false, check = false, off = '' } = {}) => ({ html: `<span class="mcheck">${check ? '✓' : ''}</span><span>${esc(label)}</span>`, title, disabled: disabled || !!off, ...(off ? { desc: off } : {}), action });
   // pa-scale (D43): the pane's tier from its own size; short and wide lay the picked PR out in columns,
   // narrow and medium push it.
   const tierNow = () => P.tierOf(pane.clientWidth, pane.clientHeight);
@@ -352,6 +354,7 @@
     if (sp) { fillBodies(sp); wantThreads(sp); }
     mergeMoves(merges);
     pane.dataset.tier = tierNow();
+    fitMergeActs();
     stripTitle();
     const now = pane.querySelector('.tp-body');
     if (now) now.scrollTop = top;
@@ -423,9 +426,10 @@
     const fbN = stage.feedback ? stage.feedback.count : counts ? counts.open || '' : '';
     const tabs = P.tabs([{ id: TAB_PRS, label: 'Pull requests', short: 'PRs', count: tool.n, on: tab === TAB_PRS, ...mark('prs') },
       ...(gh ? [{ id: TAB_FEEDBACK, label: 'Feedback', count: fbN, on: tab === TAB_FEEDBACK, tip: fbN ? `What the reviewers said on GitHub: ${fbN} open thread${fbN === 1 ? '' : 's'}` : 'What the reviewers said on GitHub', ...mark('feedback') }] : []),
-      ...(checks.length ? [{ id: TAB_CHECKS, label: 'Checks', count: checks.length, on: tab === TAB_CHECKS, tip: 'The checks failing', st: 'fail', stTip: U.stageTip('fail') }] : []),
+      // Checks stands with GitHub on, off with none failing (w127d)
+      ...(checks.length ? [{ id: TAB_CHECKS, label: 'Checks', count: checks.length, on: tab === TAB_CHECKS, tip: 'The checks failing', st: 'fail', stTip: U.stageTip('fail') }] : gh ? [{ id: TAB_CHECKS, label: 'Checks', on: false, tip: CHECKS_OFF }] : []),
       ...(mergeOffered(sp) ? [U.mergeState(shipRows(sp)).key === 'done' ? { id: TAB_MERGE, label: 'Merged', on: tab === TAB_MERGE, tip: 'Every pull request is merged: what is left to clean up', ...mark('merge') }
-        : { id: TAB_MERGE, label: 'Merge', count: stage.merge ? stage.merge.count : '', countShort: stage.merge ? String(stage.merge.count).replace(' of ', '/') : '', on: tab === TAB_MERGE, tip: 'Merge in order, then clean up', ...mark('merge') }] : [])], { attr: 'data-pp-tab', label: 'Pull requests' });
+        : { id: TAB_MERGE, label: 'Merge', count: stage.merge ? stage.merge.count : '', countShort: stage.merge ? String(stage.merge.count).replace(' of ', '/') : '', on: tab === TAB_MERGE, tip: 'Merge in order, then clean up', ...mark('merge') }] : [])], { attr: 'data-pp-tab', label: 'Pull requests' }).replace(`data-pp-tab="${TAB_CHECKS}" aria-selected="false" tabindex="-1" title="${CHECKS_OFF}"`, `data-pp-tab="${TAB_CHECKS}" aria-selected="false" tabindex="-1" disabled title="${CHECKS_OFF}"`);
     const open = `<div class="tp pa pp${wide ? ' pp-wide' : ''}" data-tier="${tierNow()}" data-tab="${tab}"`;
     // one column: the PR picked takes the pane's place under its back line (pa-drill), tabs and list gone
     const pushed = pushedPR(sp, tab, rows);
@@ -474,7 +478,9 @@
   // drillHTML is a PR pushed over the list (one column): its back line, its facts, its open threads.
   function drillHTML(sp, pushed, rows) {
     const at = rows.indexOf(pushed), most = Math.max(0, ...rows.map(r => (r.pr ? (+r.pr.additions || 0) + (+r.pr.deletions || 0) : 0)));
-    return P.crumb({ back: 'Pull requests', name: `${pushed.ref} ${pushed.title}`, pos: `${at + 1} of ${rows.length}`, nav: rows.length > 1, attr: 'data-pp-drill' })
+    // ‹ › stand with one PR, off, saying why (w127d)
+    const one = rows.length < 2, crumb = P.crumb({ back: 'Pull requests', name: `${pushed.ref} ${pushed.title}`, pos: `${at + 1} of ${rows.length}`, attr: 'data-pp-drill' });
+    return (one ? crumb.replace(/title="(Previous|Next) \((K|J)\)"/g, 'disabled title="This workspace has only one PR"') : crumb)
       + `<div class="tp-body pp-drill" tabindex="-1" data-url="${esc(pushed.url)}"><div class="pa-row pp-pr pp-prx" tabindex="-1" data-open data-id="${esc(pushed.url)}" data-url="${esc(pushed.url)}" data-state="${esc(pushed.f ? pushed.f.state.key : '')}"><div class="tp-crx">${prDetailHTML(sp, pushed, most)}</div></div>${threadsHTML(sp, pushed)}</div>`;
   }
 
@@ -520,6 +526,8 @@
   // name, linking to their runs), its review, what keeps it from merging, its threads with the way
   // to them, its size and its last update; then what can be done with it. With GitHub off, what the
   // ledger records alone.
+  // notReady is why Mark ready is off on a PR that is no draft.
+  const notReady = pr => ({ merged: 'It is merged', closed: 'It is closed' }[dashutil.prState(pr).key] || 'Already ready for review');
   function prDetailHTML(sp, r, most = 0) {
     const { url, f, d, pr } = r, name = U.nameOf(url);
     const out = `<a class="tp-btn" href="${esc(url)}" ${LINK} title="${esc(`Open ${r.ref} on GitHub`)}">${P.ic('ext', 12)}Open on GitHub</a>`;
@@ -527,13 +535,15 @@
     if (!github()) {
       return (f ? P.kv('CI', `${P.ck(U.ciGlyph(f.ci.key), f.ci.text || 'No checks')} <span class="pa-q pp-ledger">from the ledger, GitHub is off</span>`) : '') + `<div class="tp-btns">${out}<span class="tp-sp"></span>${more}</div>`;
     }
-    if (!f) return (d.error ? errHTML({ title: 'Cannot read it', why: d.error }) : sp.detailsBusy ? P.skeleton(2) : '') + `<div class="tp-btns">${out}<span class="tp-sp"></span>${more}</div>`;
+    if (!f) return (d.error ? errHTML({ title: 'Cannot read it', why: d.error }) : sp.detailsBusy ? P.skeleton(2) : '') + `<div class="tp-btns">${out}${P.btn('Mark ready', { data: { pp: 'ready', url }, disabled: true, tip: d.error ? 'Cannot read the PR from GitHub' : 'Reading the PR from GitHub…' })}<span class="tp-sp"></span>${more}</div>`;
     const failing = f.ci.failing.map(c => (c.url ? `<a href="${esc(c.url)}" ${LINK} title="Open its run">${P.ck('fail', c.name)}</a>` : P.ck('fail', c.name))).join('');
     const people = f.review.people.map(p => `<span${p.at ? ` title="${esc(P.whenTip(p.at))}"` : ''}>${esc(p.login)} ${esc(p.text)}</span>`);
     const review = [f.review.text ? `<span>${esc(U.decisionWord(f.review.text))}</span>` : '', ...people].filter(Boolean).join(' · ') || '<span class="pa-q">No reviews yet</span>';
     const busy = sp.readying.has(url), failed = sp.readyErr.get(url);
     const why = !failed ? '' : failed.unknown ? `<div class="pp-ready-err pp-warn">${esc(failed.text)}</div>` : `<div class="pp-ready-err pp-err">Cannot mark it ready for review: ${esc(failed.text)}</div>`;
-    const ready = busy || U.readyOf(url, pr) ? P.btn(busy ? 'Marking ready…' : 'Mark ready', { data: { pp: 'ready', url }, disabled: busy, tip: busy ? `Marking ${name} ready for review…` : `Mark ${name} ready for review: its reviewers are notified (5 s to undo)` }) : '';
+    // Mark ready stands: off on a PR that is no draft, reading "Ready for review" (w127d)
+    const ready = busy || U.readyOf(url, pr) ? P.btn(busy ? 'Marking ready…' : 'Mark ready', { data: { pp: 'ready', url }, disabled: busy, tip: busy ? `Marking ${name} ready for review…` : `Mark ${name} ready for review: its reviewers are notified (5 s to undo)` })
+      : P.btn('Ready for review', { data: { pp: 'ready', url }, disabled: true, tip: notReady(pr) });
     const space = CB.askSpace && typeof CB.askSpace.openPR === 'function' ? P.btn('PR workspace', { data: { pp: 'space', url }, quiet: true, tip: 'Open PR workspace: its head in a worktree, beside an agent to ask about it' }) : '';
     return `<div class="pp-facts">${P.kv('CI', failing || P.ck(U.ciGlyph(f.ci.key), f.ci.text || 'No checks'))}${P.kv('Review', review)}${f.merge ? P.kv('Merge', esc(f.merge.text)) : ''}`
       + P.kv('Threads', esc(U.threadWords(pr)))
@@ -545,7 +555,7 @@
   // checksHTML is the Checks tab: a row per failing check, which opens on the way to its run.
   function checksHTML(sp, checks) {
     return checks.map(c => P.row({ id: c.id, st: 'fail', label: c.ref, text: c.name, ev: 'failed', evTone: 'fail', open: sp.openCheck === c.id, cls: 'pp-ck-row', data: { url: c.url },
-      detail: `<p>Its log is on GitHub: Workbench reads which checks failed, not what they printed.</p><div class="tp-btns">${c.run ? `<a class="tp-btn" href="${esc(c.run)}" ${LINK}>${P.ic('ext', 12)}Open its run</a>` : ''}`
+      detail: `<p>Its log is on GitHub: Workbench reads which checks failed, not what they printed.</p><div class="tp-btns">${c.run ? `<a class="tp-btn" href="${esc(c.run)}" ${LINK}>${P.ic('ext', 12)}Open its run</a>` : `<button class="tp-btn" disabled title="GitHub gave no run link for this check">${P.ic('ext', 12)}Open its run</button>`}`
         + `<a class="tp-btn tp-quiet" href="${esc(c.url + '/checks')}" ${LINK}>All checks of ${esc(c.ref)}</a></div>` })).join('');
   }
 
@@ -555,11 +565,15 @@
     const fb = sp.feedback, url = fb && sp.fbPR && list(fb.prs).some(p => p.url === sp.fbPR) ? sp.fbPR : '';
     const counts = fb ? U.fbCounts(fb.prs, url) : { open: '', resolved: '', reviews: '' }, filter = U.fbFilter(sp.fbFilter, fb ? counts : { open: 1, reviews: 0 });
     const rd = U.readOf(fb ? list(fb.prs).map(p => p.url) : [], U.toolOf(sp.info).prs), partTip = rd.partial ? `, of the ${rd.of} PR${rd.of === 1 ? '' : 's'} read` : '';
-    const readAll = rd.partial ? `<button class="pa-fc pp-readall hit" data-pp="readall" title="Read the feedback of the other ${rd.unread.length} too"${sp.feedbackBusy ? ' disabled' : ''}>${esc(rd.action)}</button>` : '';
+    // Read all stands once feedback is read, "All read" when every PR's is (w127d)
+    const readAll = rd.partial ? `<button class="pa-fc pp-readall hit" data-pp="readall" title="Read the feedback of the other ${rd.unread.length} too"${sp.feedbackBusy ? ' disabled' : ''}>${esc(rd.action)}</button>`
+      : fb ? '<button class="pa-fc pp-readall hit" data-pp="readall" disabled title="Every PR\'s feedback is read">All read</button>' : '';
     // when it was read is the head's one stamp; the bar says only that some PRs are not read yet
     const from = fb && rd.partial ? `<span class="pa-q pp-from" title="${esc(`Feedback of ${rd.of} of ${rd.all} PRs read ${P.whenTip(fb.fetchedAt)}`)}">${esc(rd.text)}</span>` : '';
     const plan = fb && U.toolOf(sp.info).ticket ? U.sendPlan(url ? list(fb.prs).filter(p => p.url === url) : fb.prs, new Set(), sentOf(sp), overrides(sp)) : null, sendAll = U.sendAllLabel(plan ? plan.n : 0);
-    const all1 = sendAll ? `<button class="tp-btn pp-sendall hit" data-pp="sendall" title="Hand every unresolved comment of others${url ? ' on ' + esc(U.refOf(url)) : ''} to the ticket's agent as one review round (asks first)">${esc(sendAll)}</button>` : '';
+    // with the ticket tool, Send stands: "Nothing to send" with none (w127d)
+    const all1 = !plan ? '' : plan.n ? `<button class="tp-btn pp-sendall hit" data-pp="sendall" title="Hand every unresolved comment of others${url ? ' on ' + esc(U.refOf(url)) : ''} to the ticket's agent as one review round (asks first)">${esc(sendAll)}</button>`
+      : `<button class="tp-btn pp-sendall hit" data-pp="sendall" disabled title="No unresolved comments of others to send">${esc(sendAll)}</button>`;
     const only = url ? `<button class="pa-fc pp-only hit" data-pp="fbclear" aria-pressed="true" title="Show every PR's feedback">${esc(U.refOf(url))} ×</button>` : '';
     const bar = P.bar({ chips: [{ id: U.FB_OPEN, label: 'Open', count: counts.open, on: filter === U.FB_OPEN, tip: 'Threads not resolved' + partTip }, { id: U.FB_RESOLVED, label: 'Resolved', count: counts.resolved, on: filter === U.FB_RESOLVED, tip: rd.partial ? 'Threads resolved' + partTip : '' },
       { id: U.FB_REVIEWS, label: 'Reviews', count: counts.reviews, on: filter === U.FB_REVIEWS, tip: 'Review summaries and conversation comments' + partTip }], right: only + readAll + from + all1, attr: 'data-pp-fc' });
@@ -618,12 +632,18 @@
     const box = sp.replying.has(it.id) ? replyHTML(sp, it) : reply ? `<button class="pp-rbox" data-pp="thread" data-act="${esc(reply.c)}" data-id="${esc(it.id)}" title="${esc(reply.title)}"${busy ? ' disabled' : ''}><span>Reply on GitHub…</span>${P.kbd('R')}</button>` : '';
     // Space includes a thread in the next round or leaves it out again, as on a draft in Comments; S
     // is Send to agent…, which opens the agent's composer: the thread goes now, with the user's own note
-    const round = U.isOpen(it) && (inFile || drafted)
-      ? P.btn(drafted ? 'Leave out' : 'Include in round', { key: 'Space', data: { pp: 'toagent', id: it.id }, tip: drafted ? 'Take its draft out of the next round' : 'Leave it in Comments as a draft for the next round, which the header sends' }) : '';
-    const send = !U.isOpen(it) ? '' : round + (P.btn('Send to agent…', { key: 'S', data: { pp: 'note', id: it.id }, tip: 'Hand it to the ticket\'s agent now, with a note of yours if you like (your answer, or what to do about it)' }));
-    // the thread's mark, stated once, as the control that changes it
-    const mark = it.url && U.isOpen(it) && !it.mine ? U.triageOf(it, { [it.url]: store.get(triageKey(it.url), '') }) : '';
-    const tri = mark ? `<select class="pp-tri" data-pp-tri="${esc(it.id)}" aria-label="What this comment needs" title="What this comment needs: yours to change">${Object.entries(U.TRIAGE).map(([k, v]) => `<option value="${k}"${k === mark ? ' selected' : ''}>${esc(v.label)}</option>`).join('')}</select>` : '';
+    // they stand on a resolved thread too, off, saying why (w127d)
+    const shut = U.isOpen(it) ? '' : 'This thread is resolved';
+    const roundWhy = shut || (inFile || drafted ? '' : it.missing ? 'Its file is not in this workspace' : 'Only a comment on a line of code goes in a round: Send to agent… instead');
+    const round = roundWhy ? P.btn('Include in round', { data: { pp: 'toagent', id: it.id }, disabled: true, tip: roundWhy })
+      : P.btn(drafted ? 'Leave out' : 'Include in round', { key: 'Space', data: { pp: 'toagent', id: it.id }, tip: drafted ? 'Take its draft out of the next round' : 'Leave it in Comments as a draft for the next round, which the header sends' });
+    const send = round + (shut ? P.btn('Send to agent…', { data: { pp: 'note', id: it.id }, disabled: true, tip: shut })
+      : P.btn('Send to agent…', { key: 'S', data: { pp: 'note', id: it.id }, tip: 'Hand it to the ticket\'s agent now, with a note of yours if you like (your answer, or what to do about it)' }));
+    // the thread's mark, stated once, as the control that changes it; off on a resolved thread or one
+    // of yours
+    const triWhy = shut ? 'Resolved threads need nothing' : it.mine ? 'Your own comment' : '';
+    const mark = it.url ? U.triageOf(it, { [it.url]: store.get(triageKey(it.url), '') }) : '';
+    const tri = mark ? `<select class="pp-tri" data-pp-tri="${esc(it.id)}" aria-label="What this comment needs" title="${esc(triWhy || 'What this comment needs: yours to change')}"${triWhy ? ' disabled' : ''}>${Object.entries(U.TRIAGE).map(([k, v]) => `<option value="${k}"${k === mark ? ' selected' : ''}>${esc(v.label)}</option>`).join('')}</select>` : '';
     const settleBtn = settle ? P.btn(settle.label, { key: 'X', data: { pp: 'thread', act: settle.c, id: it.id }, tip: settle.title, disabled: busy }) : '';
     return `${place}${code}<div class="pp-md" data-md="${esc(it.id)}"></div>${replies}${box}<div class="tp-btns">${busy ? SPIN : ''}${send}${settleBtn}${tri}</div>`;
   }
@@ -736,7 +756,8 @@
     return [menuItem('Refresh', () => refresh(sp), { title: gh ? 'Read these pull requests from GitHub again, and their feedback where it was read' : 'List the pull requests again' }),
       menuItem(ann.label, () => copyAnnounce(sp), { title: ann.title, disabled: ann.disabled }),
       menuItem(tool.n === 1 ? 'Open on GitHub' : `Open all ${tool.n} on GitHub`, () => { for (const url of tool.prs) window.open(url, '_blank', 'noopener,noreferrer'); }),
-      ...(drafts.length ? [menuItem(`Mark ${drafts.length === 1 ? 'the draft' : `${drafts.length} drafts`} ready for review`, () => readyAll(sp), { title: U.readyBatchText(drafts) })] : []),
+      ...(drafts.length ? [menuItem(`Mark ${drafts.length === 1 ? 'the draft' : `${drafts.length} drafts`} ready for review`, () => readyAll(sp), { title: U.readyBatchText(drafts) })]
+        : gh && tool.ticket ? [menuItem('Mark the drafts ready for review', () => {}, { off: 'No drafts to mark ready' })] : []),
       ...(gh ? [menuItem('Show resolved threads in the editors', () => { showAll = !showAll; store.set('prs.resolved', showAll); syncMarkers(); }, { check: showAll, title: 'Also mark the resolved threads on their lines' }),
         menuItem('Send all open to agent…', () => { sp.picked.clear(); confirmSend(sp); }, { title: why || 'Hand every unresolved comment of others to the ticket\'s Claude session as a review round (asks first)', disabled: !!why })] : [])];
   }
@@ -749,7 +770,7 @@
       return [menuItem('Open on GitHub', () => window.open(url, '_blank', 'noopener,noreferrer')), menuItem('Copy link', () => copy(url, `the link of ${U.refOf(url)}`)),
         ...(gh ? [menuItem('Checks on GitHub', () => window.open(url + '/checks', '_blank', 'noopener,noreferrer')),
           menuItem('All its feedback', () => { sp.fbPR = url; sp.fbFilter = ''; sp.tab = TAB_FEEDBACK; loadFeedback(sp, [url]); render(); }, { title: 'What its reviewers said on GitHub, read again: open, resolved and reviews, this PR alone' }),
-          ...(U.readyOf(url, pr) ? [menuItem('Mark ready for review', () => confirmReady(sp, url))] : []),
+          menuItem('Mark ready for review', () => confirmReady(sp, url), { off: U.readyOf(url, pr) ? '' : notReady(pr) }),
           ...(CB.askSpace && typeof CB.askSpace.openPR === 'function' ? [menuItem('Open PR workspace', () => CB.askSpace.openPR(url))] : [])] : [])];
     }
     if (el.matches('.pp-fb-row')) {
@@ -757,10 +778,13 @@
       if (!it) return [];
       const acts = U.threadActs(it, { github: github(), busy: sp.threadBusy.has(it.id) });
       const ref = U.refOf(prOfItem(sp, it.id)), drafted = !!draftFor(sp, it, ref);
-      return [...(U.isOpen(it) && (drafted || U.draftOf(it, ref)) ? [menuItem(drafted ? 'Leave out' : 'Include in round', () => toAgent(sp, it))] : []),
-        ...(U.isOpen(it) ? [menuItem('Send to agent…', () => startNote(sp, it.id), { title: 'Hand it to the ticket\'s agent now, with a note of yours if you like' })] : []),
+      // the rows stand on a resolved thread too, off with why (w127d)
+      const shut = U.isOpen(it) ? '' : 'This thread is resolved', inFile = it.kind === U.THREAD && !it.missing && !!it.rel;
+      const fileWhy = it.missing ? 'Its file is not in this workspace' : 'It is on no line of code';
+      return [menuItem(drafted ? 'Leave out' : 'Include in round', () => toAgent(sp, it), { off: shut || (drafted || U.draftOf(it, ref) ? '' : fileWhy) }),
+        menuItem('Send to agent…', () => startNote(sp, it.id), { title: 'Hand it to the ticket\'s agent now, with a note of yours if you like', off: shut }),
         ...acts.map(a => menuItem(a.label, () => (a.c === U.THREAD_REPLY ? startReply(sp, it.id) : threadWrite(sp, it, a.c)), { title: a.title })),
-        ...(it.kind === U.THREAD && !it.missing && it.rel ? [menuItem('Show in editor', () => goTo(sp, it))] : []),
+        menuItem('Show in editor', () => goTo(sp, it), { off: inFile ? '' : fileWhy }),
         ...(it.url ? [menuItem('Open on GitHub', () => window.open(it.url, '_blank', 'noopener,noreferrer'))] : [])];
     }
     if (el.matches('.pp-ck-row')) return [menuItem('All checks on GitHub', () => window.open(url + '/checks', '_blank', 'noopener,noreferrer'))];
@@ -1180,7 +1204,7 @@
     const act = e.target.closest('.cb-cm-act[data-c]');
     if (act && !act.disabled) { cardAct(sp, act); return; }
     const tab = e.target.closest('[data-pp-tab]');
-    if (tab) setTab(sp, tab.dataset.ppTab);
+    if (tab && !tab.disabled) setTab(sp, tab.dataset.ppTab);
   });
   pane.addEventListener('change', e => {
     const sel = e.target.closest && e.target.closest('select[data-pp-tri]'), sp = here(), it = sel && sp ? itemOf(sp, sel.dataset.ppTri) : null;
@@ -1227,7 +1251,7 @@
   });
   // The shared row (Rule 0.7): a click or Enter opens a row in place, Esc closes it, J and K move,
   // [ and ] step the tabs, a right click is the row's ⋯. Wide, a PR's row picks the PR shown beside.
-  const tabIds = () => [...pane.querySelectorAll('[data-pp-tab]')].map(t => t.dataset.ppTab);
+  const tabIds = () => [...pane.querySelectorAll('[data-pp-tab]:not(:disabled)')].map(t => t.dataset.ppTab);
   const paneRows = CB.pane.rows(pane, {
     row: '.pp .pa-row',
     group: '.pa-list, .pa-ctx, .pa-detail',
@@ -1286,13 +1310,25 @@
   // within the short tier the columns come and go at SHORT_TABS + the low floor, which is no tier's edge
   let colsDrawn = isWide();
   const recol = () => { const now = isWide(); if (now === colsDrawn) return; colsDrawn = now; if (shown() && pane.querySelector('.pp')) render(); };
-  if (typeof ResizeObserver === 'function') new ResizeObserver(recol).observe(pane);
-  addEventListener('resize', recol);
+  // fitMergeActs keeps the Merge tab's five buttons inside the pane (w127i): where they do not all fit
+  // on one line, the ones off give way (.fit; Merge N in order stays, off or on, and a busy one keeps
+  // its box); what is left wraps inside the pane if it must. It measures again as the pane's width changes.
+  function fitMergeActs() {
+    const acts = pane.querySelector('.ps-head .ps-acts');
+    fitMergeActs.w = pane.clientWidth;
+    if (!acts) return;
+    acts.classList.remove('fit');
+    const tops = new Set([...acts.children].filter(b => b.getClientRects().length).map(b => Math.round(b.getBoundingClientRect().top)));
+    acts.classList.toggle('fit', tops.size > 1);
+  }
+  const refit = () => { if (pane.clientWidth !== fitMergeActs.w) fitMergeActs(); };
+  if (typeof ResizeObserver === 'function') new ResizeObserver(() => { recol(); refit(); }).observe(pane);
+  addEventListener('resize', () => { recol(); refit(); });
   CB.pane.summary('prs', summaryLine);
   // The pushed PR's back line: back, and the PR before and after.
   pane.addEventListener('click', e => {
     const b = e.target.closest('[data-pp-drill]'), sp = here();
-    if (!b || !sp) return;
+    if (!b || b.disabled || !sp) return;
     const urls = U.toolOf(sp.info).prs, at = urls.indexOf(sp.openPR), was = sp.openPR;
     if (b.dataset.ppDrill === 'back') sp.openPR = '';
     else sp.openPR = urls[Math.max(0, Math.min(urls.length - 1, at + (b.dataset.ppDrill === 'prev' ? -1 : 1)))] || was;
@@ -1413,7 +1449,7 @@
       return `<div class="ps-row" data-url="${esc(r.url)}"${res ? ` data-res="${esc(res.state)}"` : ''}><b class="ps-ref">${esc(r.ref)}</b><span class="ps-title wclip"${held ? ` title="Waits: ${esc(held)}"` : ''}>${esc(step || (shared ? '' : r.title))}</span>` +
         `${ciHTML(r.ci, mc.tone === 'merged')}${chip}${merging ? '<span class="ps-live"></span>' : ''}</div>`;
     }).join('')}${tail.map(x => `<div class="ps-row ps-step" data-step="${x.id}" data-state="${x.state}"><b class="ps-ref">${esc(x.label)}</b><span class="ps-title wclip">${esc(x.text)}</span>` +
-      `${x.act ? `<button class="btn" data-ps="${x.id}" title="Preview what clean up removes, then confirm">${esc(x.act)}</button>` : x.state === 'done' ? chipHTML('Done', 'merged') : ''}</div>`).join('')}</div>`;
+      `${x.act ? `<button class="btn" data-ps="${x.id}" title="${esc(x.off || 'Preview what clean up removes, then confirm')}"${x.off ? ' disabled' : ''}>${esc(x.act)}</button>` : x.state === 'done' ? chipHTML('Done', 'merged') : ''}</div>`).join('')}</div>`;
     const cards = `<div class="ps-cards"><div class="ps-card"><div class="ps-sec">Follow-ups</div>Declined findings can become tickets<div class="ps-row2">` +
         `<button class="btn" data-ps="ask-followups" title="Message the agent to file follow-up tickets from the declined findings">Ask for follow-ups</button></div></div></div>`;
     const rv = CB.reviews && CB.reviews.state ? CB.reviews.state(rootOf(sp)) : null;

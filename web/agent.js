@@ -1110,7 +1110,14 @@
   function renderBar() {
     if (renaming) return;
     const c = current(), h = holder();
-    if (!h) { setHTML(barEl, ''); return; }
+    // no chat to switch or start (a workspace that is no project yet): the chats' menu and New chat
+    // stay in the head, disabled, saying why (w127c)
+    if (!h) {
+      setHTML(barEl, '<span class="ag-chat-st" role="status"><b>Chat</b></span>' +
+        `<button class="ag-conv" data-ag="chats" data-menu disabled title="${esc(NO_PROJECT)}"><span class="ag-conv-dot"></span><span class="ag-conv-title">New chat</span><span class="chev-d"></span></button>` +
+        `<button class="icon-btn ag-new" data-ag="new" data-menu disabled title="${esc(NO_PROJECT)}" aria-label="New chat">${ICON.plus}</button>`);
+      return;
+    }
     const title = c ? agentutil.titleOf(c) : 'New chat';
     const tip = `${title}\n${labelOf(h)}, ${modelText(h)}${h.effort ? ', effort ' + h.effort : ''}\nYour chats: switch, rename, delete`;
     const chip = [h.model && agentutil.modelName(h.agent, h.model), h.effort].filter(Boolean).join(' · ');
@@ -1648,14 +1655,17 @@
     const hint = running ? `${label} is answering; Stop ends the turn` : busy ? 'Uploading the images…' : 'Enter sends · Shift+Enter starts a new line';
     if (CB.motion) CB.motion.text(hintEl, hint, { box: null }); else hintEl.textContent = hint;
     fitHint();
-    for (const el of [agentEl, modelEl, effortEl]) el.classList.toggle('hidden', !h);
-    const actsAt = !!h && h.kind !== agentutil.QUESTION && h.kind !== 'briefing', full = fullAccessOf(h);
+    // the pickers stay in their row with no chat to set (a workspace that is no project yet), disabled,
+    // saying why (w127c); access is left out only where a chat cannot act (a question, a briefing)
+    agentEl.classList.toggle('hidden', !h);
+    const actsAt = !h || (h.kind !== agentutil.QUESTION && h.kind !== 'briefing'), full = !!h && fullAccessOf(h);
+    for (const el of [modelEl, effortEl, accessEl]) el.disabled = !h;
     accessEl.classList.toggle('hidden', !actsAt);
     accessEl.classList.toggle('full', full);
     accessEl.setAttribute('aria-pressed', String(full));
-    accessEl.title = full ? `${label} can edit files and run commands here (auto mode). Click to make this chat read-only.`
+    accessEl.title = !h ? NO_PROJECT : full ? `${label} can edit files and run commands here (auto mode). Click to make this chat read-only.`
       : `${label} only reads and proposes here. Click to give this chat full access: edit files and run commands.`;
-    setHTML(accessEl, `<span class="ag-access-ic" data-ic="${full ? 'edit' : 'lock'}">${full ? ICON.edit : ICON.lock}</span><span class="ag-pick-v">${full ? 'Full access' : 'Read-only'}</span>`);
+    setHTML(accessEl, `<span class="ag-access-ic" data-ic="${full ? 'edit' : 'lock'}">${full ? ICON.edit : ICON.lock}</span><span class="ag-pick-v">${!h ? 'Access' : full ? 'Full access' : 'Read-only'}</span>`);
     const att = h && h.attach;
     const ctxText = agentutil.contextLabel(att || edit);
     ctxEl.classList.toggle('hidden', !ctxText);
@@ -1663,7 +1673,13 @@
       : ctxText ? 'What the editor shows goes with your question: the file open, and the lines selected' : '';
     setHTML(ctxEl, !ctxText ? '' : att ? `${ICON.change}<span class="ag-ctx-text">${esc(ctxText)}</span><button class="ag-ctx-x" data-ag="unattach" title="Ask without the change">${ICON.x}</button>`
       : `${ICON.file}<span class="ag-ctx-text">${esc(ctxText)}</span>`);
-    if (!h) { fitPicks(); return; }
+    if (!h) {
+      modelEl.title = effortEl.title = NO_PROJECT;
+      setHTML(modelEl, '<span class="ag-pick-k">Model</span><span class="ag-pick-v"></span><span class="chev-d"></span>');
+      setHTML(effortEl, '<span class="ag-pick-k">Effort</span><span class="ag-pick-v"></span><span class="chev-d"></span>');
+      fitPicks();
+      return;
+    }
     agentEl.title = `${label} answers in this chat. For another agent, start a new chat (+)`;
     setHTML(agentEl, `${mark(h.agent)}<span class="ag-pick-v">${esc(label)}</span>`);
     modelEl.title = `Model of ${label}'s next turns: ${modelText(h)}`;
@@ -1674,11 +1690,20 @@
   }
 
   // fitEmpty leaves out a new chat's title and words where a word of them is wider than the pane (a
-  // workspace's name in a pane 100px wide), rather than draw it past the pane's edge (w125c2)
+  // workspace's name in a pane 100px wide), rather than draw it past the pane's edge (w125c2); and
+  // where they don't fit what shows of the chat in height (wrapped tall in a narrow pane), the words
+  // first, then the title, rather than draw them past it to be scrolled to (w127k)
   function fitEmpty() {
-    for (const el of msgsEl.querySelectorAll('.ag-empty-title, .ag-empty-text')) {
+    const els = [...msgsEl.querySelectorAll('.ag-empty-title, .ag-empty-text')];
+    for (const el of els) {
       el.classList.remove('gone');
       if (el.clientWidth && wbutil.overflows(el)) el.classList.add('gone');
+    }
+    if (!msgsEl.clientHeight) return;
+    for (const el of els.reverse()) {
+      if (el.classList.contains('gone') || !el.clientWidth) continue;
+      const box = msgsEl.getBoundingClientRect(), top = box.top + msgsEl.clientTop, r = el.getBoundingClientRect();
+      if (r.top < top - 0.5 || r.bottom > top + msgsEl.clientHeight + 0.5) el.classList.add('gone');
     }
   }
 
@@ -1701,6 +1726,19 @@
       for (const t of cuts) { v.textContent = t; if (!wbutil.overflows(el)) break; }
       el.setAttribute('aria-label', [key && key.textContent, whole].filter(Boolean).join(' '));
     }
+    fitFoot();
+  }
+
+  // fitFoot keeps the composer in the pane docked short and focused: in a narrow pane its pickers stack
+  // a line each under the text, taller than the pane leaves it, Send past the pane's foot (w127l: 100px
+  // beside the kept sidebar). They give way, the text, Attach and Send left
+  function fitFoot() {
+    const box = paneEl && $('.ag-box', paneEl), compose = paneEl && $('.ag-compose', paneEl);
+    if (!box || !compose) return;
+    box.classList.remove('ag-tight');
+    if (!paneEl.classList.contains('ag-short') || !box.matches(':focus-within')) return;
+    const room = paneEl.getBoundingClientRect().top + paneEl.clientTop + paneEl.clientHeight;
+    if (compose.getBoundingClientRect().bottom > room + 0.5) box.classList.add('ag-tight');
   }
 
   // fitPlaceholder shows the composer's placeholder on one line: whole, else cut where a word ends
@@ -2050,7 +2088,8 @@
       action: e => { if (e.target.closest('.ag-mi-del')) remove(s.id); else openConv(s.id); },
     }));
     if (!items.length) items.push({ html: '<span class="mcheck"></span><span class="msub">No chats yet</span>', action: () => true });
-    if (current()) items.push('sep', { html: '<span class="mcheck"></span><span>Rename chat…</span>', action: () => { startRename(); } });
+    items.push('sep', current() ? { html: '<span class="mcheck"></span><span>Rename chat…</span>', action: () => { startRename(); } }
+      : { html: '<span class="mcheck"></span><span>Rename chat…</span>', disabled: true, desc: 'A new chat has nothing to rename yet', action: () => true });
     if (fixed(scope)) {
       items.push('sep', ...agentutil.sessionItems().map(s => ({ html: `<span class="mcheck"></span><span>${esc(s.label)}</span>`, action: () => { newSession(s.dialog); } })));
     }
@@ -2210,7 +2249,7 @@
       }
     });
     barEl.addEventListener('click', e => {
-      const b = e.target.closest('[data-ag]');
+      const b = e.target.closest('[data-ag]:not(:disabled)');
       if (b && b.dataset.ag === 'new') newMenu(b);
       else if (b && b.dataset.ag === 'chats') chatsMenu(b);
     });
@@ -2235,7 +2274,10 @@
       clearTimeout(scrollTimer);
       scrollTimer = setTimeout(keepScroll, KEEP_DELAY);
     }, { passive: true });
-    if (typeof ResizeObserver === 'function') new ResizeObserver(() => fitFolds(msgsEl)).observe(msgsEl); // a narrower panel makes a preview taller
+    // a narrower panel makes a preview taller; one grown taller shows a new chat's words again (the
+    // container query on its height hides them docked short), fitted in the next frame: the composer
+    // can keep its size meanwhile, so its observer is no cue (w127h)
+    if (typeof ResizeObserver === 'function') new ResizeObserver(() => { fitFolds(msgsEl); requestAnimationFrame(fitEmpty); }).observe(msgsEl);
     addEventListener('pagehide', () => { flushDraft(); keepScroll(); });
 
     CB.rpTabs.agent = {

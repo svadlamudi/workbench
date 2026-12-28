@@ -856,32 +856,72 @@
   }
 
   // The session tabs scroll sideways in their own strip, so the + after them stays in reach.
+  const NO_WORKSPACE = 'Open a workspace to use the terminal';
   const tabsBar = $('#bTermTabs');
   tabsBar.innerHTML = '<span class="term-tabs"></span><button class="term-add" data-new title="New shell" aria-label="New shell">+</button>'
     + `<button class="term-add term-more" data-menu title="New Claude or Codex, and the terminals whose tab is hidden" aria-label="More terminals" aria-haspopup="menu" aria-expanded="false">${CB.icon ? CB.icon('chevron-down', 11) : '▾'}</button>`
     // the terminals whose tab is hidden, still running: a quiet count, one click to reopen (W122a)
-    + '<button class="term-hidden" data-hidden hidden></button>';
+    + `<button class="term-hidden" data-hidden>${CB.icon ? CB.icon('eye', 12) : ''}<span class="term-hidden-l"></span></button>`;
   const tabStrip = tabsBar.firstElementChild, hiddenBtn = tabsBar.querySelector('.term-hidden');
   // hiddenOf is a workspace's sessions whose tab is hidden (closeTab), still running
   const hiddenOf = h => h.infos.filter(s => h.closed.has(s.name) && !killing.has(s.name));
-  // paintHidden says how many are hidden, "2 hidden", nothing when none: one reopens at its click, more
-  // are each a click in its menu (W122a)
+  const hiddenLabel = hiddenBtn.querySelector('.term-hidden-l');
+  // paintHidden says how many are hidden, "2 hidden", and "None hidden", disabled, when none (w127c): one
+  // reopens at its click, more are each a click in its menu (W122a)
   function paintHidden(h) {
     const hid = h ? hiddenOf(h) : [];
-    hiddenBtn.hidden = !hid.length;
-    if (!hid.length) return;
-    const names = hid.map(s => labelOf(h, s));
-    hiddenBtn.textContent = `${hid.length} hidden`;
-    hiddenBtn.title = hid.length === 1 ? `Reopen ${names[0]}: still running, its tab hidden` : `Hidden, still running: ${names.join(', ')}`;
-    hiddenBtn.setAttribute('aria-label', hid.length === 1 ? `Reopen ${names[0]}, hidden` : `${hid.length} hidden terminals: ${names.join(', ')}`);
-    if (hid.length > 1) hiddenBtn.setAttribute('aria-haspopup', 'menu'); else hiddenBtn.removeAttribute('aria-haspopup');
+    hiddenBtn.disabled = !hid.length;
+    if (!hid.length) {
+      hiddenLabel.textContent = 'None hidden';
+      hiddenBtn.title = h ? 'No hidden terminals' : NO_WORKSPACE;
+      hiddenBtn.setAttribute('aria-label', 'None hidden');
+      hiddenBtn.removeAttribute('aria-haspopup');
+    } else {
+      const names = hid.map(s => labelOf(h, s));
+      hiddenLabel.textContent = `${hid.length} hidden`;
+      hiddenBtn.title = hid.length === 1 ? `Reopen ${names[0]}: still running, its tab hidden` : `Hidden, still running: ${names.join(', ')}`;
+      hiddenBtn.setAttribute('aria-label', hid.length === 1 ? `Reopen ${names[0]}, hidden` : `${hid.length} hidden terminals: ${names.join(', ')}`);
+      if (hid.length > 1) hiddenBtn.setAttribute('aria-haspopup', 'menu'); else hiddenBtn.removeAttribute('aria-haspopup');
+    }
+    fitHidden();
   }
+  // fitHidden keeps the count inside the sub-tabs' room, the + and ▾ first: its words, else its icon
+  // alone (bare), else none, then a row of the slot head's ⋯ (gone, headMenu below), as the Agent's
+  // session head drops a control (w127c: "None hidden" was cut in a bottom slot under 386px). "None
+  // hidden" gives way to the terminals' tabs too, never scrolling one out of sight.
+  const squeezed = () => wbutil.overflows(tabsBar) || (hiddenBtn.disabled && wbutil.overflows(tabStrip));
+  function fitHidden() {
+    if (!tabsBar.clientWidth || typeof wbutil === 'undefined') return; // not drawn: fitted once it is
+    hiddenBtn.classList.remove('bare', 'gone');
+    for (const step of ['bare', 'gone']) {
+      if (!squeezed()) return;
+      hiddenBtn.classList.add(step);
+    }
+  }
+  // a head's width, which the count's fit does not change, fits it at once; the sub-tabs' own (drawn,
+  // moved to another head) in the next frame, as fitting it there changes the size told (Chrome's loop)
+  if (typeof ResizeObserver !== 'undefined') {
+    const heads = new ResizeObserver(fitHidden);
+    for (const head of document.querySelectorAll('.pane-head')) heads.observe(head, { box: 'border-box' });
+    let later = 0;
+    new ResizeObserver(() => { if (!later) later = requestAnimationFrame(() => { later = 0; fitHidden(); }); }).observe(tabsBar);
+  }
+  if (CB.dock && CB.dock.headMenu) CB.dock.headMenu('terminal', (at, layout) => {
+    if (!hiddenBtn.classList.contains('gone') || !tabsBar.closest('.pane-head') || !tabsBar.closest('.pane-head').contains(at)) return false;
+    const off = hiddenBtn.disabled;
+    showMenu(at, [{ label: hiddenLabel.textContent, icon: 'eye', disabled: off, desc: off ? hiddenBtn.title : '', title: hiddenBtn.title, action: () => { reopenHidden(at); } }, 'sep', ...layout]);
+    return true;
+  });
   tabStrip.setAttribute('data-mo', ''); // its first draw for a workspace only changes (renderTabs); later ones move
   let revealedTab = ''; // the workspace, its active session and its tabs, when that tab was last scrolled into view
 
   function renderTabs() {
     const h = current && hosts.get(current);
-    tabsBar.classList.toggle('no-workspace', !h);
+    // no workspace (beside the board, no session shown): + and ▾ stay, disabled, saying why (w127c)
+    for (const b of tabsBar.querySelectorAll(':scope > .term-add')) {
+      b.disabled = !h;
+      if (!h) b.title = NO_WORKSPACE; else b.title = b.classList.contains('term-more') ? 'New Claude or Codex, and the terminals whose tab is hidden' : 'New shell';
+    }
     paintHidden(h);
     const left = tabStrip.scrollLeft;
     const tabs = h ? [...tabsOf(h).map(s => [s.name, tabHtml(h, s)]), ...(opening.get(h.path) || []).map(o => [o.id, openingHtml(o)])] : [], html = tabs.map(t => t[1]).join('');
@@ -1048,14 +1088,17 @@
     if (!info) return;
     const items = [{ html: '<span class="mcheck"></span><span>Rename…</span>', title: 'Double-click the tab does the same', action: () => { rename(name); } }];
     // The dashboard knows whether an exited claude left a conversation; Resume finds out otherwise.
-    if (info.dead && info.kind === 'claude') {
-      items.push(conversations.get(name) === false
-        ? { html: '<span class="mcheck">⟳</span><span>Restart Claude</span>', title: 'Claude exited before a conversation began: start it again', action: () => { restart(name); } }
-        : { html: '<span class="mcheck">⟳</span><span>Resume Claude</span>', action: () => { resume(name); } });
+    // a Claude still running is drawn Resume Claude, disabled, as is End several… with one terminal (w127c)
+    if (info.kind === 'claude') {
+      items.push(!info.dead ? { html: '<span class="mcheck">⟳</span><span>Resume Claude</span>', disabled: true, desc: 'Claude is still running', title: 'Claude is still running', action: () => true }
+        : conversations.get(name) === false
+          ? { html: '<span class="mcheck">⟳</span><span>Restart Claude</span>', title: 'Claude exited before a conversation began: start it again', action: () => { restart(name); } }
+          : { html: '<span class="mcheck">⟳</span><span>Resume Claude</span>', action: () => { resume(name); } });
     }
     items.push({ html: `<span class="mcheck"></span><span>Clear history</span><span class="mkey">${CTRL_L}</span>`, action: () => clear(name) });
     items.push('sep', { html: '<span class="mcheck"></span><span>End session</span>', title: 'Ends this terminal and what runs in it, with 5 s to undo (× only hides its tab)', action: () => { endTab(name); } });
-    if (h.infos.length > 1) items.push({ html: '<span class="mcheck"></span><span>End several…</span>', title: 'Pick which of this workspace\'s terminals to end, open or not', action: () => { askEnd(); } });
+    items.push(h.infos.length > 1 ? { html: '<span class="mcheck"></span><span>End several…</span>', title: 'Pick which of this workspace\'s terminals to end, open or not', action: () => { askEnd(); } }
+      : { html: '<span class="mcheck"></span><span>End several…</span>', disabled: true, desc: 'Only one terminal here', title: 'Only one terminal here', action: () => true });
     showMenu(tab, items);
   }
 
@@ -1065,12 +1108,13 @@
   function addMenu(anchor) {
     const h = current && hosts.get(current);
     const t = wsTab(current);
-    const groups = [];
-    if (t.state === 'open') groups.push(KINDS.map(([kind, label]) => ({ html: `<span class="mcheck">+</span><span>New ${label}</span>`, action: () => { newSession(kind); } })));
-    else if (t.state === 'pending' && !t.cleaned && t.key && !(h && h.infos.some(s => s.role === 'ticket'))) groups.push([{ html: '<span class="mcheck">+</span><span>New ticket workspace…</span>', action: () => { newTicket(t.key); } }]);
+    // the kinds of session are drawn in every state, disabled with why where none can start (w127c)
+    const groups = [], why = t.state === 'open' ? '' : unavailable(t);
+    groups.push(KINDS.map(([kind, label]) => (why ? { html: `<span class="mcheck">+</span><span>New ${label}</span>`, disabled: true, desc: why, title: why, action: () => true }
+      : { html: `<span class="mcheck">+</span><span>New ${label}</span>`, action: () => { newSession(kind); } })));
+    if (t.state === 'pending' && !t.cleaned && t.key && !(h && h.infos.some(s => s.role === 'ticket'))) groups.push([{ html: '<span class="mcheck">+</span><span>New ticket workspace…</span>', action: () => { newTicket(t.key); } }]);
     const running = h ? hiddenOf(h) : [];
     if (running.length) groups.push(reopenItems(h, running));
-    if (!groups.length) groups.push([{ html: `<span class="mcheck"></span><span class="msub">${esc(unavailable(t))}</span>`, action: () => true }]);
     showMenu(anchor, groups.flatMap((g, i) => (i ? ['sep', ...g] : g)));
   }
 
@@ -1522,6 +1566,7 @@
     if (tab && e.button === 1) { e.preventDefault(); xTab(tab.dataset.name); }
   });
   tabsBar.addEventListener('click', e => {
+    if (e.target.closest(':disabled')) return;
     const add = e.target.closest('.term-add');
     if (add) { if (add.hasAttribute('data-menu')) addMenu(add); else newShell(); return; }
     if (e.target.closest('.term-hidden')) { reopenHidden(hiddenBtn); return; }

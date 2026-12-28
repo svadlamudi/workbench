@@ -679,7 +679,7 @@ function treeMenu(p, rel, dir) {
   const path = rel ? p.path + '/' + rel : p.path, item = (label, action) => ({ html: `<span class="mcheck"></span><span>${label}</span>`, action });
   const copy = (text, what) => navigator.clipboard.writeText(text).then(() => toast(`Copied ${what}`, 2000), err => CB.notify.fail({ text: `Could not copy ${what}`, also: String(err && err.message || err) }));
   const items = [dir ? item(S.expanded.has(rel) ? 'Close' : 'Open', () => toggleDir(rel)) : item('Open', () => openFile(path, { preview: false }).catch(() => {}))];
-  if (!dir && S.chgByPath.has(path)) items.push(item('Open diff', () => CB.groups.open(path, { kind: 'review', preview: true, focus: true, push: true }).catch(() => {})));
+  if (!dir) items.push(S.chgByPath.has(path) ? item('Open diff', () => CB.groups.open(path, { kind: 'review', preview: true, focus: true, push: true }).catch(() => {})) : offRow('Open diff', NO_FILE_CHANGES));
   items.push('sep', item('Copy path', () => copy(path, 'the path')));
   if (rel) items.push(item('Copy relative path', () => copy(rel, 'the relative path')));
   return items;
@@ -924,10 +924,11 @@ function openReviewMenu(anchor) {
     item(S.chgFilter === 'pending', 'Unreviewed changes', 'U', () => setChangeFilter('pending')),
     'sep',
   ];
-  if (atChange) items.push(item(false, 'Toggle reviewed: change at caret', 'X', toggleReviewed));
-  if (fileState) items.push(item(false, fileState === 'all' ? 'Mark file as not reviewed' : 'Mark file as reviewed', 'Shift+X', toggleFileReviewed));
+  // each mark keeps its row, off with why its second line (w127b: never left out by state)
+  items.push(atChange ? item(false, 'Toggle reviewed: change at caret', 'X', toggleReviewed) : offRow('Toggle reviewed: change at caret', 'Put the caret in a change'));
+  items.push(fileState ? item(false, fileState === 'all' ? 'Mark file as not reviewed' : 'Mark file as reviewed', 'Shift+X', toggleFileReviewed) : offRow('Mark file as reviewed', path ? NO_FILE_CHANGES : 'No file open'));
   const mine = new Set(S.chgStops.map(st => st.key));
-  if (S.reviewList.some(k => mine.has(k))) items.push(item(false, 'Clear all review marks', '', () => setReviewed([...mine], false)));
+  items.push(S.reviewList.some(k => mine.has(k)) ? item(false, 'Clear all review marks', '', () => setReviewed([...mine], false)) : offRow('Clear all review marks', 'No review marks'));
   showMenu(anchor, items);
 }
 
@@ -987,6 +988,10 @@ function renderChangesWidget() {
   updateChangePos();
 }
 
+const NO_FILE_CHANGES = 'This file has no changes';
+// offRow is a menu row that cannot run now: disabled, why its second line and its tooltip (w127b)
+const offRow = (label, why) => ({ html: `<span class="mcheck"></span><span>${esc(label)}</span><span class="msub">${esc(why)}</span>`, title: why, disabled: true });
+
 // updateChangePos shows "change n of m" between the arrows (its unit said: the pane counts files),
 // n being the change the caret is in ("-" if none), and "n/m" for the open file's. A tight pane
 // drops the count rather than show a bare "n/m" (changespane.css).
@@ -1000,15 +1005,19 @@ function updateChangePos() {
   const mine = path ? stops.filter(st => st.path === path) : [];
   const j = path ? stopIndexAt(mine, path, line) : -1;
   const changed = !!path && S.chgByPath.has(path);
-  $('#chgFile').classList.toggle('hidden', !changed);
-  $('#chgFilePos').textContent = `${j < 0 ? '-' : j + 1}/${mine.length}`;
+  // the file's arrows and Mark keep their place, off where the file has no changes (w127b)
+  const why = changed ? '' : path ? NO_FILE_CHANGES : 'No file open';
+  $('#chgFilePos').textContent = changed ? `${j < 0 ? '-' : j + 1}/${mine.length}` : '-';
+  $('#chgFilePos').title = why || 'Change at the caret / changes in this file';
   $('#chgFileUp').disabled = $('#chgFileDown').disabled = !mine.length;
+  $('#chgFileUp').title = why || 'Previous Change in This File (Ctrl+Alt+Shift+Up)';
+  $('#chgFileDown').title = why || 'Next Change in This File (Ctrl+Alt+Shift+Down)';
   // The checkbox shows and toggles the change at the caret
   const k = changed ? stopIndexAt(S.chgStops, path, line) : -1;
   const mark = $('#chgMark');
   mark.disabled = k < 0;
   mark.classList.toggle('on', k >= 0 && S.reviewed.has(S.chgStops[k].key));
-  mark.title = k < 0 ? 'Put the caret in a change to mark it as reviewed' : S.reviewed.has(S.chgStops[k].key) ? 'Reviewed; click to clear (X)' : 'Mark change as reviewed and go to the next (X)';
+  mark.title = why || (k < 0 ? 'Put the caret in a change to mark it as reviewed' : S.reviewed.has(S.chgStops[k].key) ? 'Reviewed; click to clear (X)' : 'Mark change as reviewed and go to the next (X)');
 }
 
 async function openBaseMenu(anchor) {
@@ -1162,8 +1171,8 @@ function updateLinkButton() {
   const f = activeFile();
   const b = $('#sbLink');
   if (!b) return;
-  b.classList.toggle('hidden', !f);
-  b.title = wbutil.keyTip(f && f.marks ? `Copy link to lines ${formatRanges(f.marks)} (Alt+Shift+C)` : 'Copy link to this line or selection (Alt+Shift+C)');
+  b.disabled = !f; // off, in its place, with no file open (w127b)
+  b.title = !f ? 'Open a file to copy a link to its lines' : wbutil.keyTip(f.marks ? `Copy link to lines ${formatRanges(f.marks)} (Alt+Shift+C)` : 'Copy link to this line or selection (Alt+Shift+C)');
 }
 
 function recordHistory(replace) {
@@ -1848,7 +1857,7 @@ function renderSlots() {
     if (!id) continue;
     // a tool a workspace starts to offer comes into its strip, its neighbours making room (MO-chrome-11)
     const off = b.classList.contains('hidden');
-    if (b.dataset.rtool) b.classList.toggle('hidden', !tools.includes(id) || !rightOffered(id));
+    if (b.dataset.rtool) stripTool(b, id, tools.includes(id), ticket);
     if (stripsDrawn && off && !b.classList.contains('hidden') && window.CB.motion) window.CB.motion.enter(b);
     const slot = slotOf(id), on = nowIn(slot) === id;
     b.classList.toggle('active', on);
@@ -1868,6 +1877,24 @@ function renderSlots() {
   keepPlace();
 }
 const renderRight = renderSlots;
+
+// STRIP_WHY says why a right tool that a workspace has nothing in yet is off: its strip button keeps
+// its place, disabled, the reason under its name in the tooltip (w127b: never hidden by state). A tool
+// the place does not have (the board's, the Ticket of a workspace with no ticket), and Plan, QA and
+// Stacks beside a workspace that is no ticket's, which they never apply to, stay out.
+const STRIP_WHY = { prs: 'No pull requests in this workspace', plan: 'No plan for this ticket yet', artifacts: 'No QA captures or report yet', rounds: 'No review rounds yet', stacks: 'No stack for this ticket' };
+const TICKET_TOOLS = ['plan', 'artifacts', 'stacks'];
+function stripTool(b, id, placed, ticket) {
+  const on = placed && rightOffered(id), ws = !!(CB.ws && CB.ws.active());
+  const why = !on && placed && ws && STRIP_WHY[id] && (!TICKET_TOOLS.includes(id) || !!ticket) ? STRIP_WHY[id] : '';
+  b.classList.toggle('hidden', !on && !why);
+  if (b.disabled !== !!why) b.disabled = !!why;
+  // the tool's own tip (its name, what it holds, which a tool may write again) and the reason under it
+  const was = b.dataset.why ? `\n${b.dataset.why}` : '', tip = b.dataset.tip || '';
+  const own = was && tip.endsWith(was) ? tip.slice(0, -was.length) : tip, next = own && why ? `${own}\n${why}` : own;
+  if (why) { if (b.dataset.why !== why) b.dataset.why = why; } else if (b.dataset.why) delete b.dataset.why;
+  if (next && next !== tip) b.dataset.tip = next;
+}
 const stripPane = b => b.dataset.rtool || b.dataset.view || b.dataset.lpane || b.dataset.bpane || '';
 
 // shownTabs is the pane each slot shows by its body, null for none: a pane docked on the left, and
@@ -2286,6 +2313,7 @@ function syncDash(told) {
 function stripClick(e) {
   const b = e.target.closest('button');
   if (!b) return;
+  if (b.disabled) { e.stopPropagation(); return; } // an off tool's click, on its icon too, does nothing
   const id = stripPane(b);
   if (b.id === 'lsWorkspaces') { e.stopPropagation(); if (CB.overview && CB.overview.show) CB.overview.show(); return; }
   if (!id) return;
@@ -3812,12 +3840,14 @@ async function boot() {
   $('#tbBase').addEventListener('click', e => openBaseMenu(e.currentTarget));
   $('#chgPrev').addEventListener('click', () => goChange(-1));
   $('#chgNext').addEventListener('click', () => goChange(1));
-  $('#chgFileUp').addEventListener('click', () => goFileChange(-1));
-  $('#chgFileDown').addEventListener('click', () => goFileChange(1));
-  $('#chgMark').addEventListener('click', toggleReviewed);
+  // a click on an off button's icon still reaches it, so each one checks it is on (w127b)
+  const whenOn = run => e => { if (!e.currentTarget.disabled) run(e); };
+  $('#chgFileUp').addEventListener('click', whenOn(() => goFileChange(-1)));
+  $('#chgFileDown').addEventListener('click', whenOn(() => goFileChange(1)));
+  $('#chgMark').addEventListener('click', whenOn(toggleReviewed));
   $('#chgFilter').addEventListener('click', e => openReviewMenu(e.currentTarget));
   initChrome();
-  $('#sbLink').addEventListener('click', copyLink);
+  $('#sbLink').addEventListener('click', whenOn(copyLink));
   await document.fonts.ready.catch(() => {});
   await askAgain(loadProjects);
   if (CB.pane) CB.pane.answered('boot'); // the tree is the projects' now: switchProject paints it

@@ -142,8 +142,10 @@
 .hm-q { font: 600 var(--fs-xl, 15px)/1.35 'Space Grotesk', Inter, sans-serif; color: var(--g-f0); max-width: 90ch; }
 .hm-sub2 { color: var(--g-c0); line-height: 1.45; max-width: 100ch; }
 .hm-ctx { font-size: var(--fs-sm, 12px); color: var(--text-dim); }
-/* before the board's first answer (home.js paintWait): the bar keeps its height with nothing said */
-.hm[data-loading] .hm-segs, .hm[data-loading] .hm-meta { visibility: hidden; }
+/* before the board's first answer (home.js paintWait) the bar stands, its segments and the
+   environments line off (w127d2) */
+.hm-env:disabled { cursor: default; opacity: .6; }
+.hm-merge:disabled { cursor: default; opacity: .45; }
 .hm-stage .stepper { font-size: var(--fs-xs, 11px); }
 /* on the open row's tint the shared stepper's greys are too faint (G-22): the stages to come read as
    text (4.5:1, W65-7) and the › between them as an icon (3:1), the done ones a step brighter still */
@@ -239,6 +241,13 @@
 .hm-pr { display: inline-flex; align-items: center; gap: 5px; }
 .hm-pr-open { height: var(--h-ctl, 24px); cursor: pointer; }
 .hm-pr-open:hover { border-color: var(--g-66); color: var(--g-ff); }
+/* a PR keeps its Merge inside its rung, whatever its words (w127i): its key gives way first, then its
+   ref, each to an ellipsis (its tooltip says it whole); Merge stays whole */
+.hm-rung-prs .hm-pr { max-width: 100%; min-width: 0; }
+.hm-rung-prs .hm-pr-open { flex: 0 1 auto; min-width: 0; overflow: hidden; }
+.hm-rung-prs .hm-pr-open > span, .hm-rung-prs .hm-pr-open > em { min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.hm-rung-prs .hm-pr-open > em { flex: 0 1000 auto; }
+.hm-rung-prs .hm-pr > .hm-merge { flex: none; }
 .hm-merge { height: var(--h-ctl, 24px); }
 .hm-merge:hover { background: var(--g-2e); border-color: var(--g-66); color: var(--g-ff); }
 .hm-none { font-size: var(--fs-sm, 12px); color: var(--text-dimmer); }

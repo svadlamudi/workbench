@@ -413,36 +413,48 @@ const commentsutil = (() => {
   }
   const actOf = (id, c, life, quiet = false) => ({ id, label: labelOf(id, c, life), key: KEYS[id] || '', ...(quiet ? { quiet } : {}) });
 
+  // offOf are the actions a comment's state rules out that keep their place, off, why their tooltip
+  // (w127e, never hidden by state): an outdated draft is held back until moved, a comment sent is
+  // neither left out nor discarded, and one posted to GitHub reopens there. Their keys do nothing.
+  const sentWhy = c => (c.round ? `Sent with round ${c.round}` : c.github ? 'Posted to GitHub' : 'Not a draft');
+  function offOf(id, c, life) {
+    const why = id === 'out' && life.tab === 'drafts' ? 'Outdated: held back until moved'
+      : id === 'out' ? `${sentWhy(c)}: only a draft is left out` : id === 'discard' ? `${sentWhy(c)}: Resolve it instead` : id === 'reopen' ? 'Posted to GitHub: reopen its thread there' : '';
+    return { ...actOf(id, c, life, true), why };
+  }
+
   // rowActs are an open row's buttons, by where the comment is in its life (the keys are the pane's).
   // None shows it in the editor: the click that opened the row went there (Rule 0.6).
   function rowActs(c, life) {
-    const a = (id, quiet) => actOf(id, c, life, quiet);
+    const a = (id, quiet) => actOf(id, c, life, quiet), off = id => offOf(id, c, life);
+    const sent = [off('out'), off('discard')];
     // a GitHub thread: Reply and Resolve or Unresolve, the Feedback tab's own; a review summary or a
     // conversation comment has no thread to resolve
     if (c && c.gh) return [a('reply'), ...(c.gh.kind !== 'thread' ? [] : [a(life.tab === 'resolved' ? 'reopen' : 'resolve', true)]), a('github', true)];
-    if (life.tab === 'drafts') return life.st === 'old' ? [a('move'), a('edit', true), a('discard', true)] : [a('edit'), a('out'), a('discard', true)];
-    if (life.tab === 'resolved') return c.github ? [a('reply', true)] : [a('reopen'), a('reply', true)];
-    if (life.st === 'you') return [a('resolve')];
-    if (life.st === 'old') return [a('resolve'), a('reply', true)];
-    if (life.st === 'skip') return [a('resolve'), a('reply', true)];
-    return [a('reply'), a('resolve', true)];
+    if (life.tab === 'drafts') return life.st === 'old' ? [a('move'), a('edit', true), off('out'), a('discard', true)] : [a('edit'), a('out'), a('discard', true)];
+    if (life.tab === 'resolved') return c.github ? [off('reopen'), a('reply', true), ...sent] : [a('reopen'), a('reply', true), ...sent];
+    if (life.st === 'you') return [a('resolve'), ...sent];
+    if (life.st === 'old') return [a('resolve'), a('reply', true), ...sent];
+    if (life.st === 'skip') return [a('resolve'), a('reply', true), ...sent];
+    return [a('reply'), a('resolve', true), ...sent];
   }
 
   // rowMenu is a row's ⋯, and its right click (D-panesA-14): Show in editor, then exactly the row's
   // buttons, then Copy link (Discard last for a draft); '-' parts them. An answer that asks you has
   // its reply box open, so its menu lists Reply too.
   function rowMenu(c, life) {
-    const draft = life.tab === 'drafts', a = id => actOf(id, c, life);
+    const draft = life.tab === 'drafts', a = id => actOf(id, c, life), off = id => ({ ...offOf(id, c, life), quiet: undefined });
     if (c && c.gh) return [...(c.file && !c.gh.missing ? [a('show')] : []), ...rowActs(c, life).map(x => ({ ...x, quiet: undefined })), '-', a('copy')];
     const items = [a('show')];
-    if (draft) items.push(...(life.st === 'old' ? [a('move'), a('edit')] : [a('edit'), a('out')]));
+    if (draft) items.push(...(life.st === 'old' ? [a('move'), a('edit'), off('out')] : [a('edit'), a('out')]));
     else {
       items.push(a('reply'));
       if (life.tab === 'open') items.push(a('resolve'));
-      if (life.tab === 'resolved' && !c.github) items.push(a('reopen'));
+      if (life.tab === 'resolved') items.push(c.github ? off('reopen') : a('reopen'));
+      items.push(off('out'));
     }
     items.push('-', a('copy'));
-    if (draft) items.push(a('discard'));
+    items.push(draft ? a('discard') : off('discard'));
     return items;
   }
 
@@ -452,7 +464,7 @@ const commentsutil = (() => {
   function keyAct(key, c, life, opts) {
     const want = { e: 'edit', r: 'reply', x: 'resolve', ' ': 'out', o: 'show', m: 'move', backspace: 'discard', delete: 'discard' }[String(key || '').toLowerCase()] || '';
     if (!want || !c) return '';
-    const has = [...rowMenu(c, life, opts), ...rowActs(c, life, opts)].some(x => x && x.id === want);
+    const has = [...rowMenu(c, life, opts), ...rowActs(c, life, opts)].some(x => x && x.id === want && !x.why);
     return has ? want : '';
   }
 

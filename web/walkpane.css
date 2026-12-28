@@ -104,3 +104,5 @@
    has room below, and a row with a short title keeps its Step column (the columns align) */
 .wk[data-table] .wk-tr > .tp-cr { height: auto; min-height: 26px; padding-top: 3px; padding-bottom: 3px; align-items: start; }
 .wk[data-table] .wk-tr > .tp-cr > .tp-tx, .wk[data-table] .wk-tr > .tp-cr > .wk-cn { white-space: normal; overflow-wrap: anywhere; line-height: 1.35; }
+/* Generate… under the saved walkthroughs keeps its place, off, while one of these changes exists (w127e) */
+.wk-more .tp-btn:disabled, .wk-more .tp-btn:disabled:hover { border-color: var(--g-35); background: transparent; color: var(--text-disabled); cursor: default; }

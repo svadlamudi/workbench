@@ -588,17 +588,93 @@
     check('forced, it goes', [POSTS.filter(p => !p.body.dryRun).map(p => [p.body.path, p.body.force]), calls[0], TOASTS.slice(-1)], [[[SP + 'nt-dirty', true]], ['closeRemoved', SP + 'nt-dirty'], ['Removed nt-dirty']]);
 
     CB.dash.cleanWorkspace(SP + 'nt-gone');
-    await until(() => dialog() && /Could not check it/.test(text(dialog())));
-    check('a folder the server refuses says why, and the action stays off', [text($('.dc-goes', dialog())), ok().disabled], [`Could not check it: ${SP}nt-gone is no workspace of the spaces folder`, true]);
+    await until(() => dialog() && /no workspace of the spaces folder/.test(text(dialog())));
+    check('a folder the server refuses says why in its words, no "Could not check it" (a refusal is no failure, w127f), and the action stays off', [text($('.dc-goes', dialog())), ok().disabled], [`${SP}nt-gone is no workspace of the spaces folder`, true]);
     dialog().dispatchEvent(new KeyboardEvent('keydown', { key: 'Escape', bubbles: true }));
     await until(() => !dialog());
     delete CB.ws;
     delete window.loadProjects;
   }
 
+  // w127f: a ticket's workspace always opens its ticket's own Clean Up, never Clean up workspace. A
+  // done ticket past the Board's days (not in its tickets, its folder marked a ledger ticket's in
+  // data.spaces) is read with the full list and opened at once; a folder the client takes for a plain
+  // one that the server refuses as a ticket's or an ask space's switches to that one's own Clean Up,
+  // with no click; a real failure still says "Could not check it".
+  async function ticketWorkspace() {
+    const SP = '/Users/me/code/spaces/', calls = [], asked = [];
+    CB.ws = { askSpace: () => null, stackOf: () => null, closeRemoved: p => calls.push(['closeRemoved', p]), active: () => null };
+    const askWas = CB.askSpace;
+    CB.askSpace = { cleanUp: p => calls.push(['cleanUpSpace', p]) };
+    window.loadProjects = async () => {};
+    const old = key => ticket(key, { status: 'done', column: 'done', completed: '2026-01-05', space: { path: SP + key, exists: true, repos: ['web'] },
+      local: { space: true, worktrees: [SP + key + '/web'], branches: ['web:me/' + key] } });
+    const apiWas = window.api;
+    window.api = async (path, params) => {
+      if (path === 'dashboard' && params && params.days) { asked.push(params.days); return { ...JSON.parse(JSON.stringify(DASHBOARD)), tickets: [...DASHBOARD.tickets, old('PROJ-31'), old('PROJ-32')] }; }
+      return apiWas(path, params);
+    };
+    DASHBOARD.spaces = [{ key: 'PROJ-31', path: SP + 'PROJ-31', ticket: true }, { key: 'nt-tidy', path: SP + 'nt-tidy' }];
+    try {
+      await CB.dash.refresh();
+      const h2 = () => text($('h2', dialog())), wsDialog = () => dialog().classList.contains('ws-clean');
+      check('the misrouting state: PROJ-31, done in January, is past the Board\'s days, its folder a ledger ticket\'s',
+        [DASHBOARD.tickets.some(t => t.key === 'PROJ-31'), CB.dash.localCleanable(SP + 'PROJ-31'), CB.dash.cleanOffered(SP + 'PROJ-31')], [false, false, true]);
+      POSTS.length = 0;
+      CB.dash.cleanWorkspace(SP + 'PROJ-31');
+      await until(() => dialog() && !wsDialog());
+      check('its workspace\'s Clean up… opens PROJ-31\'s own Clean Up, read with the full list, never Clean up workspace',
+        [h2(), asked.length > 0, POSTS.some(p => p.path === 'workspaces/cleanup'), POSTS.filter(p => p.path === 'tickets/clean').map(p => [p.body.key, !!p.body.dryRun])], ['Clean up PROJ-31', true, false, [['PROJ-31', true]]]);
+      dialog().dispatchEvent(new KeyboardEvent('keydown', { key: 'Escape', bubbles: true }));
+      await until(() => !dialog());
+      DRY.go();
+
+      // the server knows better than the client: its refusal names the ticket, whose Clean Up opens
+      WSREFUSE[SP + 'PROJ-32'] = [400, { error: 'PROJ-32 is a ticket on the Board: its own Clean Up removes it', ticket: 'PROJ-32' }];
+      check('PROJ-32\'s folder, unmarked, looks like a plain one to the client', CB.dash.localCleanable(SP + 'PROJ-32'), true);
+      POSTS.length = 0;
+      const seen = [];
+      const watch = new MutationObserver(() => { const d = dialog(); if (d) seen.push([d.classList.contains('ws-clean'), text(d)]); });
+      watch.observe(document.body, { childList: true, subtree: true, characterData: true });
+      CB.dash.cleanWorkspace(SP + 'PROJ-32');
+      await until(() => dialog() && !wsDialog());
+      watch.disconnect();
+      check('the server\'s refusal naming PROJ-32 switches to its own Clean Up with no click, "Could not check it" never shown',
+        [h2(), POSTS.map(p => [p.path, p.body.path || p.body.key, !!p.body.dryRun]), seen.some(([, t]) => /Could not check it|is a ticket on the Board/.test(t))],
+        ['Clean up PROJ-32', [['workspaces/cleanup', SP + 'PROJ-32', true], ['tickets/clean', 'PROJ-32', true]], false]);
+      dialog().dispatchEvent(new KeyboardEvent('keydown', { key: 'Escape', bubbles: true }));
+      await until(() => !dialog());
+      DRY.go();
+
+      // an ask space the client did not know: the refusal opens its Clean Up Space…
+      WSREFUSE[SP + 'main'] = [400, { error: 'main is an ask space: Clean Up Space… removes it', askspace: SP + 'main' }];
+      CB.dash.cleanWorkspace(SP + 'main');
+      await until(() => calls.some(c => c[0] === 'cleanUpSpace'));
+      check('the server\'s refusal naming an ask space opens its Clean Up Space… in place, this dialog gone', [calls.filter(c => c[0] === 'cleanUpSpace'), !!dialog()], [[['cleanUpSpace', SP + 'main']], false]);
+
+      // a real failure is still one
+      WSREFUSE[SP + 'nt-broken'] = [500, { error: 'could not read the ledger entry of nt-broken: permission denied' }];
+      CB.dash.cleanWorkspace(SP + 'nt-broken');
+      await until(() => dialog() && /Could not check it/.test(text(dialog())));
+      check('a failure (a 500) still says "Could not check it", the action off', [text($('.dc-goes', dialog())), $('.btn.ok', dialog()).disabled],
+        ['Could not check it: could not read the ledger entry of nt-broken: permission denied', true]);
+      dialog().dispatchEvent(new KeyboardEvent('keydown', { key: 'Escape', bubbles: true }));
+      await until(() => !dialog());
+    } finally {
+      window.api = apiWas;
+      delete DASHBOARD.spaces;
+      for (const k of Object.keys(WSREFUSE)) delete WSREFUSE[k];
+      CB.askSpace = askWas;
+      if (!askWas) delete CB.askSpace;
+      delete CB.ws;
+      delete window.loadProjects;
+      await CB.dash.refresh();
+    }
+  }
+
   const write = () => { document.getElementById('out').textContent = JSON.stringify({ ...OUT, passed: `${OUT.cases.filter(c => c.ok).length} of ${OUT.cases.length}` }, null, 1); };
   try {
-    for (const phase of [takeOverIssue, board, laneDialog, moveAndClean, notMoved, justMove, cancel, closedWhileMoving, finishedMeanwhile, bare, done, archived, blockers, backBlocked, fromWorkspace, localWorkspace, noTicketTool]) {
+    for (const phase of [takeOverIssue, board, laneDialog, moveAndClean, notMoved, justMove, cancel, closedWhileMoving, finishedMeanwhile, bare, done, archived, blockers, backBlocked, fromWorkspace, localWorkspace, ticketWorkspace, noTicketTool]) {
       OUT.phase = phase.name;
       await phase();
       write();

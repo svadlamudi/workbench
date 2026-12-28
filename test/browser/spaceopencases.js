@@ -1,7 +1,7 @@
 'use strict';
 // spaceopencases.js: the browser tests of the space and task dialogs as jobs, run in spaceopen.html
 // (run.mjs). The main space's dialog posts its open as a job on Start, and the dialog becomes the
-// job's view (bg-work 3.1): its title with the space, the line without Stop (a worktree is never cut halfway), "It keeps
+// job's view (bg-work 3.1): its title with the space, the line's Stop off, "Can't stop" (a worktree is never cut halfway; w127b), "It keeps
 // going if you leave." and Run in background alone, focused, the form gone. Esc sends it to the
 // background, nothing opened; the bell's Open brings it back as it stands. Ending while it shows, what
 // it made takes the line's place, in no toast, its record seen, with Open workspace and Done, nothing
@@ -52,9 +52,9 @@
       const m = dialog();
       job = m.dataset.job;
       check('Start posts the open as a job', lastPost(), { kind: 'main', repos: ['api', 'web'], job: true });
-      check('the dialog is the job\'s view: its title, the line without Stop, the keep hint, Run in background focused, the form gone', [title(m), jline(m), !!m.querySelector('.jb-line .ld-cancel'),
+      check('the dialog is the job\'s view: its title, the line\'s Stop off, "Can\'t stop", the keep hint, Run in background focused, the form gone', [title(m), jline(m), (b => b && [b.disabled, b.textContent])(m.querySelector('.jb-line .ld-cancel')),
         words(m.querySelector('.jb-keep')), foot(m), focused(m), !!m.querySelector('.as-repos'), !!m.querySelector('.as-status')],
-      ['Open workspace · main', 'Making the main workspace', false, 'Usually a minute or so. It keeps going if you leave.', ['Run in background'], true, false, false]);
+      ['Open workspace · main', 'Making the main workspace', [true, 'Can\'t stop'], 'Usually a minute or so. It keeps going if you leave.', ['Run in background'], true, false, false]);
       S.step(job, 'fetching origin/main');
       refresh();
       await until(() => /fetching origin\/main/.test(jline(m)));

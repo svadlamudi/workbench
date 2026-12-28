@@ -98,6 +98,29 @@ test('githubPRPlan counts the drafts ticked inline and folded, and says why a re
   assert.strictEqual(R.githubPRPlan(svc, ch, plan).going, false);
 });
 
+// w127a: an empty summary is no body; GitHub takes a request for changes only with the reviewer's words
+test('githubPRPlan: a request for changes with drafts needs a summary; a comment or an approval does not', () => {
+  const { groups } = R.githubGroups(COMMENTS, PRS), [svc] = groups;
+  const plan = { url: SVC, head: 'aaaa1750000', inline: ['d1', 'd0'], folded: ['d2'], own: false };
+  const cases = [
+    ['comment', '', ''],
+    ['approve', '', ''],
+    ['comment', '   ', ''],
+    ['request_changes', '', 'Request changes needs a summary on GitHub'],
+    ['request_changes', ' \n ', 'Request changes needs a summary on GitHub'],
+    ['request_changes', 'Please split it.', ''],
+  ];
+  for (const [event, body, why] of cases) {
+    const ch = R.githubStart(groups);
+    ch.events.set(SVC, event);
+    ch.bodies.set(SVC, body);
+    const p = R.githubPRPlan(svc, ch, plan);
+    assert.deepStrictEqual([p.going, p.why, p.body], [true, why, body.trim()], `${event} ${JSON.stringify(body)}`);
+    const sent = R.githubBody(groups, ch, new Map([[SVC, plan]])).reviews.find(r => r.url === SVC);
+    assert.deepStrictEqual(sent, why ? undefined : { url: SVC, event, body: body.trim() }, `${event} ${JSON.stringify(body)} posts`);
+  }
+});
+
 test('githubBody posts the drafts ticked of the PRs going with no why, and a review of each', () => {
   const { groups } = R.githubGroups(COMMENTS, PRS), ch = R.githubStart(groups);
   ch.events.set(SVC, 'request_changes');

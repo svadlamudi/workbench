@@ -113,7 +113,7 @@
 .cvp .tb-nav { flex-direction: row; }
 .cvp .tb-nav > #chgPos { order: -1; min-width: 0; white-space: nowrap; padding: 0 4px; color: var(--text-dim); font-size: var(--fs-2xs, 11px); }
 .cvp .tb-nav .tb-icon { width: 24px; height: 24px; border-radius: 6px; color: var(--g-8c); }
-.cvp .tb-nav .tb-icon:hover { background: var(--g-35); color: var(--g-ff); }
+.cvp .tb-nav .tb-icon:hover:not(:disabled) { background: var(--g-35); color: var(--g-ff); }
 .cvp .chg-file { margin-left: 4px; padding-left: 4px; border-left-color: var(--pa-line); }
 /* tight, the stepper's words fold to "1/7": its tooltip and the files' own counts keep the unit */
 /* a bare 2/10 beside the files' counts reads as files: where the unit has no room the arrows stand

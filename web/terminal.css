@@ -4,7 +4,6 @@
 /* session tabs, after the bottom panel's own tabs: they scroll sideways (the wheel too) under a
    hidden scrollbar, as the editor and workspace tabs do, and the + after them stays in reach */
 #bTermTabs { align-self: center; align-items: center; gap: 2px; height: var(--h-row-lg, 26px); min-width: 34px; }
-#bTermTabs.no-workspace { display: none; }
 .term-tabs { display: flex; align-items: center; gap: 2px; height: 100%; min-width: 0; overflow-x: auto; overflow-y: hidden; scrollbar-width: none; }
 .term-tabs::-webkit-scrollbar { display: none; }
 .term-tab { display: flex; align-items: center; gap: 6px; height: var(--h-ctl, 24px); max-width: 240px; padding: 0 4px 0 8px; border-radius: 5px; color: var(--text-dim); white-space: nowrap; flex: none; }
@@ -18,11 +17,15 @@
 .term-tab:hover .term-tab-x, .term-tab.active .term-tab-x { visibility: visible; }
 .term-tab-x:hover { background: var(--border); color: var(--text); }
 .term-add { width: 24px; height: 24px; border-radius: 5px; display: grid; place-items: center; color: var(--text-dim); font-size: var(--fs-2xl, 16px); line-height: 1; flex: none; }
-.term-add:hover { background: var(--hover); color: var(--text); }
-/* the terminals whose tab is hidden, still running: a quiet count after the + (W122a) */
-.term-hidden { height: 24px; padding: 0 6px; border-radius: 5px; color: var(--text-dimmer); font-size: var(--fs-xs, 11.5px); white-space: nowrap; flex: none; }
-.term-hidden:hover { background: var(--hover); color: var(--text); }
-.term-hidden[hidden] { display: none; }
+.term-add:hover:not(:disabled) { background: var(--hover); color: var(--text); }
+/* the terminals whose tab is hidden, still running: a quiet count after the + (W122a), "None hidden"
+   when none (w127c); short of room its icon alone, then none (a row of the slot head's ⋯) */
+.term-hidden { display: inline-flex; align-items: center; gap: 4px; height: 24px; padding: 0 6px; border-radius: 5px; color: var(--text-dimmer); font-size: var(--fs-xs, 11.5px); white-space: nowrap; flex: none; }
+.term-hidden:hover:not(:disabled) { background: var(--hover); color: var(--text); }
+.term-hidden:not(.bare) > svg, .term-hidden.bare > .term-hidden-l, .term-hidden.gone { display: none; }
+.term-hidden.bare { width: 24px; padding: 0; justify-content: center; }
+/* a control that cannot act now stays, disabled (w127c) */
+:is(.term-add, .term-hidden):disabled { color: var(--text-disabled); cursor: default; }
 
 /* one host per workspace, one view per session; FitAddon measures the view and subtracts the
    padding of .xterm only, so the padding goes there */

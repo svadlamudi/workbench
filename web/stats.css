@@ -10,6 +10,7 @@
 .sx-seg button:hover { color: var(--g-e6); }
 .sx-seg button:focus-visible { outline: 1.5px solid var(--accent); outline-offset: -1.5px; }
 .sx-seg[hidden] { display: none; }
+.sx-seg button:disabled, .sx-seg button:disabled:hover { color: var(--g-5a); cursor: default; }
 /* three tiles a row across the whole page, so the two rows line up at any width */
 .sx-tiles { display: grid; grid-template-columns: repeat(3, minmax(0, 1fr)); gap: 10px; }
 /* a row's tiles are as tall as its tallest, so a row reads as one */

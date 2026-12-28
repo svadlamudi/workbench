@@ -60,24 +60,48 @@ type workspaceCleanupLine struct {
 	Belongings []tickettool.Belonging `json:"belongings"`
 }
 
+// workspaceRefusal is a folder of the spaces dir the route is not for because it has a way out of
+// its own: its ticket's Clean Up (ticket, the key) or its ask space's Clean Up Space… (askspace),
+// which the client opens in this dialog's place. Its 400 body says so: {error, ticket | askspace}.
+type workspaceRefusal struct {
+	msg      string
+	ticket   string
+	askspace string
+}
+
+func (r *workspaceRefusal) Error() string { return r.msg }
+
+func (r *workspaceRefusal) body() map[string]string {
+	out := map[string]string{"error": r.msg}
+	if r.ticket != "" {
+		out["ticket"] = r.ticket
+	}
+	if r.askspace != "" {
+		out["askspace"] = r.askspace
+	}
+	return out
+}
+
 // workspaceRoot checks the folder a workspace cleanup is asked for: a real folder directly in the
 // spaces dir that is no ask space, no ticket's stack, no shelf, no project of the config and no
-// ticket's space on the Board, each of which has its own way out or none.
-func (a *Askspaces) workspaceRoot(path string) (string, error) {
+// ticket's space on the Board, each of which has its own way out or none (a *workspaceRefusal names
+// the way out). Its code is the status of a failure: 400 for a folder it is not for, the ledger's
+// own when a ticket's entry cannot be read.
+func (a *Askspaces) workspaceRoot(path string) (string, int, error) {
 	dir := a.S.Cfg.EffectiveSpacesDir()
 	root := filepath.Clean(path)
 	name := filepath.Base(root)
 	if !filepath.IsAbs(path) || !filepath.IsAbs(dir) || filepath.Dir(root) != filepath.Clean(dir) {
-		return "", fmt.Errorf("%s is no workspace of the spaces folder", fsx.TildePath(path))
+		return "", http.StatusBadRequest, fmt.Errorf("%s is no workspace of the spaces folder", fsx.TildePath(path))
 	}
 	if fi, err := os.Lstat(root); err != nil || !fi.IsDir() {
-		return "", fmt.Errorf("%s is no workspace folder", fsx.TildePath(path))
+		return "", http.StatusBadRequest, fmt.Errorf("%s is no workspace folder", fsx.TildePath(path))
 	}
 	if _, ok := spaces.AskspaceRoot(dir, root); ok || spaces.AskspaceKindOf(name) != "" {
-		return "", fmt.Errorf("%s is an ask space: Clean Up Space… removes it", name)
+		return "", http.StatusBadRequest, &workspaceRefusal{msg: name + " is an ask space: Clean Up Space… removes it", askspace: root}
 	}
 	if strings.HasPrefix(name, ".") || strings.HasPrefix(name, "_") || strings.EqualFold(name, "archive") || strings.HasSuffix(name, ledger.StackSuffix) {
-		return "", fmt.Errorf("%s is no workspace to clean up", name)
+		return "", http.StatusBadRequest, fmt.Errorf("%s is no workspace to clean up", name)
 	}
 	a.S.Mu.Lock()
 	configured := false
@@ -86,28 +110,38 @@ func (a *Askspaces) workspaceRoot(path string) (string, error) {
 	}
 	a.S.Mu.Unlock()
 	if configured {
-		return "", fmt.Errorf("%s is a project of the config, not a workspace to clean up", name)
+		return "", http.StatusBadRequest, fmt.Errorf("%s is a project of the config, not a workspace to clean up", name)
 	}
 	if o := a.Ops(); o != nil {
-		if _, code, err := o.LedgerEntry(name); err == nil || (code != http.StatusNotFound && code != http.StatusBadRequest) {
-			return "", fmt.Errorf("%s is a ticket on the Board: its own Clean Up removes it", name)
+		_, code, err := o.LedgerEntry(name)
+		switch {
+		case err == nil:
+			return "", http.StatusBadRequest, &workspaceRefusal{msg: name + " is a ticket on the Board: its own Clean Up removes it", ticket: name}
+		case code != http.StatusNotFound && code != http.StatusBadRequest:
+			return "", code, fmt.Errorf("could not read the ledger entry of %s: %w", name, err)
 		}
 	}
-	return root, nil
+	return root, 0, nil
 }
 
 // handleWorkspaceCleanup is POST /api/workspaces/cleanup {path, force, dryRun}: previews, or runs,
 // the cleanup of a workspace that is no ask space and no Board ticket's. 400 for a folder it is not
-// for; else the line (workspaceCleanupLine), ok false with the reason when it was held back.
+// for, naming the ticket or the ask space whose own Clean Up it has (workspaceRefusal); the ledger's
+// status when the folder's ticket entry cannot be read; else the line (workspaceCleanupLine), ok
+// false with the reason when it was held back.
 func (a *Askspaces) handleWorkspaceCleanup(w http.ResponseWriter, r *http.Request) {
 	var in workspaceCleanupRequest
 	if err := httpx.AskspaceDecode(r, &in); err != nil {
 		askspaceFail(w, http.StatusBadRequest, err)
 		return
 	}
-	root, err := a.workspaceRoot(in.Path)
+	root, code, err := a.workspaceRoot(in.Path)
+	if ref := (*workspaceRefusal)(nil); errors.As(err, &ref) {
+		httpx.WriteJSONCode(w, http.StatusBadRequest, ref.body())
+		return
+	}
 	if err != nil {
-		askspaceFail(w, http.StatusBadRequest, err)
+		askspaceFail(w, code, err)
 		return
 	}
 	w.Header().Set("Cache-Control", "no-store")

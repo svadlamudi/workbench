@@ -179,12 +179,20 @@
         + `<span class="hm-tile-h"><b>${H.GLYPHS[i] || i + 1} ${esc(o.label)}</b>${o.recommended ? '<span class="hm-rec">recommended</span>' : ''}</span>${o.detail ? `<span class="hm-tile-d">${esc(o.detail)}</span>` : ''}</button>`).join('') + '</div>').join('');
     const sendLabel = ds.length > 1 ? `Send ${ds.length} answers to the agent` : ds.length ? `Send ${H.GLYPHS[pickOf(ds[0])] || ''} to the agent` : '';
     const cons = `sends your answer to ${H.agentWords(target, r.path || a.key ? r.name : '')}; nothing commits or pushes`;
-    const start = !target && !r.path && H.canStart(ticketOf(a.key), sessions());
-    const acts = composing ? goBtn(false) : (canSend ? `<button class="bp" data-act="send" title="${esc(cons)} (⌘↵)">${esc(sendLabel)} <span class="kd">⌘↵</span></button>` : '')
-      + (start ? `<button class="${canSend ? 'btn-ghost hm-b' : 'bp'}" data-act="start" title="Opens New Ticket Session for ${esc(a.key)}; nothing it waits on can happen before one runs">${esc(starting.label)}</button>` : '')
-      + goBtn(!canSend && !start)
-      + (mayReply ? `<button class="btn-ghost hm-b" data-act="reply" title="Write to ${esc(target.words)} here; it goes as a message">Reply here…</button>` : '')
-      + (canSend ? `<span class="hm-cons">${esc(cons)}</span>` : '');
+    // Send, Start and Reply stand in their slots, off with why: no session to answer, a session
+    // already running, the ticket done, or the reply being written below (w127d2)
+    const busy = composing ? 'Replying below: send or cancel first' : '';
+    const whyStart = r.path ? null : target ? H.START_RUNNING : H.startWhy(ticketOf(a.key), sessions());
+    const sendOn = canSend && !busy, start = whyStart === '' && !busy;
+    const offBtn = (act, label, why) => `<button class="btn-ghost hm-b" data-act="${act}" disabled title="${esc(why)}">${esc(label)}</button>`;
+    const acts = (!ds.length ? '' : sendOn ? `<button class="bp" data-act="send" title="${esc(cons)} (⌘↵)">${esc(sendLabel)} <span class="kd">⌘↵</span></button>`
+      : offBtn('send', sendLabel, busy || 'No agent session running to send your answer to'))
+      + (whyStart == null ? '' : start ? `<button class="${sendOn ? 'btn-ghost hm-b' : 'bp'}" data-act="start" title="Opens New Ticket Session for ${esc(a.key)}; nothing it waits on can happen before one runs">${esc(starting.label)}</button>`
+        : offBtn('start', whyStart === H.START_RUNNING ? 'Session running' : starting.label, busy || whyStart))
+      + goBtn(!busy && !sendOn && !start)
+      + (r.tier !== 0 ? '' : mayReply && !busy ? `<button class="btn-ghost hm-b" data-act="reply" title="Write to ${esc(target.words)} here; it goes as a message">Reply here…</button>`
+        : offBtn('reply', 'Reply here…', busy || 'No agent session running to reply to'))
+      + (sendOn ? `<span class="hm-cons">${esc(cons)}</span>` : '');
     return `<div class="hm-detail" data-for="${esc(r.id)}">${title}`
       + `<div class="hm-q">${esc(d.lead)}</div>`
       + (d.body ? (() => {
@@ -263,7 +271,8 @@
     return head + `<div class="hm-rungs">${l.rungs.map((r, i) => `<div class="hm-rung" data-rung="${r.id}" style="--step:${i}"><div class="hm-rung-h"><span>${esc(r.label)}</span><b>${r.prs.length || ''}</b></div>`
       + `<div class="hm-rung-prs">${r.prs.map(p => `<span class="hm-pr" data-url="${esc(p.url)}"><button class="hm-pip hm-pr-open" data-act="pr" data-checks="${p.checks}" data-review="${p.review}" title="${esc(p.tip)}. Click opens ${p.path ? "its workspace's PRs pane" : 'it on GitHub'}.">`
         + `<i class="hm-pip-c"></i><i class="hm-pip-r"></i><span>${esc(p.ref)}</span>${p.key ? `<em>${esc(p.key)}</em>` : ''}</button>`
-        + (r.id === 'ready' ? `<button class="hm-verb hm-merge" data-act="pr" data-verb="Merge" title="Opens ${p.path ? `${esc(p.key)}'s PRs pane on Merge` : 'it on GitHub'}; nothing merges from here">Merge</button>` : '') + '</span>').join('') || '<span class="hm-dim hm-none">none</span>'}</div></div>`).join('')}</div>` + wrap;
+        + (r.id === 'ready' ? `<button class="hm-verb hm-merge" data-act="pr" data-verb="Merge" title="Opens ${p.path ? `${esc(p.key)}'s PRs pane on Merge` : 'it on GitHub'}; nothing merges from here">Merge</button>`
+          : '<button class="hm-verb hm-merge" data-act="pr" data-verb="Merge" disabled title="Not ready to merge: checks or review still pending">Merge</button>') + '</span>').join('') || '<span class="hm-dim hm-none">none</span>'}</div></div>`).join('')}</div>` + wrap;
   }
 
   function trendHTML(m) {
@@ -609,10 +618,15 @@
     boardAt = 0; shownOnce = false; sentAt.clear();
     return false;
   };
+  const LOADING = 'Loading the workspaces…';
   function paintWait(root) {
     const w = CB.pane && CB.pane.waiting ? CB.pane.waiting(WAIT_KEY, schedule) : null;
     const PU = paneutil, waited = w ? w.waited() : PU.WAIT.skeleton;
     root.setAttribute('data-loading', '');
+    // the bar stands while the board is read: its segments off and no number named, the
+    // environments line "Loading…" (w127d2)
+    for (const el of root.querySelectorAll('.hm-seg')) { el.disabled = true; el.title = LOADING; el.querySelector('.hm-seg-n').textContent = '–'; }
+    root.querySelector('.hm-meta').innerHTML = `<button class="hm-env hit" data-act="envs" disabled title="${LOADING}">${CB.icon('server', 12)}<span>Loading…</span></button>`;
     root.querySelector('.hm-needs').innerHTML = PU.loading({ rows: 5, waited });
     root.querySelector('.hm-fleet').innerHTML = PU.loading({ rows: 4, waited });
     root.querySelector('.hm-ladder').innerHTML = '';
@@ -743,6 +757,7 @@
     const nextRow = t.closest('[data-sel]');
     if (nextRow) { selectAsk(nextRow.dataset.sel); return; }
     const b = t.closest('[data-act]');
+    if (b && b.disabled) return;
     const act = b ? b.dataset.act : '';
     if (act === 'retry') { if (CB.reach) CB.reach.probe(true).then(ok => { if (!ok) toast('Still can\'t reach Workbench'); }); return; }
     if (act === 'envs') { CB.shell.tabs.show('envs', 'home'); return; }

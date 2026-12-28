@@ -40,4 +40,9 @@
 
 /* docked right or bottom the slot head already says Find: the group's own tab line shows only when it
    has another tab (Annotate, History, Usages) to pick */
-.dock-wrap > #bottom > .bhead:has(#bTabFind.active):not(:has(.btab:not(.hidden) ~ .btab:not(.hidden))) { display: none; }
+.dock-wrap > #bottom > .bhead:has(#bTabFind.active):not(:has(.btab:not(.hidden, :disabled) ~ .btab:not(.hidden, :disabled))) { display: none; }
+/* a tab of the Find group not used yet stands off, saying how it comes (w127d2) */
+#bottom .btab:disabled, #bottom .btab:disabled:hover { color: var(--g-5a); background: none; cursor: default; }
+/* where the group's head has no room for them, the tabs not used yet give it up: fit, not state */
+#bottom { container: find-group / inline-size; }
+@container find-group (max-width: 360px) { #bottom .btab:disabled { display: none; } }

@@ -161,6 +161,7 @@
         return;
       }
       data = dashutil.withTicketSessions(d);
+      if (!document.querySelector('.modal.dash-clean')) looked.clear(); // read again when next asked
       dataTag = tagged.tag;
       error = '';
       settleMoves();
@@ -180,7 +181,10 @@
   }
 
   const tickets = () => list(data && data.tickets);
-  const ticket = key => tickets().find(t => t.key === key);
+  // looked are tickets past the Board's window (a done one older than its days), read for their own
+  // Clean Up by cleanTicket; ticket finds them after the Board's
+  const looked = new Map();
+  const ticket = key => tickets().find(t => t.key === key) || looked.get(key);
   const allSessions = () => [...list(data && data.sessions), ...tickets().flatMap(t => list(t.sessions))];
   const session = id => allSessions().find(s => sid(s) === id);
 
@@ -596,7 +600,8 @@
       ? `<span class="lane-note" title="Done tickets completed more than ${DONE_DAYS} days ago">+${done.older} older</span>` : '';
     const hidden = home && c.id === 'done' && !filtering && !showDismissed && gone
       ? `<span class="lane-note" title="Sessions of no ticket dismissed off the board">+${gone} dismissed</span>` : '';
-    const add = home && c.id === TODO && !filtering && P.feature('ticketTool') ? `<button class="lane-add" data-act="add-todo" title="${h(addTodo())}" aria-label="${h(addTodo())}">${ICON_PLUS}</button>` : '';
+    const add = home && c.id === TODO && P.feature('ticketTool') ? (filtering ? `<button class="lane-add" data-act="add-todo" disabled title="Clear the filter to add a ticket" aria-label="${h(addTodo())}">${ICON_PLUS}</button>`
+      : `<button class="lane-add" data-act="add-todo" title="${h(addTodo())}" aria-label="${h(addTodo())}">${ICON_PLUS}</button>`) : '';
     const w = dashutil.colWidth(colWidths[c.id]);
     const grip = c.folded || filtering ? '' : `<span class="bd-col-grip" role="separator" aria-orientation="vertical" tabindex="${first && c.id === gripStop ? 0 : -1}" data-own-keys data-lane="${h(c.id)}" aria-label="${h(`Width of ${c.name}`)}" ` +
       `aria-valuemin="${dashutil.COL_MIN_SET}" aria-valuemax="${dashutil.COL_MAX_SET}"${w ? ` aria-valuenow="${w}"` : ''} title="${h(`Drag to size ${c.name} in every epic (← → too; ↑ ↓ go to the next column's edge); double-click gives it its share of the board`)}"></span>`;
@@ -1059,8 +1064,8 @@
     if (!narrowed() && dashutil.boardEmpty(data, sections)) return untrackedChip();
     const searching = !!query.trim(), n = dashutil.filterCounts(searching ? dashutil.searchSections(sections, query) : sections, boardStates);
     const live = searching ? {} : dashutil.summaryCounts(data), sessions = { waiting: (live.waiting || 0) + (live.turn || 0), working: live.working || 0 };
-    // Stopped shows only while a card is stopped or it is pressed; the others keep their zero look
-    const chips = dashutil.FILTER_STATES.filter(st => st !== 'stopped' || n[st] || filters.has(st));
+    // every chip keeps its place, Stopped too: at 0 it has the zero look, off (w127b)
+    const chips = dashutil.FILTER_STATES;
     const off = searching ? 0 : offBoard();
     return '<span class="bd-chips">' + chips.map(st => filterChip(st, n[st], sessions[st], st === 'waiting' ? off : 0)).join('') + '</span>' +
       (narrowed() ? `<span class="bd-filter" title="${h(dashutil.shownTip(query, filters, stage))}">${shownText()}` +
@@ -1105,7 +1110,7 @@
   function filterChip(state, cards, sessions, away = 0) {
     const on = filters.has(state), off = !cards && !on, more = away ? dashutil.offBoardText(away) : null;
     return `<button class="bd-chip${off ? ' zero' : ''}" data-act="filter" data-state="${state}" aria-pressed="${on}"${off ? ' disabled' : ''} ` +
-      `title="${h(dashutil.filterTip(state, { cards, sessions, pressed: on }) + (more ? '\n' + more.tip : ''))}" aria-label="${cards} ${dashutil.chipLabel(state, cards)}${more ? ', ' + h(more.label) : ''}">` +
+      `title="${h((off && state === 'stopped' ? 'No card is stopped' : dashutil.filterTip(state, { cards, sessions, pressed: on })) + (more ? '\n' + more.tip : ''))}" aria-label="${cards} ${dashutil.chipLabel(state, cards)}${more ? ', ' + h(more.label) : ''}">` +
       `<span class="cb-dot" data-state="${state}"></span><span><span class="bd-cn">${cards}</span><span class="bd-label"> ${dashutil.chipLabel(state, cards)}</span>${more ? `<span class="bd-off">${h(more.text)}</span>` : ''}</span></button>`;
   }
 
@@ -1445,9 +1450,11 @@
       case 'attach': b.push(button('attach', 'Attach', { name: tm.session }, dashutil.attachTip(s, t))); break;
       case 'resume': b.push(button('resume', 'Resume', { name: tm.session }, dashutil.resumeTip(s, t))); break;
       case 'restart': b.push(button('restart', 'Restart', { key: s.ticket || tm.ticket }, RESTART_TIP)); break;
-      case 'resume-new': if (cwdOf(s, t)) b.push(button('resume-outside', 'Resume', { sid: sid(s) }, dashutil.resumeTip(s, t))); break;
+      case 'resume-new': b.push(cwdOf(s, t) ? button('resume-outside', 'Resume', { sid: sid(s) }, dashutil.resumeTip(s, t)) : offButton('resume-outside', 'Resume', 'Its folder is gone: nowhere to resume it')); break;
+      // a claude at work outside Workbench's terminals: its Attach keeps the row's place, off (w127b)
+      default: b.push(offButton('attach', 'Attach', s.state === 'exited' ? 'It ended with no conversation to resume' : 'It runs outside Workbench\'s terminals'));
     }
-    if (dashutil.hasConversation(s)) b.push(button('sdetails', 'Details', { sid: sid(s) }, detailsTip(s)));
+    b.push(dashutil.hasConversation(s) ? button('sdetails', 'Details', { sid: sid(s) }, detailsTip(s)) : offButton('sdetails', 'Details', 'No conversation recorded for it'));
     return b.length ? acts(b.join('')) : '';
   }
 
@@ -1552,6 +1559,9 @@
 
   const button = (act, label, attrs = {}, title = '', cls = 'tbtn') => `<button class="${cls}" data-act="${act}"` +
     Object.entries(attrs).map(([k, v]) => (v ? ` data-${k}="${h(v)}"` : '')).join('') + (title ? ` title="${h(title)}"` : '') + `>${h(label)}</button>`;
+  // offButton is an act that cannot run now, in its place, off with why as its tooltip (w127b: never
+  // hidden by state); a click on it does nothing (the board's and a dock's clicks pass it by)
+  const offButton = (act, label, why, cls = 'tbtn') => `<button class="${cls}" data-act="${act}" disabled title="${h(why)}">${h(label)}</button>`;
 
   // time is an age that keeps itself current: '5m', or with 'ago' '5m ago' and 'in 20m'. Its text and
   // its tooltip (tip and the local time) come from updateTimes.
@@ -1622,6 +1632,7 @@
     const open = dashutil.openAction(t);
     if (open === 'open') items.push({ html: mi('', 'Open workspace', tilde(path)), action: () => { openTicket(t); } });
     else if (open === 'wait') items.push({ html: mi('', 'Open workspace', 'once the session creates it'), title: 'A tab that waits for the ticket session to create ' + tilde(path), action: () => { openTicket(t); } });
+    else items.push(offRow('Open workspace', 'No workspace yet'));
     items.push({ html: mi('', 'Start session…'), title: 'New ticket session for ' + key, action: () => { newTicketSession(key); } });
     const seen = new Set();
     for (const s of list(t.sessions)) {
@@ -1636,17 +1647,18 @@
     const toolOn = P.feature('ticketTool'), writes = [];
     if (toolOn) writes.push({ html: mi('', 'Move to'), title: `Pick the lane ${key} moves to`, items: () => moveMenu(key), action: () => { moveDialog(key); } });
     if (dashutil.jiraBehind(t)) writes.push(moveJiraItem(t));
-    if (toolOn) writes.push(...queueItems(t));
+    if (toolOn) writes.push(...queueItems(t, true));
     if (toolOn) writes.push({ html: mi('', 'Clean up…'), title: 'Remove the workspace, worktrees and merged branches', action: () => { cleanDialog(key); } });
     const back = backRule(key);
     if (back) writes.push(backItem(key, back, `${dashutil.backLabel()}…`));
-    if (toolOn && finished) writes.push({ html: mi('', 'Archive'), title: 'Move the ticket out of the board (5 s to undo)', action: () => { archive(key); } });
+    else if (toolOn && finished) writes.push(offRow(`${dashutil.backLabel()}…`, 'A finished ticket goes by Clean up'));
+    if (toolOn) writes.push(finished ? { html: mi('', 'Archive'), title: 'Move the ticket out of the board (5 s to undo)', action: () => { archive(key); } } : offRow('Archive', 'Only once it is done or merged'));
     if (writes.length) items.push('sep', ...writes);
     const resumeCmd = ended ? dashutil.resumeLine(ended, cwdOf(ended, t)) : '';
     items.push('sep');
     if (isURL(t.jiraUrl)) items.push({ html: mi('', 'Open in Jira'), title: t.jiraUrl, action: () => { window.open(t.jiraUrl, '_blank', 'noopener'); } });
     items.push(...copyItems(key));
-    if (resumeCmd) items.push({ html: mi('', 'Copy resume command'), title: resumeCmd, action: () => { copy(resumeCmd); } });
+    items.push(resumeCmd ? { html: mi('', 'Copy resume command'), title: resumeCmd, action: () => { copy(resumeCmd); } } : offRow('Copy resume command', 'No conversation to resume'));
     return items;
   }
 
@@ -1654,7 +1666,7 @@
   // Park in Queue for a waiter, and for the holder (a hold, as the lock goes to the next waiter),
   // Resume in Queue for one parked (a hold, as it rejoins the line at the back); none for a
   // ticket of none of them, a holder whose session is gone, or without a dev env.
-  function queueItems(t) {
+  function queueItems(t, held = false) {
     const name = envName(), q = CB.queue;
     if (!name || !q || typeof q.park !== 'function') return [];
     const v = dashutil.queueView(data), holds = v.holder && v.holder.key === t.key;
@@ -1670,7 +1682,8 @@
       return [{ html: mi('', 'Park in Queue'), title: `Hold ${t.key} apart from the ${name} queue's line: it gets no turn until you resume it, and its session keeps its wait running`,
         write: ['ledger'], action: () => { q.park(t.key); } }];
     }
-    return [];
+    // held: a menu keeps Park in Queue in its place, off, for a ticket not in the queue (w127b)
+    return held ? [offRow('Park in Queue', `Not in the ${name} queue`)] : [];
   }
 
   // paneItem is the menu item of a session's pane action (dashutil.paneAction), for ticket t.
@@ -1814,6 +1827,9 @@
   }
 
   // offItem is a menu item that does nothing now, why its tooltip; a click on it leaves the menu open.
+  // offRow is a menu row that cannot run now, in its place: disabled, why its second line and its
+  // tooltip (w127b: a menu row is never left out by state)
+  const offRow = (label, why) => ({ html: mi('', label, why), title: why, disabled: true });
   const offItem = (label, why, icon = '') => ({ html: `<span class="mcheck">${icon}</span><span class="bm-off">${h(label)}</span>`, title: why, action: () => true });
 
   function sessionItems(id) {
@@ -1823,11 +1839,13 @@
     const details = { html: mi('', 'Details…') + '<span class="mkey">Space</span>', title: DETAILS_TIP, action: () => { openSession(id); } };
     if (act) items.push(paneItem(s, act, t));
     if (dashutil.resumableOutside(s) && cwdOf(s, t)) items.push(resumeOutsideItem(s, t));
-    if (t && dashutil.moveOffer(s, t)) items.push(moveItem(s, t));
-    if (dashutil.createOffer(s)) items.push({ html: mi('', 'Create workspace…'), title: CREATE_TIP, action: () => { createDialog(id); } });
-    if (s.workspace) items.push({ html: mi('', 'Open workspace', tilde(s.workspace)), action: () => { openPath(s.workspace); } });
+    // the session panel's acts keep their rows here too, off with why (w127b), as panelActs draws them
+    const kind = dashutil.moveKind(s);
+    if (t && kind !== 'outside') items.push(dashutil.moveOffer(s, t) ? moveItem(s, t) : offRow(`Move into ${t.key}'s workspace`, !kind ? 'No conversation to move' : !hasSpace(t) ? `${t.key} has no workspace yet` : `It already runs in ${t.key}'s workspace`));
+    if (P.feature('ticketTool') && !s.ticket) items.push(dashutil.createOffer(s) ? { html: mi('', 'Create workspace…'), title: CREATE_TIP, action: () => { createDialog(id); } } : offRow('Create workspace…', 'No conversation to move into a workspace'));
+    items.push(s.workspace ? { html: mi('', 'Open workspace', tilde(s.workspace)), action: () => { openPath(s.workspace); } } : offRow('Open workspace', 'It has no workspace'));
     const resumeCmd = dashutil.resumeLine(s, cwdOf(s, t));
-    if (resumeCmd) items.push({ html: mi('', 'Copy resume command'), title: resumeCmd, action: () => { copy(resumeCmd); } });
+    items.push(resumeCmd ? { html: mi('', 'Copy resume command'), title: resumeCmd, action: () => { copy(resumeCmd); } } : offRow('Copy resume command', 'No conversation to resume'));
     if (s.attach) items.push({ html: mi('', 'Copy attach command'), title: s.attach, action: () => { copy(s.attach); } });
     const place = placeItems(s);
     if (place.length) items.push('sep', ...place);
@@ -2559,7 +2577,7 @@
     const who = dashutil.assigneeLabel(i), section = yourEpicSet().has(i.key) && !ticket(i.key), shown = !section && !!(ticket(i.key) || jiraIssue(i.key));
     const acts = {
       assign: () => assignButton(i.key, i.assignee || ''),
-      show: () => button('show', dashutil.HIT_ACTS.show, { key: i.key }, section ? 'Show its section on the board' : 'Show its card on the board'),
+      show: () => (dashutil.hitShowOff(i, shown, section) ? button('show', dashutil.HIT_ACTS.show, { key: i.key }, dashutil.hitShowOff(i, shown, section)).replace('<button ', '<button disabled ') : button('show', dashutil.HIT_ACTS.show, { key: i.key }, section ? 'Show its section on the board' : 'Show its card on the board')),
       [dashutil.TRACK]: () => button('track', dashutil.HIT_ACTS[dashutil.TRACK], { key: i.key }, TRACK_TIP),
       start: () => button('start', dashutil.HIT_ACTS.start, { key: i.key }, startTip(i.key)),
       jira: () => `<a class="tbtn bj-open" href="${h(i.url)}" target="_blank" rel="noopener noreferrer" title="${h(i.url)}">${h(dashutil.HIT_ACTS.jira)}${ICON_OPEN}</a>`,
@@ -2601,7 +2619,7 @@
     const section = yourEpicSet().has(key) && !ticket(key), shown = !section && !!(ticket(key) || jiraIssue(key));
     const item = {
       assign: () => assignItem(key, hit.assignee || ''),
-      show: () => ({ html: mi('', dashutil.HIT_ACTS.show), title: section ? 'Show its section on the board' : 'Show its card on the board', action: () => { withDashboard(() => showCard(key)); } }),
+      show: () => (dashutil.hitShowOff(hit, shown, section) ? offItem(dashutil.HIT_ACTS.show, dashutil.hitShowOff(hit, shown, section)) : { html: mi('', dashutil.HIT_ACTS.show), title: section ? 'Show its section on the board' : 'Show its card on the board', action: () => { withDashboard(() => showCard(key)); } }),
       [dashutil.TRACK]: () => ({ html: mi('', dashutil.HIT_ACTS[dashutil.TRACK]), title: TRACK_TIP, write: ['ledger'], action: () => { trackIssue(key); } }),
       start: () => ({ html: mi('', dashutil.HIT_ACTS.start), title: startTip(key), action: () => { startDialog(key); } }),
       jira: () => ({ html: mi('', dashutil.HIT_ACTS.jira), title: hit.url, action: () => { window.open(hit.url, '_blank', 'noopener'); } }),
@@ -3276,20 +3294,51 @@
     return t && t.space && t.space.path === path ? key : '';
   }
 
-  // cleanWorkspace opens Clean Up for the ticket of a workspace (path), as from that workspace: a clean
-  // that goes through closes its tab and shows the Board.
-  function cleanWorkspace(path) {
+  // ownTicket is the ticket a workspace (path) is the space of: the Board's ticket whose space it is
+  // (cleanable), else the ledger ticket its folder of the spaces dir is named after, listed on the
+  // Board or past its window (data.spaces' ticket mark, a Board ticket's key); '' for none, and before
+  // the first poll.
+  function ownTicket(path) {
     const key = cleanable(path);
-    if (key) { cleanDialog(key, { fromWorkspace: true }); return; }
+    if (key || !path || !data || !P.feature('ticketTool')) return key;
+    const dir = String(path).replace(/\/+$/, ''), name = dir.split('/').pop();
+    const space = list(data.spaces).find(s => s && s.ticket && String(s.path || '').replace(/\/+$/, '') === dir);
+    if (space) return space.key;
+    let spaces = '';
+    try { spaces = (P.get().dirs || {}).spaces || ''; } catch { /* no profile yet */ }
+    return ticket(name) && dashutil.localWorkspace(path, [spaces, dashutil.spacesDirOf(data)]) ? name : '';
+  }
+
+  // cleanWorkspace opens Clean Up for the ticket of a workspace (path), as from that workspace: a clean
+  // that goes through closes its tab and shows the Board. A ticket's workspace always gets its
+  // ticket's own (ownTicket), read first when the Board has not answered yet.
+  async function cleanWorkspace(path) {
+    if (!data) await poll();
+    const key = ownTicket(path);
+    if (key) { await cleanTicket(key, { fromWorkspace: true }); return; }
     if (localCleanable(path)) { workspaceCleanDialog(path); return; }
     toast('This workspace has nothing to clean up: it is no folder of the spaces dir');
+  }
+
+  // cleanTicket opens a ticket's own Clean Up (cleanDialog), reading it first when it is past the
+  // Board's window (a done ticket older than its days): the full list, its days OLDER_DAYS.
+  function cleanTicket(key, opts) {
+    if (ticket(key)) return cleanDialog(key, opts);
+    return (async () => {
+      let d = null;
+      try { d = await api('dashboard', { days: OLDER_DAYS }); } catch { /* said below */ }
+      const t = list(d && d.tickets).find(x => x && x.key === key);
+      if (!t) { toast(`${key} is not on the board`); return; }
+      looked.set(key, t);
+      await cleanDialog(key, opts);
+    })();
   }
 
   // localCleanable says whether a workspace (path) that is no ticket's on the Board offers Clean Up…
   // all the same: any other folder of worktrees right in the spaces dir, an ask space aside (Clean Up
   // Space… is its own) and a group of a stack aside. Never a project of the config.
   function localCleanable(path) {
-    if (!path || cleanable(path)) return false;
+    if (!path || !data || ownTicket(path)) return false;
     const w = CB.ws || {};
     if ((typeof w.askSpace === 'function' && w.askSpace(path)) || (typeof w.stackOf === 'function' && w.stackOf(path))) return false;
     let spaces = '';
@@ -3301,7 +3350,7 @@
   }
 
   // cleanOffered says whether a workspace offers Clean Up… at all: a ticket's own, or a local one.
-  const cleanOffered = path => !!cleanable(path) || localCleanable(path);
+  const cleanOffered = path => !!ownTicket(path) || localCleanable(path);
 
   // workspaceCleanDialog is Clean Up for a workspace that is no ticket's on the Board: it opens on the
   // server's preview (POST /api/workspaces/cleanup, dryRun), listing each worktree with what of it is
@@ -3328,11 +3377,22 @@
     const close = () => { closed = true; m.remove(); if (!document.querySelector('.modal')) back.classList.add('hidden'); back.onclick = null; giveBack(opener); };
     const enable = () => { ok.disabled = busy || !plan || !!plan.stuck || (plan.blocked && !force.checked); };
     const said = r => (r.json && (r.json.error || r.json.reason)) || r.text;
+    // elsewhere takes the server's refusal that names the folder's own way out: its ticket's Clean Up
+    // or its ask space's Clean Up Space…, opened in this dialog's place
+    const elsewhere = r => {
+      const j = r.status === 400 && r.json;
+      if (j && j.ticket) { close(); cleanTicket(j.ticket, { fromWorkspace: true }); return true; }
+      if (j && j.askspace && CB.askSpace && typeof CB.askSpace.cleanUp === 'function') { close(); CB.askSpace.cleanUp(path); return true; }
+      return false;
+    };
+    // a refusal (400) says the server's reason as it is; "Could not check it" is for a failure alone
+    const refused = r => (r.status === 400 && r.json && r.json.error) || '';
     async function check() {
       let r;
       try { r = await post('workspaces/cleanup', { path, dryRun: true }); } catch (e) { r = { ok: false, text: String((e && e.message) || e) }; }
       if (closed) return;
-      if (r.ok && r.json) paint(r.json); else paint(null, `Could not check it: ${said(r)}`);
+      if (r.ok && r.json) paint(r.json);
+      else if (!elsewhere(r)) paint(null, refused(r) || `Could not check it: ${said(r)}`);
     }
     // paint shows the server's line: the context line (what goes, or why it cannot), the worktrees
     // with their state, Force while something unsaved blocks it, and the action's words
@@ -3358,7 +3418,9 @@
       busy = false;
       if (closed) return;
       if (!(r.ok && r.json && r.json.ok)) {
-        if (r.ok && r.json) paint(r.json); else { err.textContent = `Clean up failed: ${said(r)}`; enable(); }
+        if (r.ok && r.json) paint(r.json);
+        else if (elsewhere(r)) return;
+        else { err.textContent = refused(r) || `Clean up failed: ${said(r)}`; enable(); }
         if (plan && plan.blocked && !force.checked) force.focus();
         return;
       }
@@ -4624,7 +4686,7 @@
   el.addEventListener('click', e => {
     if (e.target.closest('[data-pa="retry"]')) { retry(); return; }
     const b = e.target.closest('[data-act]');
-    if (b && el.contains(b)) { if (ACTIONS[b.dataset.act]) ACTIONS[b.dataset.act](b.dataset, b); return; }
+    if (b && el.contains(b)) { if (!b.disabled && ACTIONS[b.dataset.act]) ACTIONS[b.dataset.act](b.dataset, b); return; }
     if (e.target.closest('a')) return;
     const c = e.target.closest('.bcard');
     if (c) openCard(c.dataset.id);
@@ -6116,16 +6178,20 @@
   // headerHasPrimary: the drawer docked in a workspace whose header already holds the one orange button.
   const headerHasPrimary = t => !isShown() && !!(t.space && t.space.path && CB.shell && CB.shell.primary && CB.shell.primary.current(t.space.path));
   function drawerActs(v, t, issue = null) {
-    const key = v.key, b = [], assign = issue && issue.mine === false ? assignButton(key, issue.assignee || '') : '';
+    const key = v.key, b = [], assign = issue && issue.mine === false ? assignButton(key, issue.assignee || '') : issue ? offButton('assign', dashutil.HIT_ACTS.assign, 'Already assigned to you') : '';
     const review = reviewSpaceBeside(v);
     if (review) b.push(button('run-reviewer', 'Run reviewer', { path: review }, `Claude reviews the PRs in a terminal at the space's root (${P.opLabel('reviewPrs')})`));
     if (!t) b.push(button('start', 'Start session…', { key }, startTip(key), 'tbtn primary'), assign);
     else {
-      if (dashutil.canReview(t)) b.push(button('review', REVIEW_LABEL, { path: t.space.path }, REVIEW_TIP));
+      // each act keeps its place, off with why while the ticket is not there yet (w127b)
+      const awaits = t.status === 'awaiting-review';
+      b.push(dashutil.canReview(t) ? button('review', REVIEW_LABEL, { path: t.space.path }, REVIEW_TIP)
+        : offButton('review', REVIEW_LABEL, awaits ? 'No workspace to review it in' : 'Only once it awaits review'));
       const toolOn = P.feature('ticketTool');
-      if (toolOn && t.status === 'awaiting-review') b.push(button('submit', 'Commit & open draft PRs…', { key }, 'Approve the work: its own Claude session commits it and opens draft PRs', headerHasPrimary(t) ? 'tbtn' : 'tbtn primary'));
-      if (hasSpace(t) && !besideSpace(v, t)) b.push(button('dd-open', 'Open workspace', { key }, tilde(t.space && t.space.path)));
-      if (toolOn && dashutil.isFinished(t.status)) b.push(button('clean', 'Clean up…', { key }, 'Remove the workspace, worktrees and merged branches'));
+      if (toolOn) b.push(awaits ? button('submit', 'Commit & open draft PRs…', { key }, 'Approve the work: its own Claude session commits it and opens draft PRs', headerHasPrimary(t) ? 'tbtn' : 'tbtn primary')
+        : offButton('submit', 'Commit & open draft PRs…', 'Only once it awaits review'));
+      if (!besideSpace(v, t)) b.push(hasSpace(t) ? button('dd-open', 'Open workspace', { key }, tilde(t.space && t.space.path)) : offButton('dd-open', 'Open workspace', 'No workspace yet'));
+      if (toolOn) b.push(dashutil.isFinished(t.status) ? button('clean', 'Clean up…', { key }, 'Remove the workspace, worktrees and merged branches') : offButton('clean', 'Clean up…', 'Only once it is done or merged'));
       b.push(assign, `<button class="tbtn" data-act="more" data-id="t:${h(key)}" data-menu title="${toolOn ? 'Move to, sessions and more' : 'Sessions and more'}">More ▾</button>`);
     }
     return `<div class="dd-acts">${b.join('')}</div>`;
@@ -6400,7 +6466,7 @@
   function dockClick(v, e) {
     drawerClick(v, e);
     const b = !e.defaultPrevented && e.target.closest && e.target.closest('[data-act]');
-    if (b && v.box.contains(b) && ACTIONS[b.dataset.act]) ACTIONS[b.dataset.act](b.dataset, b);
+    if (b && v.box.contains(b) && !b.disabled && ACTIONS[b.dataset.act]) ACTIONS[b.dataset.act](b.dataset, b);
   }
 
   // drawerKey moves between a details view's tabs with ← and →; Esc closes the drawer, while a dock
@@ -6776,11 +6842,15 @@
     if (show) b.push(button('sp-focus', show, {}, host.focus === 'exact' ? `Bring ${host.app} to the front, on this session's tab` : `Bring ${host.app} to the front`, 'tbtn primary'));
     if (!tm.session && live && host.attach) b.push(button('sp-attach-cmd', 'Copy attach command', {}, host.attach));
     if (dashutil.resumableOutside(s) && cwd) b.push(button('sp-resume', 'Resume here', {}, dashutil.resumeTip(s, t), 'tbtn primary'));
-    if (dashutil.moveOffer(s, t) && dashutil.moveKind(s) !== 'outside') b.push(button('sp-move', `Move into ${t.key}'s workspace`, {}, moveTip(s, t)));
-    if (dashutil.createOffer(s)) b.push(button('sp-create', 'Create workspace…', {}, CREATE_TIP));
+    // no way to it from here: its first act keeps the place, off with why (w127b)
+    if (!b.length) b.push(offButton('attach', 'Show terminal', live ? 'It runs outside Workbench\'s terminals, in no app Workbench can bring forward' : 'It ended with no conversation to resume here', 'tbtn primary'));
+    const kind = dashutil.moveKind(s);
+    if (t && kind !== 'outside') b.push(dashutil.moveOffer(s, t) ? button('sp-move', `Move into ${t.key}'s workspace`, {}, moveTip(s, t))
+      : offButton('sp-move', `Move into ${t.key}'s workspace`, !kind ? 'No conversation to move' : !hasSpace(t) ? `${t.key} has no workspace yet` : `It already runs in ${t.key}'s workspace`));
+    if (P.feature('ticketTool') && !s.ticket) b.push(dashutil.createOffer(s) ? button('sp-create', 'Create workspace…', {}, CREATE_TIP) : offButton('sp-create', 'Create workspace…', 'No conversation to move into a workspace'));
     const cmd = dashutil.resumeCommandOf(s, cwd);
-    if (cmd) b.push(button('sp-copy', 'Copy resume command', {}, live ? `${cmd}\nExit the session first: two claudes on one conversation write over each other` : cmd));
-    if (s.workspace) b.push(button('sp-workspace', 'Open workspace', {}, tilde(s.workspace)));
+    b.push(cmd ? button('sp-copy', 'Copy resume command', {}, live ? `${cmd}\nExit the session first: two claudes on one conversation write over each other` : cmd) : offButton('sp-copy', 'Copy resume command', 'No conversation to resume'));
+    b.push(s.workspace ? button('sp-workspace', 'Open workspace', {}, tilde(s.workspace)) : offButton('sp-workspace', 'Open workspace', 'It has no workspace'));
     return b;
   }
 
@@ -7081,7 +7151,7 @@
     startSession, createItem, move: moveTo, refreshNow: startRefresh, attach: attachTicket, clean: key => cleanDialog(key), archive,
     // Clean Up from a ticket's workspace: the ticket a workspace's Clean Up is for ('' for none), and
     // the dialog opened as from there, which shows the Board once the clean went through
-    cleanable, cleanWorkspace, localCleanable, cleanOffered,
+    cleanable, ownTicket, cleanWorkspace, localCleanable, cleanOffered,
     // a ticket's details docked elsewhere, the right panel's Ticket tab: mountDetails(host, key)
     // shows them and follows the polls, unmountDetails(host) stops that as host hides
     mountDetails, unmountDetails,

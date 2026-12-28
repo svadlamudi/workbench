@@ -1,0 +1,99 @@
+<!doctype html>
+<html lang="en"><head><meta charset="utf-8"><title>Workbench: Submit review in two panes, in a browser</title>
+<!-- The browser test of the Submit dialog in two panes (w127a, the owner's mockup
+     design/submit-review-2pane), run.mjs running it in headless Chrome: the page runs itself again in
+     frames 1440 x 900, 1280 x 800, 820 x 900 and 640 x 900, each web/index.html as the app ships it on
+     publishstub.js's server, holding the mockup's review space: api#412 with five drafts (one
+     outdated) and jobs#377 with three, its head moved on GitHub (USE('blocked')); the same once the
+     outdated draft is dropped and jobs#377 is up to date (USE('ready')); three PRs with twenty drafts
+     (USE('long')). submittwocases.js writes its findings as JSON into #out. -->
+<base href="../../web/">
+<script>
+// OUTER is the page as run.mjs opens it: it runs no app of its own, only its frames, one at a time
+window.OUTER = window.parent === window && !location.hash;
+// the jobs' store is a frame's own: in a frame, jobsrvstub.js takes the top page's, which runs no app
+if (!OUTER) document.write('<script src="../test/browser/jobsrvstub.js"><\/script>');
+</script>
+<script src="../test/browser/publishstub.js"></script>
+<script src="../test/browser/notifyfake.js"></script>
+<script src="../test/browser/activityfake.js"></script>
+<script>if (!OUTER) document.write('<script src="../test/browser/jobsrvfake.js"><\/script>');</script>
+<script>
+(() => {
+  const { SPACE } = PUBLISH, iso = t => new Date(t).toISOString(), now = Date.now();
+  const E = 'https://github.com/acme/api/pull/412', M = 'https://github.com/acme/jobs/pull/377', K = 'https://github.com/acme/store/pull/58';
+  const PR = {
+    [E]: { url: E, repo: 'acme/api', number: 412, title: 'Retry restore dispatch on a lost jobs', dir: 'api-412', head: 'a41c9e2' + '0'.repeat(33), author: 'alex' },
+    [M]: { url: M, repo: 'acme/jobs', number: 377, title: 'Report a lost restore job to api', dir: 'jobs-377', head: 'a41c9e2' + '1'.repeat(33), author: 'alex' },
+    [K]: { url: K, repo: 'acme/store', number: 58, title: 'Skip compaction of a tier under restore', dir: 'store-58', head: 'c0ffee0' + '0'.repeat(33), author: 'alex' },
+  };
+  const d = (id, file, start, body, extra) => ({ id, file, side: 'new', start, end: start, anchor: 'x', body, status: 'draft', round: 0, created: iso(now), updated: iso(now), ...extra });
+  const API_SUM = 'The retry path needs a backoff before this can go in; the rest are small. Happy to look again once the loop is bounded.';
+  const api = [
+    d('e1', 'api-412/internal/dispatch/restore/retry.go', 128, "Blocking: the retry loop never backs off, so a jobs that is down is asked again every 200ms until the job's deadline. Use the scheduler's backoff here.", { severity: 'blocking' }),
+    d('e2', 'api-412/internal/dispatch/restore/retry.go', 171, 'This swallows the context error. Return it, so the scheduler marks the job cancelled rather than failed.'),
+    d('e3', 'api-412/internal/dispatch/restore/retry_test.go', 64, 'nit: a table-driven test would cover the three backoff cases in one place.'),
+    d('e4', 'api-412/internal/scheduler/queue/lease.go', 212, 'Is the lease still held when the retry fires? It looks released a few lines up.', { status: 'outdated' }),
+    d('e5', 'api-412/internal/scheduler/queue/lease.go', 240, 'Log the job id on this line; support cannot tie it to a restore without it.'),
+  ];
+  const jobs = [
+    d('m1', 'jobs-377/internal/jobs/restore/runner.go', 88, 'The status goes out before the temp dir is cleaned; a crash between the two leaves it behind.'),
+    d('m2', 'jobs-377/internal/jobs/restore/runner.go', 143, 'Why a new gRPC code here rather than Unavailable?'),
+    d('m3', 'jobs-377/internal/jobs/restore/report.go', 41, 'nit: use errs.Wrap here; it keeps the cause, fmt.Errorf drops it.'),
+  ];
+  const long = [
+    ...api.filter(c => c.id !== 'e4'),
+    d('e6', 'api-412/internal/scheduler/queue/lease.go', 263, 'Does a renewed lease keep its first deadline, or get a new one?'),
+    d('e7', 'api-412/internal/scheduler/queue/lease_test.go', 31, 'This test passes with the retry removed; assert on the attempt count.'),
+    d('e8', 'api-412/internal/scheduler/queue/lease_test.go', 77, 'nit: expected values inline read better than the shared fixture.'),
+    d('e9', 'api-412/internal/dispatch/grpc/client.go', 52, "The dial timeout is not the caller's deadline; pass the context through."),
+    d('e10', 'api-412/internal/dispatch/grpc/client.go', 96, 'nit: the slog key is job_id everywhere else.'),
+    ...jobs,
+    d('m4', 'jobs-377/internal/jobs/restore/report.go', 58, 'A report that fails is dropped; queue it for the next heartbeat.'),
+    d('m5', 'jobs-377/internal/jobs/restore/report.go', 90, 'Is api expected to answer this, or is it fire and forget?'),
+    d('m6', 'jobs-377/internal/jobs/heartbeat/beat.go', 117, 'Blocking: the lost jobs are read without the lock the runner writes them under.', { severity: 'blocking' }),
+    d('m7', 'jobs-377/internal/jobs/heartbeat/beat.go', 149, 'nit: this comment describes the old interval.'),
+    d('k1', 'store-58/compaction/planner/plan.go', 204, 'The skip is decided once per plan; a restore that starts mid-plan is still compacted.'),
+    d('k2', 'store-58/compaction/planner/plan.go', 231, 'nit: name the constant, 3 appears twice.'),
+    d('k3', 'store-58/compaction/planner/plan_test.go', 88, 'Is the tier under restore ever empty in this case?'),
+    d('k4', 'store-58/storage/tier/state.go', 19, 'nit: the doc comment still says two states.'),
+  ];
+  const plan = (urls, comments, moved = {}, refused = {}) => () => ({ workspace: SPACE, key: 'PROJ-12', prs: urls.map(u => ({ url: u, repo: PR[u].repo, number: PR[u].number, head: PR[u].head, own: false,
+    inline: comments.filter(c => c.file.startsWith(PR[u].dir + '/') && c.status === 'draft').map(c => c.id), folded: [], ...(moved[u] ? { moved: moved[u] } : {}), ...(refused[u] ? { error: refused[u] } : {}) })) });
+  const SCENES = {
+    blocked: () => ({ prs: [E, M], comments: api.concat(jobs), verdicts: { [E]: { event: 'request_changes', body: API_SUM, by: 'reviewer' } }, moved: { [M]: '7be03d5' + '2'.repeat(33) } }),
+    ready: () => ({ prs: [E, M], comments: api.filter(c => c.id !== 'e4').concat(jobs),
+      verdicts: { [E]: { event: 'request_changes', body: API_SUM, by: 'reviewer' }, [M]: { event: 'comment', body: 'Two questions and a nit; nothing that holds it.', by: 'reviewer' } }, moved: {} }),
+    // refused (w127j): GitHub's plan refuses every PR, so nothing can post
+    refused: () => ({ prs: [E], comments: api.filter(c => c.id !== 'e4'), verdicts: {}, moved: {}, refused: { [E]: 'the diff of acme/api#412 could not be read from GitHub: gh: Not Found (HTTP 404)' } }),
+    refusedbare: () => ({ prs: [E], comments: api.filter(c => c.id !== 'e4'), verdicts: {}, moved: {}, refused: { [E]: 'not a GitHub pull request link' } }),
+    refusedtwo: () => ({ prs: [E, M], comments: api.filter(c => c.id !== 'e4').concat(jobs), verdicts: {}, moved: {}, refused: { [E]: 'the diff of acme/api#412 could not be read from GitHub: gh: Not Found (HTTP 404)', [M]: 'acme/jobs#377 is closed: only an open pull request takes a review' } }),
+    long: () => ({ prs: [E, M, K], comments: long,
+      verdicts: { [E]: { event: 'request_changes', body: API_SUM, by: 'reviewer' }, [M]: { event: 'comment', body: '', by: 'reviewer' }, [K]: { event: 'approve', body: 'Looks right to me. Two small things, neither blocks.', by: 'reviewer' } }, moved: {} }),
+  };
+  // USE sets the space to a scene: its PRs (the marker), its drafts and the reviewer's verdicts (the
+  // review), and what GitHub's plan says of each PR
+  window.USE = name => {
+    const s = SCENES[name]();
+    window.MARK = { kind: 'review', key: 'PROJ-12', title: 'Lost restores', prs: s.prs.map(u => PR[u]) };
+    window.REVIEW = { workspace: SPACE, key: 'PROJ-12', round: 1, edited: [], committed: [], rounds: [], verdicts: s.verdicts, comments: s.comments.map(c => ({ ...c })) };
+    window.GH_PLAN = plan(s.prs, s.comments, s.moved, s.refused);
+  };
+  window.TWO = { E, M, K, API_SUM };
+  USE('blocked');
+})();
+// INDEX is web/index.html as the app ships it, its web fonts left out: the page reaches no network.
+window.INDEX = (() => {
+  const x = new XMLHttpRequest();
+  x.open('GET', 'index.html', false);
+  x.send();
+  return x.responseText.replace(/<link[^>]*fonts\.(googleapis|gstatic)\.com[^>]*>\n?/g, '');
+})();
+const part = tag => INDEX.slice(INDEX.indexOf(`<${tag}>`) + tag.length + 2, INDEX.indexOf(`</${tag}>`));
+if (!OUTER) document.write(part('head'));
+</script>
+</head><body>
+<script>if (!OUTER) document.write(part('body'));</script>
+<pre id="out">pending</pre>
+<script src="../test/browser/submittwocases.js"></script>
+</body></html>

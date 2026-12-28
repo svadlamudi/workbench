@@ -97,7 +97,8 @@
   const settle = async () => { for (const a of document.getAnimations()) if (a.effect.getTiming().iterations !== Infinity) a.finish(); await sleep(40); };
 
   const ROW1 = ['today', 'board', 'queue', 'mode', 'search', 'devenv'];
-  const CHIPS = ['waiting', 'working'];
+  // Stopped keeps its place at 0, off (w127b: never hidden by state)
+  const CHIPS = ['waiting', 'stopped', 'working'];
 
   // ---- a show asked before the profile is in, as a page might before GET /api/profile answers,
   // waits for it: the frame is built once, of the profile's tabs and words
@@ -257,7 +258,7 @@
     width(900);
     check('a 900px board gives the state chips and the Jira chip their numbers alone, and Refresh no age',
       [[...document.querySelectorAll('.bd-chip[data-state], .bd-chip.jira')].map(shown), getComputedStyle($('.bd-when')).display],
-      [[['3'], ['3'], ['2 in Jira']], 'none']);
+      [[['3'], ['0'], ['3'], ['2 in Jira']], 'none']);
   }
 
   // ---- a wide screen's board: one row of 48px holds it all
@@ -1384,6 +1385,28 @@
     check('the fixture has the staged lane', 'staging' in impl.got, true);
     await end(impl);
 
+    // w127b: a search that leaves a To Do card keeps To Do's + in its place, off, saying why
+    {
+      const todoCard = $('#host .ep-col[data-lane="todo"] .bcard[data-id^="t:"], #host .ep-col[data-lane="todo"] .bcard[data-id^="j:"]'), search = $('#host .bd-search-in');
+      const key = todoCard && (todoCard.querySelector('[data-key]') || {}).dataset;
+      check('a To Do card and the search to narrow to it', [!!todoCard, !!search, !!(key && key.key)], [true, true, true]);
+      if (todoCard && search && key && key.key) {
+        search.value = key.key;
+        search.dispatchEvent(new Event('input', { bubbles: true }));
+        await until(() => CB.dash.filters().query === key.key, 8000, 'the search set');
+        await sleep(60);
+        const add = $('#host .ep-names > .bd-col[data-lane="todo"] .lane-add');
+        check('a search on: To Do\'s + in its place, off, "Clear the filter to add a ticket", a click doing nothing',
+          add && [add.disabled, add.title, (add.click(), !!document.querySelector('.modal, .dlg:not(.hidden)'))], [true, 'Clear the filter to add a ticket', false]);
+        search.value = '';
+        search.dispatchEvent(new Event('input', { bubbles: true }));
+        await until(() => CB.dash.filters().query === '', 8000, 'the search cleared');
+        await sleep(60);
+        const again = $('#host .ep-names > .bd-col[data-lane="todo"] .lane-add');
+        check('the search cleared: To Do\'s + on again', again && [again.disabled, again.title === 'Clear the filter to add a ticket'], [false, false]);
+      }
+    }
+
     const review = await marks('t:SBX-16');
     check('a ticket in review with an open PR dragged: To Do says to close its PRs first', review.got.todo, ['refused', 'Close its open PRs first', 'Close its open PRs first']);
     await end(review);
@@ -1466,8 +1489,8 @@
     DASHBOARD.tickets = DASHBOARD.tickets.filter(t => t.key !== 'SBX-41');
     CB.dash.refresh();
     await until(() => !$('#host .bcard[data-id="t:SBX-41"]'));
-    check('with no workspace stopped the Board draws no stopped chip; the others keep their place (SBX-41\'s ask, its card gone, is the "+1" Home counts too)',
-      [!!$('#host .bd-chip[data-state="stopped"]'), chips()], [false, ['2 need you +1', '1 working']]);
+    check('with no workspace stopped the Board keeps the stopped chip at 0, off, saying why; the others keep their place (SBX-41\'s ask, its card gone, is the "+1" Home counts too) (w127b)',
+      [(c => c && [c.disabled, c.title])($('#host .bd-chip[data-state="stopped"]')), chips()], [[true, 'No card is stopped'], ['2 need you +1', '0 stopped', '1 working']]);
     CB.inventory = invKept;
     if (asksKept) CB.asks = asksKept; else delete CB.asks;
     Object.assign(DASHBOARD, JSON.parse(keep));
@@ -1507,26 +1530,25 @@
     check('MO-board: the motion cases\' cards and chips are drawn', [chips(), laneOf('SBX-56'), laneOf('SBX-58')], [['0 need you', '1 stopped', '5 working'], 'verifying', 'done']);
     motionOn(true);
 
-    // MO-board-1, 3: a stopped agent working again: the number cross-fades, Stopped slides out by its width, the edge eases to blue
+    // MO-board-1, 3: a stopped agent working again: the numbers cross-fade, Stopped stays at 0, off (w127b), the edge eases to blue
     at('SBX-55', WORK, '', 'working');
-    await redraw(() => chips().join() === '0 need you,6 working');
-    const out = ghost('.bd-chip[data-state="stopped"]');
+    await redraw(() => chips().join() === '0 need you,0 stopped,6 working');
     check('MO-board-1: a chip\'s number is the new one at once and cross-fades over --motion-fade, and its box keeps its width (tabular figures)',
       [chip('working').innerText.replace(/\s+/g, ' ').trim(), times($('.bd-cn', chip('working'))), getComputedStyle($('.bd-cn', chip('working'))).fontVariantNumeric, chip('working').getAnimations().length], ['6 working', [100], 'tabular-nums', 0]);
-    check('MO-board-1: Stopped at 0 leaves as a ghost no one can click, fading over --motion-fast while its width shuts over --motion-size',
-      [!!out && out.inert, out && out.getAttribute('aria-hidden'), times(out), out && out.getAnimations().map(a => Object.keys(a.effect.getKeyframes()[1]).filter(k => ['width', 'opacity'].includes(k)).join()).sort()], [true, 'true', [120, 170], ['opacity', 'width']]);
+    check('MO-board-1: Stopped at 0 stays in its place, off, its number cross-fading over --motion-fade; no ghost leaves (w127b)',
+      [chip('stopped').disabled, times($('.bd-cn', chip('stopped'))), !!ghost('.bd-chip[data-state="stopped"]')], [true, [100], false]);
     const dockWord = $('.dk-st .dk-w', card('SBX-55'));
     check('MO-board-3 (r21): a card\'s dock says its new state at once, the words cross-fading over --motion-fade as its chip eases to its width over --motion-size; no edge eases',
       [card('SBX-55').classList.contains('st-working'), dockWord && dockWord.textContent, times(dockWord), edgeTimes('SBX-55')], [true, 'working', [100, 170], []]);
     await settle();
     check('MO-board-1: once it ends the ghost is gone', ghost('.bd-chip[data-state="stopped"]'), null);
 
-    // MO-board-1: a card stops: Stopped comes in by its width, so the chips after it slide
+    // MO-board-1: a card stops: Stopped, there all along, turns on, its number cross-fading
     at('SBX-53', STOP, '', 'exited');
-    await redraw(() => chip('stopped'));
+    await redraw(() => chip('stopped') && !chip('stopped').disabled);
     const inn = chip('stopped');
-    check('MO-board-1: Stopped comes in: there at once, fading 4px in over --motion-fast, its width growing from 0 over --motion-size',
-      [chips(), times(inn), inn.getAnimations().map(a => a.effect.getKeyframes()[0].width || '').filter(Boolean)], [['0 need you', '1 stopped', '5 working'], [120, 170], ['0px']]);
+    check('MO-board-1: Stopped turns on in its place, its number cross-fading over --motion-fade; nothing comes in by its width (w127b)',
+      [chips(), times($('.bd-cn', inn)), inn.getAnimations().map(a => a.effect.getKeyframes()[0].width || '').filter(Boolean)], [['0 need you', '1 stopped', '5 working'], [100], []]);
     await settle();
 
     // MO-board-3: the stage of a card's workspace changes: its step chip's words cross-fade and it eases to its width; its age never moves
@@ -1598,7 +1620,7 @@
     motionOn(false);
     at('SBX-53', WORK, 'verifying', 'working');
     items['SBX-54'] = { ...WORK, stage: { steps: [{ label: 'QA', cur: true }] } };
-    await redraw(() => !chip('stopped') && laneOf('SBX-53') === 'verifying' && $('.bc-step', card('SBX-54')).textContent === 'QA');
+    await redraw(() => chip('stopped') && chip('stopped').disabled && laneOf('SBX-53') === 'verifying' && $('.bc-step', card('SBX-54')).textContent === 'QA');
     $('.ep-fold', sec()).click();
     await upon(() => sec().classList.contains('folded'));
     check('MO-board: under reduced motion the same changes move nothing, and the edge and the lanes have no transition',

@@ -714,8 +714,9 @@
     function rowHTML(r) {
       if (r.kind === 'box') return `<div class="dc-row-head"><span class="dc-row-text" title="${escHtml(r.label)}">${escHtml(r.label)}</span><button class="cb-cm-act hit" data-dc="copy">Copy</button><button class="cb-cm-act hit" data-dc="discard">Discard</button></div>`
         + `<div class="dc-row-said">${escHtml(r.box.text || textOf(r.box))}</div>`;
-      const c = r.c, acts = [...(!c.round ? [['discard', 'Discard']] : []), c.status === 'resolved' ? ['reopen', 'Reopen'] : ['resolve', 'Resolve'], ...(r.kind === 'other' ? [['show', 'Show']] : [])], by = R.authorLabel(c);
-      return `<div class="dc-row-head"><span class="dc-row-text" title="${escHtml(r.label)}">${escHtml(r.label)}</span>${by ? `<span class="cb-cm-author">${escHtml(by)}</span>` : ''}${acts.map(([a, l]) => `<button class="cb-cm-act hit" data-dc="${a}">${l}</button>`).join('')}</div>`;
+      // Discard keeps its place on a comment sent, off, saying why (w127e)
+      const c = r.c, acts = [['discard', 'Discard', c.round ? `Sent with round ${c.round}: Resolve it instead` : ''], c.status === 'resolved' ? ['reopen', 'Reopen'] : ['resolve', 'Resolve'], ...(r.kind === 'other' ? [['show', 'Show']] : [])], by = R.authorLabel(c);
+      return `<div class="dc-row-head"><span class="dc-row-text" title="${escHtml(r.label)}">${escHtml(r.label)}</span>${by ? `<span class="cb-cm-author">${escHtml(by)}</span>` : ''}${acts.map(([a, l, why]) => `<button class="cb-cm-act hit" data-dc="${a}"${why ? ` disabled title="${escHtml(why)}"` : ''}>${l}</button>`).join('')}</div>`;
     }
 
     function rowEl(r) {
@@ -972,10 +973,10 @@
 
     // chip is the head's chip of the document's open comments: the talk icon and their count, in the
     // warning colour while one is a draft, dimmed reading 0 with none open; '' while the view's
-    // documents have no comment, resolved ones included. A click picks the next one, its context menu
-    // holds Next, Previous and Show Resolved.
+    // documents have no comment, resolved ones included: then it keeps its place, off, reading 0 (w127e).
+    // A click picks the next one, its context menu holds Next, Previous and Show Resolved.
     function chip() {
-      if (!last.any) return '';
+      if (!last.any) return `<button class="dc-chip none" data-dc-chip="${view}" disabled title="No comments on these documents">${ICON.talk}0</button>`;
       return `<button class="dc-chip${last.drafts ? ' draft' : ''}${last.open ? '' : ' none'}" data-dc-chip="${view}" title="${escHtml(last.title)}" aria-haspopup="menu" aria-expanded="false">${ICON.talk}${last.open.toLocaleString()}</button>`;
     }
 
@@ -1146,8 +1147,8 @@
 
     // the head's chip, wherever the view draws it: a click picks the next comment, the context menu
     // (or Shift+F10) holds Next, Previous and Show Resolved
-    document.addEventListener('click', e => { const c = e.target.closest && e.target.closest(`[data-dc-chip="${view}"]`); if (c) { e.preventDefault(); next(1); } });
-    document.addEventListener('contextmenu', e => { const c = e.target.closest && e.target.closest(`[data-dc-chip="${view}"]`); if (c) { e.preventDefault(); chipMenu(c); } });
+    document.addEventListener('click', e => { const c = e.target.closest && e.target.closest(`[data-dc-chip="${view}"]`); if (c && !c.disabled) { e.preventDefault(); next(1); } });
+    document.addEventListener('contextmenu', e => { const c = e.target.closest && e.target.closest(`[data-dc-chip="${view}"]`); if (c && !c.disabled) { e.preventDefault(); chipMenu(c); } });
     document.addEventListener('keydown', e => {
       const c = e.target.closest && e.target.closest(`[data-dc-chip="${view}"]`);
       if (c && e.key === 'F10' && e.shiftKey) { e.preventDefault(); e.stopPropagation(); chipMenu(c); }

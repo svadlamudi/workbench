@@ -182,11 +182,16 @@
   function rowHTML(r) {
     const t = now(), act = U.action(r, t), done = U.ended(r);
     const cls = (done && r.seen ? ' bl-read' : '') + (r.state === 'failed' ? ' bl-fail' : '');
-    const acts = act ? `<button type="button" class="bl-act${U.pending(r) || (done && !r.seen) ? ' bl-out' : ''}" data-a="${act.a}">${esc(act.label)}</button>` : '';
+    // a job that cannot stop now keeps Stop's place, off, "Can't stop" (w127b)
+    const stuck = !act && U.running(r) && r.kind === 'job';
+    const acts = act ? `<button type="button" class="bl-act${U.pending(r) || (done && !r.seen) ? ' bl-out' : ''}" data-a="${act.a}">${esc(act.label)}</button>`
+      : stuck ? '<button type="button" class="bl-act" data-a="stop" disabled title="It can\'t be stopped now">Can\'t stop</button>' : '';
     const small = smallOf(r);
     const why = r.also ? `<span class="bl-why">${esc(r.also)}</span>` : '';
     // an ended row's ✕ takes its time's place on hover or focus
-    const when = done ? `<span class="bl-wt">${esc(whenOf(r, t))}</span><button type="button" class="bl-act bl-x" data-a="clear" aria-label="Clear this notification" title="Clear (Delete)">✕</button>` : esc(whenOf(r, t));
+    // a row still going keeps the ✕'s place, off (w127b)
+    const when = `<span class="bl-wt">${esc(whenOf(r, t))}</span>` + (done ? '<button type="button" class="bl-act bl-x" data-a="clear" aria-label="Clear this notification" title="Clear (Delete)">✕</button>'
+      : '<button type="button" class="bl-act bl-x" data-a="clear" disabled aria-label="Clear this notification: still going" title="Still going: clear it once it ends">✕</button>');
     return `<div class="bl-row${cls}" role="listitem" tabindex="-1" data-id="${esc(r.id)}" data-state="${esc(r.state)}" title="${esc(r.text + (r.also ? ' · ' + r.also : ''))}" aria-label="${esc(U.say(r, t))}">`
       + `<span class="bl-mk" aria-hidden="true">${markHTML(r, t)}</span><span class="bl-k wclip">${esc(r.key)}</span><span class="bl-t wclip">${esc(r.text)}${small ? ` <small>· ${esc(small)}</small>` : ''}</span><span class="bl-w">${when}</span><span class="bl-acts">${acts}</span>${why}</div>`;
   }
@@ -322,6 +327,7 @@
     const f = e.target.closest('[data-f]');
     if (f) { filter = f.dataset.f; draw(); return; }
     const b = e.target.closest('[data-a]');
+    if (b && b.disabled) return; // an off act's click does nothing, nor opens its row
     if (b && b.dataset.a === 'clearall') { clearAll(); return; }
     const row = e.target.closest('.bl-row');
     if (!row) return;

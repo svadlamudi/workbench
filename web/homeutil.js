@@ -215,7 +215,8 @@ const homeutil = (() => {
   }
 
   // canStart says a ticket's session can be started from an ask: the ticket is on the board, not
-  // finished, and no session of it runs.
+  // finished, and no session of it runs. startWhy says why not: null for a ticket not on the board
+  // (no Start to offer), else '' when it can start, or why it cannot (w127d2).
   // startOf is how a ticket with no workspace and no live session starts: {label, where}. A session
   // of its that ended says so, and the button starts it again.
   function startOf(key, sessions) {
@@ -223,11 +224,14 @@ const homeutil = (() => {
     return tried ? { label: 'Start again…', where: 'its last session ended before a workspace was made' } : { label: 'Start session…', where: 'no workspace or session yet' };
   }
 
-  function canStart(ticket, sessions) {
+  function startWhy(ticket, sessions) {
     const t = ticket || {};
-    if (!str(t.key) || /^(merged|done)$/.test(str(t.status))) return false;
-    return !list(sessions).some(s => liveSession(s) && str(s.ticket) === t.key);
+    if (!str(t.key)) return null;
+    if (/^(merged|done)$/.test(str(t.status))) return 'The ticket is done';
+    return list(sessions).some(s => liveSession(s) && str(s.ticket) === t.key) ? START_RUNNING : '';
   }
+  const START_RUNNING = 'A session of this ticket is already running';
+  const canStart = (ticket, sessions) => startWhy(ticket, sessions) === '';
 
   // agentWords names who receives an answer in a sentence: "the PROJ-12 agent", never a placeholder.
   const agentWords = (target, key = '') => (str(key) ? `the ${key} agent` : str(target && target.words) || 'its agent');
@@ -718,7 +722,7 @@ const homeutil = (() => {
     morph, morphKey,
     summary, outsideOf, placesOf, PLACES, restWords, STATES, STATE_WORDS, STATE_TONE, STATE_TIPS, GLYPHS, PARK_DAYS, WAIT_CAP, VERBS, ALLOW, TIERS, LANES, RUNGS, RESUME, START,
     isOpen, isFailed, shownItem, stateOf, glance, counts, segments, ageWords, waitBar,
-    contextOf, topicsOf, sessionOf, targetOf, canStart, startOf, clip, stoppedVerb, firstStep, agentWords, replyTo, composerHTML,
+    contextOf, topicsOf, sessionOf, targetOf, canStart, startWhy, START_RUNNING, startOf, clip, stoppedVerb, firstStep, agentWords, replyTo, composerHTML,
     pipOf, prPips, askPips, prRef, verbOf, tierOf, dedupe, questionIn, sessionSentence, sentenceOf, nameOf, destOf, stoppedRow, stoppedWords, detailOf, plainText, fold, nextRows, SPARSE_DAYS, offFleet, inFleet, rows, flat,
     nowLine, lanes, ladder, trend,
   };

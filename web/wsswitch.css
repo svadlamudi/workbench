@@ -54,7 +54,8 @@
 .sw-close { position: absolute; top: 5px; right: 5px; display: none; align-items: center; justify-content: center; width: 18px; height: 18px; padding: 0; border: 0; border-radius: 50%;
   background: var(--g-2c); color: var(--g-a8); box-shadow: 0 0 0 1px var(--g-44); cursor: pointer; }
 .sw-t:hover .sw-close { display: flex; }
-.sw-close:hover { color: var(--g-ff); background: var(--g-3a); }
+.sw-close:hover:not(:disabled) { color: var(--g-ff); background: var(--g-3a); }
+.sw-close:disabled { opacity: .45; cursor: default; }
 
 .sw-caption { flex: none; box-sizing: border-box; display: flex; align-items: center; gap: 12px; height: 47px; padding: 10px 16px 12px; border-top: 1px solid var(--g-33); min-width: 0; font-size: var(--fs-md, 12.5px); }
 .sw-caption > .sc { flex: 0 1 auto; --cmax: 440px; cursor: default; }
@@ -64,7 +65,8 @@
 .sw-note { flex: 0 1 auto; min-width: 0; font-size: var(--fs-sm, 12px); line-height: calc(17px * var(--k, 1)); color: var(--you-text); white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
 .sw-acts { margin-left: auto; display: flex; gap: 6px; flex: none; }
 .sw-act { display: inline-flex; align-items: center; gap: 6px; height: var(--h-ctl, 24px); padding: 0 9px 0 5px; border-radius: 6px; background: color-mix(in srgb, var(--overlay) 7%, transparent); color: var(--g-da); font-size: var(--fs-xs, 11.5px); font-weight: 500; white-space: nowrap; cursor: pointer; }
-.sw-act:hover { background: color-mix(in srgb, var(--overlay) 12%, transparent); }
+.sw-act:hover:not([aria-disabled="true"]) { background: color-mix(in srgb, var(--overlay) 12%, transparent); }
+.sw-act[aria-disabled="true"] { opacity: .45; cursor: default; }
 .sw-keys { display: inline-flex; gap: 2px; }
 .sw-sheet kbd { display: inline-flex; align-items: center; justify-content: center; box-sizing: border-box; height: 16px; min-width: 16px; padding: 0 4px; border-radius: 4px; background: var(--g-30); box-shadow: inset 0 0 0 1px color-mix(in srgb, var(--overlay) 10%, transparent); font: 500 var(--fs-2xs, 11px) var(--ui-font, Inter, sans-serif); color: var(--g-cf); }
 

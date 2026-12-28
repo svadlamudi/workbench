@@ -192,7 +192,7 @@
       await until(() => !!$1('#wsswitch .sw-t.ok'));
       check('done, the tile takes a green edge', tileOf('ACME-14').classList.contains('ok'), true);
       pickName('ACME-12');
-      check('the pick before a refused A', [picked(), $1('#wsswitch .sw-act[data-sw="act"]')], ['ACME-12', null]);
+      check('the pick before a refused A: Run it in its place, off, saying why (w127b)', [picked(), (b => b && [b.getAttribute('aria-disabled'), b.title])($1('#wsswitch .sw-act[data-sw="act"]'))], ['ACME-12', ['true', 'Nothing to run from here: open it']]);
       down('KeyA', { key: 'a' });
       check('A is refused where the action is not one it may run, and says why', [RAN, text('#wsswitch .sw-note'), shown(), drawn()], [['ACME-14'], 'A runs only Resume, Continue, Send round and Pull without opening it', 'nt-tidy-docs', true]);
       pickName('Home');
@@ -262,8 +262,8 @@
       pickName('ACME-14');
       check('the pick before closing', picked(), 'ACME-14');
       down('KeyW', { key: 'w' });
-      check('W closes the pick\'s tab, the switch going on; the workspace stays in the row, which holds every one not parked', [CB.ws.list().map(t => base(t.path)), names().includes('ACME-14'), picked(), drawn(), !!tileOf('ACME-14').querySelector('.sw-close')],
-        [['ACME-12', 'web', 'nt-tidy-docs'], true, 'ACME-14', true, false]);
+      check('W closes the pick\'s tab, the switch going on; the workspace stays in the row, which holds every one not parked', [CB.ws.list().map(t => base(t.path)), names().includes('ACME-14'), picked(), drawn(), (x => !!x && x.disabled)(tileOf('ACME-14').querySelector('.sw-close'))],
+        [['ACME-12', 'web', 'nt-tidy-docs'], true, 'ACME-14', true, true]); // its ✕ in its place, off: not open in a tab (w127b)
       down('KeyW', { key: 'w' });
       check('W on a workspace without a tab does nothing', [CB.ws.list().length, drawn()], [3, true]);
       down('Escape'); altUp();

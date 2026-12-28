@@ -21,10 +21,13 @@
   const date = t => (t ? paneutil.stamp(t * 1000) : '');
   const tabs = bottom.querySelector('.btabs');
 
-  // addPane adds a bottom tab (hidden until first used) and its pane: a head row and a body.
-  function addPane(t, label, cls, body) {
+  // addPane adds a bottom tab (off until first used, saying why: w127d2) and its pane: a head row
+  // and a body.
+  function addPane(t, label, cls, body, off) {
     const tab = document.createElement('button');
-    tab.className = 'btab hidden';
+    tab.className = 'btab';
+    tab.disabled = true;
+    tab.title = off;
     tab.dataset.t = t;
     tab.textContent = label;
     if (tabs) tabs.insertBefore(tab, tabs.querySelector('[data-t="terminal"]'));
@@ -38,6 +41,8 @@
 
   function showTab(p, t) {
     p.tab.classList.remove('hidden');
+    p.tab.disabled = false;
+    p.tab.removeAttribute('title');
     if (appFn('showBottom')) window.showBottom(t);
     else { bottom.classList.remove('hidden'); p.pane.classList.remove('hidden'); }
   }
@@ -75,7 +80,7 @@
 
   // ---------------------------------------------------------------- Annotate
 
-  const AP = addPane('annotate', 'Annotate', 'cb-annotate', '<div class="blist cb-ann-list" tabindex="0"></div>');
+  const AP = addPane('annotate', 'Annotate', 'cb-annotate', '<div class="blist cb-ann-list" tabindex="0"></div>', 'Nothing annotated yet: Annotate from the editor');
   const annList = AP.pane.querySelector('.cb-ann-list');
   AP.acts.innerHTML = '<button class="tbtn" data-act="close" title="Remove the annotations from the editor">Close annotations</button>';
   // A: the annotation shown in the tab (info, rows, the editor it came from); inline: editor →
@@ -206,7 +211,7 @@
 
   // ---------------------------------------------------------------- History
 
-  const HP = addPane('history', 'History', 'cb-history', '<div class="cb-hist-body"><div class="blist cb-hist-list" tabindex="0"></div><div class="cb-hist-patch" tabindex="0"></div></div>');
+  const HP = addPane('history', 'History', 'cb-history', '<div class="cb-hist-body"><div class="blist cb-hist-list" tabindex="0"></div><div class="cb-hist-patch" tabindex="0"></div></div>', 'No file history opened yet');
   const histList = HP.pane.querySelector('.cb-hist-list'), patchEl = HP.pane.querySelector('.cb-hist-patch');
   const H = { info: null, res: null, sel: -1, seq: 0, pseq: 0, rows: [] };
 

@@ -41,6 +41,7 @@
 .bk-prog-toggle[aria-expanded="true"] .bk-prog-chev { transform: rotate(180deg); }
 .bk-prog-stop { flex: none; padding: 0; border: 0; background: none; color: var(--text-dim); font: inherit; font-size: var(--fs-sm, 12px); text-decoration: underline; text-underline-offset: 2px; cursor: pointer; }
 .bk-prog-stop:hover { color: var(--text); }
+.bk-prog-stop:disabled, .bk-prog-stop:disabled:hover { color: var(--text-dimmer); text-decoration: none; cursor: default; }
 .bk-prog-body { padding: 0 8px 8px 28px; }
 .bk-prog-steps { margin: 0; padding: 0; list-style: none; display: flex; flex-direction: column; gap: 3px; font-size: var(--fs-sm, 12px); color: var(--text-dim); }
 .bk-step { display: flex; align-items: baseline; gap: 8px; min-width: 0; }

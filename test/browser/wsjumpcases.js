@@ -255,7 +255,7 @@
       modJ(document.body);
       await until(() => !!dialog());
       check('Mod+J opens ⌘J from the page, the input focused, the hint and the count over every workspace', [!!dialog(), document.activeElement === q(), foot().filter(k => !k.startsWith('⌥')), $1('.wsj-n').textContent, view()],
-        [true, true, ['↑↓move', '↵Open', '→into the preview', '⌘Ggrid', 'Escclose'], '4 workspaces', 'list']);
+        [true, true, ['↑↓move', '↵Open', '⌘↵Open beside', '→into the preview', '⌘Ggrid', 'Escclose'], '4 workspaces', 'list']); // ⌘↵ in its place, off on the workspace on screen (w127b)
       check('the rows come in their sections, the current one selected and previewed', [rows().length, sel(), $1('.wsj-prev .jp-key').textContent], [4, 'ACME-12', 'ACME-12']);
       { const crewChip = CB.crew.chip;
         CB.crew.chip = () => ({ state: 'turn', tone: 'you', icon: 'dot', word: 'Question', detail: 'Retry 503 as well?', bare: true, tip: 'Question: Retry 503 as well?' });
@@ -344,7 +344,7 @@
       const realCan = CB.railPreview.canBeside;
       CB.railPreview.canBeside = () => false;
       CB.inventory.refresh();
-      check('a workspace with no live agent terminal offers no Open beside', foot().some(k => /Open beside/.test(k)), false);
+      check('a workspace with no live agent terminal keeps Open beside in its place, off, saying why (w127b)', (b => b && [b.disabled, b.title])($1('.wsj-foot [data-wsj="beside"]')), [true, 'No live agent terminal to show beside']);
       down(q(), 'Enter', 'Enter', MOD);
       check('and ⌘⏎ does nothing there: the dialog stays', [!!dialog(), CB.railPreview.beside()], [true, '']);
       CB.railPreview.canBeside = () => true;

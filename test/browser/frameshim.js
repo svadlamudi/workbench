@@ -4,7 +4,7 @@
 // frame costs a page 20–40s of its 120s: a wait on requestAnimationFrame, or on a ResizeObserver
 // (which hears only at a frame), spent the budget and left pages pending. Here a frame is a 16ms
 // timer, and a ResizeObserver also hears 16ms after anything that can change a size (an observe, a
-// DOM change, the window's resize) as well as at Chrome's own frames, delivering each size once, in
+// DOM change, a focus moved, the window's resize) as well as at Chrome's own frames, delivering each size once, in
 // Chrome's order by depth, with its loop error where a callback changes a size it cannot tell that
 // frame (w123a).
 // Animations stay on Chrome's frame clock (W63-7), and Chrome draws frames only while virtual time
@@ -107,5 +107,8 @@
   }
   window.ResizeObserver = ResizeObserver;
   addEventListener('resize', schedule);
+  // a focus moved changes sizes by style alone (:focus-within: a short-docked composer's pickers' row
+  // shows on focus), as the next frame tells in a browser: no DOM change says it (w127l)
+  for (const ev of ['focusin', 'focusout']) addEventListener(ev, () => { if (live.size) schedule(); }, true);
   new MutationObserver(() => { if (live.size) schedule(); }).observe(document, { subtree: true, childList: true, attributes: true, characterData: true });
 })();

@@ -312,6 +312,42 @@ func TestReviewGitHubRefusesEmptyAndClosed(t *testing.T) {
 	}
 }
 
+// An empty summary is no summary (w127a, the owner's ask): a comment with drafts inline and an
+// approval with drafts post with no body at all on gh's stdin, the comments and the event alone, no
+// review comment of white space or of nothing; a request for changes without the reviewer's words is
+// refused before gh runs, as GitHub needs them, its drafts left drafts.
+func TestReviewGitHubEmptySummary(t *testing.T) {
+	e := github.NewGHReviewEnv(t)
+	ghReviewEnvDrafts(e,
+		rvDraft("d1", "svc-175/pkg/x.go", github.SideNew, 12, 12, "Why new()?"),
+		rvDraft("d6", "svc-178/a.go", github.SideNew, 2, 2, "Nice."),
+	)
+	code, a, body, calls := ghReviewEnvPost(e, t, map[string]any{"ids": []string{"d1", "d6"},
+		"reviews": []map[string]any{{"url": testkit.RvSvc175, "event": "comment", "body": " \n "}, {"url": testkit.RvSvc178, "event": "approve", "body": ""}}})
+	if code != http.StatusOK || len(a.Results) != 2 || !a.Results[0].OK || !a.Results[1].OK || len(calls) != 2 {
+		t.Fatalf("post: %d %s, gh writes %d", code, body, len(calls))
+	}
+	for i, want := range []struct{ event, path string }{{"COMMENT", "pkg/x.go"}, {"APPROVE", "a.go"}} {
+		var sent map[string]json.RawMessage
+		if err := json.Unmarshal([]byte(calls[i].Stdin), &sent); err != nil {
+			t.Fatalf("the review posted is no JSON: %q", calls[i].Stdin)
+		}
+		got := reviewOf(t, calls[i])
+		if _, has := sent["body"]; has || got.Event != want.event || len(got.Comments) != 1 || got.Comments[0].Path != want.path {
+			t.Errorf("review %d sent %s, want %s with its comment on %s and no body", i, calls[i].Stdin, want.event, want.path)
+		}
+	}
+
+	ghReviewEnvDrafts(e, rvDraft("d2", "svc-175/pkg/x.go", github.SideNew, 12, 12, "Blocking: new() drops the context."))
+	code, a, body, calls = ghReviewEnvPost(e, t, map[string]any{"ids": []string{"d2"}, "reviews": []map[string]any{{"url": testkit.RvSvc175, "event": "request_changes", "body": "  "}}})
+	if code != http.StatusOK || len(a.Results) != 1 || a.Results[0].OK || !strings.Contains(a.Results[0].Error, "request changes needs a summary on GitHub") || len(calls) != 0 {
+		t.Errorf("a request for changes without words: %d %s, gh writes %d", code, body, len(calls))
+	}
+	if c := ghReviewEnvComment(e, t, "d2"); c.Status != ReviewDraft || c.GitHub != "" {
+		t.Errorf("the draft of a request refused: %s %q", c.Status, c.GitHub)
+	}
+}
+
 // The post checks what it is sent before GitHub is read (400): a review space, drafts or a review,
 // each draft one on code of a PR of the space and named once, a review of a PR of the space, once,
 // of an event GitHub has. While the space's drafts are being posted another post waits (409), and

@@ -66,7 +66,7 @@
       const body = S.posts[0];
       check('it posts the conversation, the ticket, the repo picked and the terminal\'s size', [body.id, body.ticket, body.repos, body.cols, body.rows], [SID, 'PROJ-12', ['api'], 120, 32]);
       check('the dialog is the job\'s: its title with the key, its line, the keep hint, Stop on the line, Run in background alone and focused',
-        [words(m.querySelector('h2')), jline(m), words(m.querySelector('.jb-keep')), !!m.querySelector('.jb-line .ld-cancel'), foot(m), document.activeElement === m.querySelector('.row-btns .btn.ok'), !!m.querySelector('.cw-body, .err')],
+        [words(m.querySelector('h2')), jline(m), words(m.querySelector('.jb-keep')), !!m.querySelector('.jb-line .ld-cancel:not(:disabled)'), foot(m), document.activeElement === m.querySelector('.row-btns .btn.ok'), !!m.querySelector('.cw-body, .err')],
         ['Create workspace · PROJ-12', "Making PROJ-12's workspace", 'Usually a minute or so. It keeps going if you leave.', true, ['Run in background'], true, false]);
       await until(() => /Making its workspace/.test(cardLine(SID)));
       check('the conversation\'s card shows the job running', [cardLine(SID), !!card(SID).querySelector('.bc-jobrow .ld-spin')], ['Making its workspace…', true]);
@@ -164,7 +164,7 @@
 
     await part('Stop on the line asks the job to stop', async () => {
       card(SID2).querySelector('.bc-job').click();
-      await until(() => dialog() && dialog().dataset.job === job && dialog().querySelector('.jb-line .ld-cancel'));
+      await until(() => dialog() && dialog().dataset.job === job && dialog().querySelector('.jb-line .ld-cancel:not(:disabled)'));
       dialog().querySelector('.jb-line .ld-cancel').click();
       await until(() => S.acts.includes(`POST /api/activity/${job}/stop`));
       S.end(job, { state: 'stopped', text: 'Stopped before anything was made' });

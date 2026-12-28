@@ -1,7 +1,7 @@
 'use strict';
 // agentmenucases.js: the browser test of the Message agent ▾ menu (its short list, the consequence
 // under each item, Model and Permissions with the current choice and a restart, Side chat, Send
-// selection only with a selection), of Codex set-up (Set up Codex… → Settings › Agents: found or not,
+// selection disabled with no selection, why its second line, w127c), of Codex set-up (Set up Codex… → Settings › Agents: found or not,
 // Install in a terminal, binary and model) and of Open beside's close (✕, Esc, ⌘W: the bottom slot
 // back as it was). It runs in agentmenu.html on crewstub.js + agentmenustub.js and writes
 // {cases: [{label, ok, got, want}], error} into #out.
@@ -37,9 +37,9 @@
 
       // ---- the menu
       await openMenu();
-      check('the menu is short: seven rows while the agent works, Codex not installed',
-        rows().map(r => r.label), ['Message agent…', 'Attach file or capture…', 'Open its terminal', 'Stop now', 'Model', 'Permissions', 'Side chat', 'Set up Codex…']);
-      check('every row names its consequence in its tooltip, and none carries a sentence under its label', [rows().filter(r => !r.el.title).map(r => r.label), rows().filter(r => r.desc).map(r => r.label)], [[], []]);
+      check('the menu is short: nine rows while the agent works, Codex not installed, Send selection drawn with no selection (w127c)',
+        rows().map(r => r.label), ['Message agent…', 'Send selection', 'Attach file or capture…', 'Open its terminal', 'Stop now', 'Model', 'Permissions', 'Side chat', 'Set up Codex…']);
+      check('every row names its consequence in its tooltip, and only a disabled one carries a sentence under its label, why it cannot act', [rows().filter(r => !r.el.title).map(r => r.label), rows().filter(r => r.desc).map(r => [r.label, r.desc, r.el.classList.contains('disabled')])], [[], [['Send selection', 'Select lines in the editor first', true]]]);
       check('one name for the action: the button\'s tooltip leads with the first row\'s', $1('#wshead [data-wh="agent"]').title.split(':')[0] + '…', rows()[0].label);
       const dot = row('Open its terminal').el.querySelector('.mi2-dot');
       check('the session\'s state is a dot on Open its terminal, not loose text', [!!dot && dot.dataset.tone, !!dot && dot.getAttribute('aria-label'), row('Open its terminal').hint], ['work', 'working', '']);
@@ -49,7 +49,7 @@
       check('every row that opens a submenu has the one marker at its right edge', rows().filter(r => r.more).map(r => [r.label, Math.round(r.el.getBoundingClientRect().right - r.el.querySelector('.cb-marrow').getBoundingClientRect().right) <= 12]), [['Model', true], ['Permissions', true], ['Side chat', true]]);
       check('the current model and permissions show on their rows', [row('Model').hint, row('Permissions').hint, row('Model').more, row('Side chat').more], ['Opus', 'Auto', true, true]);
       check('every item has a stable id', ids(CB.shell.menus.items('agent', P.a12)),
-        ['agent.message', 'agent.attach', 'agent.terminal', 'agent.stop', 'agent.model', 'agent.permissions', 'agent.sidechat', 'agent.codex']);
+        ['agent.message', 'agent.selection', 'agent.attach', 'agent.terminal', 'agent.stop', 'agent.model', 'agent.permissions', 'agent.sidechat', 'agent.codex']);
       const two = row('Model').el.getBoundingClientRect(), menu = $1('.cb-menu').getBoundingClientRect();
       check('a row is one line, the menu no wider than 320px and inside the window', [two.height <= 30, menu.width <= 320, menu.bottom <= innerHeight, menu.right <= innerWidth], [true, true, true, true]);
 
@@ -149,7 +149,7 @@
       check('and with no check and fewer than two icons it reserves no gutter', [$1('.cb-menu').classList.contains('nogutter'), $all('.cb-menu .mi .cb-mcheck').filter(shown).length], [true, 0]);
       closeMenu();
 
-      // ---- Send selection only with a selection
+      // ---- Send selection acts only with a selection (w127c: drawn, disabled, without)
       const realEd = CB.groups.activeEditor, realInfo = CB.actions.selectionInfo;
       CB.groups.activeEditor = () => ({});
       CB.actions.selectionInfo = () => ({ path: P.a12 + '/api/export.go', a: 4, b: 6, empty: false });
@@ -159,7 +159,7 @@
       closeMenu();
       CB.actions.selectionInfo = () => ({ path: P.a12 + '/api/export.go', a: 4, b: 4, empty: true });
       await openMenu();
-      check('and not with a bare caret', !!row('Send selection'), false);
+      check('and with a bare caret it is drawn disabled, why its second line', row('Send selection') && [row('Send selection').el.classList.contains('disabled'), row('Send selection').desc], [true, 'Select lines in the editor first']);
       closeMenu();
       CB.groups.activeEditor = realEd; CB.actions.selectionInfo = realInfo;
 
@@ -242,9 +242,10 @@
       const card = cardOf(P.a14), was = view();
       const broom = card.querySelector('.rpv-acts [data-rpv="clean"]');
       const acts = card.querySelector('.rpv-acts').getBoundingClientRect(), at = broom.getBoundingClientRect();
-      check('the card of a ticket workspace has a clean-up icon at the right of its actions, Open on the left (unless its chip carries the action), and no Open beside with no live agent terminal to show',
-        [broom.title, broom.getAttribute('aria-label'), !!broom.querySelector('svg'), Math.round(acts.right - at.right) <= 1, [...card.querySelectorAll('.rpv-acts > *')].map(e => e.dataset.rpv || e.className)],
-        ['Clean up…', 'Clean up…', true, true, [...(card.querySelector('.sc .cseg.go') ? [] : ['open']), 'rpv-when', 'clean']]);
+      check('the card of a ticket workspace has a clean-up icon at the right of its actions, Open on the left (unless its chip carries the action), and Open beside in its place, off, with no live agent terminal to show (w127b)',
+        [broom.title, broom.getAttribute('aria-label'), !!broom.querySelector('svg'), Math.round(acts.right - at.right) <= 1, [...card.querySelectorAll('.rpv-acts > *')].map(e => e.dataset.rpv || e.className),
+          (b => b && [b.disabled, b.title])(card.querySelector('.rpv-acts [data-rpv="beside"]'))],
+        ['Clean up…', 'Clean up…', true, true, [...(card.querySelector('.sc .cseg.go') ? [] : ['open']), 'beside', 'rpv-when', 'clean'], [true, 'No live agent terminal to show beside']]);
       broom.click();
       await waitFor(() => !!$1('.modal.dash-clean'));
       check('it opens Clean up for that workspace over the view, and the card closes', [/ACME-14/.test($1('.modal.dash-clean').textContent), /ACME-12/.test($1('.modal.dash-clean h2, .modal.dash-clean .form').textContent.slice(0, 40)), view(), !!$1('.hovcard .rpv')], [true, false, was, false]);
@@ -289,8 +290,9 @@
       AM.codex = { found: true, path: '/opt/tools/codex', version: 'codex-cli 1.2.3', cmd: [], model: '', install: 'npm install -g @openai/codex' };
       CB.settings.open('agents');
       await waitFor(() => !!$1('.set-page .set-codex[data-codex="found"]'));
-      check('found: its version and path, no Install', [block().querySelector('.set-codex-status .set-name').textContent.trim(), block().querySelector('.set-codex-detail').textContent, !!block().querySelector('[data-act="codex-install"]')],
-        ['Codex found · codex-cli 1.2.3', '/opt/tools/codex', false]);
+      const inst = () => block().querySelector('[data-act="codex-install"]');
+      check('found: its version and path, Install in its place saying "Installed", off (w127b)', [block().querySelector('.set-codex-status .set-name').textContent.trim(), block().querySelector('.set-codex-detail').textContent, !!inst() && [inst().disabled, inst().textContent.trim(), inst().title]],
+        ['Codex found · codex-cli 1.2.3', '/opt/tools/codex', [true, 'Installed', 'Codex is installed']]);
       CB.settings.close(); // Settings' one exit is Back / Esc (A1-44), which close() is
       await waitFor(() => !$1('.set-page') && shown('#wshead'));
       const chats = [];

@@ -9,7 +9,10 @@
 // with the composer focused, a new chat and one with a question and its answer: Send lies in the
 // composer, each picker in it and its words whole, without its key or cut where a word ends, never
 // past its box; a question's bubble, an answer's words and code, a new chat's title and words never
-// past their boxes nor the pane (w125c2). It writes {cases, error} into #out.
+// past their boxes nor the pane (w125c2), nor once a pane docked short grows tall at its width (w127h);
+// a new chat's title and words whole in what shows of the chat, in height too, or gone (w127k);
+// docked short about 100px wide and focused, the composer in the pane, Send whole in it (w127l).
+// It writes {cases, error} into #out.
 (async () => {
   const OUT = { cases: [] };
   const sleep = ms => new Promise(r => setTimeout(r, ms));
@@ -75,10 +78,15 @@
         if (v && !['', whole].includes(v.textContent) && !(v.textContent.endsWith('…') && whole.startsWith(v.textContent.slice(0, -1) + ' '))) out.push(`${text(el)}: not cut where a word ends`);
         if ((cut || el.classList.contains('nokey')) && !String(el.getAttribute('aria-label') || '').endsWith(whole)) out.push(`${text(el)}: cut, named ${JSON.stringify(el.getAttribute('aria-label'))}`);
       }
+      const msgs = pane.querySelector('.ag-msgs'), mr = msgs.getBoundingClientRect(), seen = { top: mr.top + msgs.clientTop, bottom: mr.top + msgs.clientTop + msgs.clientHeight };
       for (const el of pane.querySelectorAll(WORDS)) {
         if (!drawn(el)) continue;
         if (wbutil.overflows(el)) out.push(`${el.className || el.tagName.toLowerCase()} "${text(el).slice(0, 20)}": past its box`);
         if (!inBox(el.getBoundingClientRect(), pr)) out.push(`${el.className || el.tagName.toLowerCase()} "${text(el).slice(0, 20)}": past the pane`);
+        // w127k: a new chat's words show whole in what shows of the chat, its height too (a pane 100px
+        // wide wraps them tall), or are gone; never drawn past it, to be scrolled to
+        const r = el.getBoundingClientRect();
+        if (el.matches('.ag-empty-title, .ag-empty-text') && (r.top < seen.top - 0.5 || r.bottom > seen.bottom + 0.5)) out.push(`${el.className} "${text(el).slice(0, 20)}": past what shows of the chat [${Math.round(r.top)},${Math.round(r.bottom)}] in [${Math.round(seen.top)},${Math.round(seen.bottom)}]`);
       }
       return out;
     };
@@ -87,14 +95,65 @@
       for (const [how, h] of [['tall', 640], ['short', 247], ['short focused', 247]]) for (const w of widths) {
         Object.assign(host.style, { width: `${w}px`, height: `${h}px` });
         if (how === 'short focused') input().focus(); else input().blur();
-        await until(() => pane.classList.contains('ag-short') === (h < 300) && pane.querySelector('.ag-box').matches(':focus-within') === (how === 'short focused') && !spills().length, 2000, false);
+        await until(() => pane.classList.contains('ag-short') === (h < 300) && pane.querySelector('.ag-box').matches(':focus-within') === (how === 'short focused'), 2000, false);
+        // w127k: measured once the fits this size asked for have landed, not as soon as nothing spills:
+        // a fit of the size before (the words gone at 68) would pass for one of this size
+        await settle();
         if (pane.querySelector('.ag-box').matches(':focus-within') !== (how === 'short focused')) bad.push(`${how} ${w}: the composer's focus not as asked`);
         for (const s of spills()) bad.push(`${how} ${w}: ${s}`);
       }
       input().blur();
       check(`${AT}: ${what}: Send in the composer, its pickers whole, without their key or cut where a word ends, the words in their boxes, at every width down to 48, tall, short and focused`, bad, []);
     };
+    // w127h: docked short, a new chat's words are hidden by the transcript's height (its container
+    // query); grown tall at the same width, they show again fitted: gone where a word is wider than the
+    // pane, never past it. The composer keeps its size from short to tall there, so the fit must follow
+    // the transcript. Before the pane grows, the fits the short pane asked for have landed: a frame
+    // drawn (a ResizeObserver's first call comes with the next one) and two animation frames after it.
+    const frame = () => new Promise(r => { const ro = new ResizeObserver(() => { ro.disconnect(); r(); }); ro.observe(document.body); });
+    const settle = async () => { for (let i = 0; i < 2; i++) { await frame(); await new Promise(r => requestAnimationFrame(() => requestAnimationFrame(r))); } };
+    const grown = [];
+    for (const w of [80, 68]) {
+      Object.assign(host.style, { width: `${w}px`, height: '247px' });
+      input().blur();
+      if (!await until(() => pane.classList.contains('ag-short'), 2000, `docked short at ${w}`)) continue;
+      await settle();
+      Object.assign(host.style, { height: '640px' });
+      await until(() => !pane.classList.contains('ag-short') && !spills().length, 2000, false);
+      for (const s of spills()) grown.push(`short to tall ${w}: ${s}`);
+    }
+    check(`${AT}: docked short, then tall at the same width (80, 68), a new chat's words are back fitted: in their boxes or gone, never past the pane`, grown, []);
     await sweep('a new chat');
+    // w127k: kept at the bottom of a 412 window the pane is 100px wide and 567 or 653 tall (o-home's
+    // W127 walk): the words wrap taller than what shows of the chat and give way, the title stays; at
+    // 140 wide they give way at 640 and are back, whole and shown, at 760
+    const kept = [];
+    for (const [w, h, words] of [[100, 567, false], [100, 653, false], [140, 640, false], [140, 760, true]]) {
+      Object.assign(host.style, { width: `${w}px`, height: `${h}px` });
+      input().blur();
+      await settle();
+      const shown = sel => { const el = pane.querySelector(sel); return !!el && drawn(el); };
+      kept.push([`${w}x${h}`, shown('.ag-empty-title'), shown('.ag-empty-text'), spills()]);
+    }
+    check(`${AT}: a new chat in a pane narrow and tall (100x567, 100x653, 140x640): its words give way where they would wrap past what shows of the chat, the title stays; at 140x760 the words are back`,
+      kept, [['100x567', true, false, []], ['100x653', true, false, []], ['140x640', true, false, []], ['140x760', true, true, []]]);
+    // w127l: docked short and focused at about 100px (beside the kept sidebar at 412) the pickers stack a
+    // line each under the text; in a pane 200–247 tall that made the composer taller than the pane, Send
+    // past its foot. Either side of w126c's 100px edge (96, 99.5, 100, 100.5, 104), focused and not, the
+    // composer lies in the pane and Send whole in it
+    const inside = (r, b) => r.left >= b.left - 0.5 && r.right <= b.right + 0.5 && r.top >= b.top - 0.5 && r.bottom <= b.bottom + 0.5;
+    const edge = [];
+    for (const h of [200, 217, 247]) for (const w of [96, 99.5, 100, 100.5, 104]) for (const focused of [true, false]) {
+      Object.assign(host.style, { width: `${w}px`, height: `${h}px` });
+      if (focused) input().focus(); else input().blur();
+      await settle();
+      const pr = pane.getBoundingClientRect(), box = pane.querySelector('.ag-box').getBoundingClientRect(), send = pane.querySelector('.ag-send'), sr = send.getBoundingClientRect();
+      if (!pane.classList.contains('ag-short')) edge.push(`${w}x${h}: not docked short`);
+      if (!(send.checkVisibility() && sr.width > 0 && inside(sr, box))) edge.push(`${w}x${h}${focused ? ' focused' : ''}: Send not whole in the composer`);
+      if (!inside(box, pr)) edge.push(`${w}x${h}${focused ? ' focused' : ''}: the composer [${Math.round(box.top)},${Math.round(box.bottom)}] past the pane [${Math.round(pr.top)},${Math.round(pr.bottom)}]`);
+    }
+    input().blur();
+    check(`${AT}: docked short (200, 217, 247 tall) either side of 100px (96, 99.5, 100, 100.5, 104), focused and not, the composer lies in the pane and Send whole in it`, edge, []);
     // w126c: a press at the composer's middle, empty or a word written in it (Send ready, the text on
     // one line, as it is once a question is sent), at every width down to 48: docked short (the composer its text and Send) what it lands on is the text, or a part
     // of the composer that gives the text the focus, never Send; tall, a press at the text's middle is

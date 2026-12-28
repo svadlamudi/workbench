@@ -136,7 +136,7 @@
       btn('export.go').dispatchEvent(new MouseEvent('contextmenu', { bubbles: true, cancelable: true, clientX: r0.left + 40, clientY: r0.top + 8 }));
       const byRight = menu();
       closeMenus();
-      check('a right click opens the row\'s actions, the row having no ⋯ of its own', [byRight, qa('#cvList [data-pa="more"]').length, stepped], [['Open diff', 'Open file', 'Mark as reviewed', 'Copy path'], 0, 'export.go']);
+      check('a right click opens the row\'s actions, the row having no ⋯ of its own', [byRight, qa('#cvList [data-pa="more"]').length, stepped], [['Open diff', 'Open file', 'Mark as reviewed', 'Go to its first commentNo comments on it', 'Copy path'], 0, 'export.go']); // a row the file has no use for, off, why its second line (w127b)
 
       // Esc leaves the key to the app: back to the editor
       btn('export.go').focus();

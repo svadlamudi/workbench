@@ -81,6 +81,15 @@
 .ov-chip.on { border-color: color-mix(in srgb, var(--accent) 60%, transparent); background: color-mix(in srgb, var(--accent) 14%, transparent); color: var(--text-strong); }
 .ov-chip.on span { color: var(--text-dim); }
 .ov-chip[data-hot] span { color: var(--you); font-weight: 600; }
+/* a chip with no workspace under it stands at 0, off, its tip saying why (overviewutil.treeChips; w127d2) */
+:is(.ov-chip, .wn-chip):disabled, :is(.ov-chip, .wn-chip):disabled:hover { background: none; color: var(--text-dimmer); cursor: default; opacity: .55; }
+:is(.ov-chip, .wn-chip):disabled span { color: var(--text-dimmer); font-weight: inherit; }
+.ov-head > .ov-chips.fit > .ov-chip:disabled:not(.is-busy, [aria-busy="true"]) { display: none; } /* no room beside the rest: the chips at none give way (overview.js placeChips) */
+/* the Tree's chips at none give way where its pane is narrow, the rest left on one or two lines: fit, not
+   state. The pane, whose width the user sets, is the container, so what the chips hold never sizes it;
+   a busy chip keeps its box (CB.busy) */
+#wsnav .wn-pane { container: wn-pane / inline-size; }
+@container wn-pane (max-width: 372px) { .wn-chip:disabled:not(.is-busy, [aria-busy="true"]) { display: none; } }
 .ov-by { flex: none; height: var(--h-row-lg, 26px); padding: 0 10px; border: 1px solid var(--border); border-radius: 13px; color: var(--text-dim); white-space: nowrap; }
 .ov-by:hover { color: var(--text); background: var(--hover); }
 /* the tabs Work, Reviews and All, which the Grid and the Tree share */
@@ -201,7 +210,8 @@
 .wn-row { position: relative; display: grid; grid-template-columns: 8px minmax(0, 1fr) auto auto; grid-template-areas: "dot name stack right" ". ask ask ask"; align-items: center; column-gap: 7px; row-gap: 1px; padding: 5px 6px; border-radius: 5px; cursor: pointer; outline: none; }
 /* a row's ✕ takes the place of its age or state while the row is hovered, focused or shown */
 .wn-close { grid-area: right; justify-self: end; width: 18px; height: 18px; border-radius: 4px; display: none; place-items: center; color: var(--text-dim); }
-.wn-close:hover { background: var(--hover); color: var(--text); }
+.wn-close:hover:not(:disabled) { background: var(--hover); color: var(--text); }
+.wn-close:disabled { color: var(--text-disabled); cursor: default; }
 .wn-row:hover .wn-close, .wn-row:focus-visible .wn-close, .wn-row:focus-within .wn-close, .wn-row.active .wn-close { display: grid; }
 .wn-row:hover .wn-ago, .wn-row:hover .wn-you, .wn-row:focus-visible .wn-ago, .wn-row:focus-visible .wn-you, .wn-row:focus-within .wn-ago, .wn-row:focus-within .wn-you, .wn-row.active .wn-ago, .wn-row.active .wn-you { visibility: hidden; }
 .wn-row > .ws-dot { grid-area: dot; }

@@ -667,7 +667,8 @@
     } else {
       const fresh = R.stagedFresh(s, c);
       el.innerHTML = `<div class="cb-rw-head">${what}Reworded · ${escHtml(s.label)}</span><span class="spacer"></span>`
-        + (fresh ? '<button class="cb-cm-act cb-rw-ok" data-c="reword-accept" title="Save these words as the comment\'s">Accept</button>' : '')
+        + (fresh ? '<button class="cb-cm-act cb-rw-ok" data-c="reword-accept" title="Save these words as the comment\'s">Accept</button>'
+          : '<button class="cb-cm-act cb-rw-ok" data-c="reword-accept" disabled title="The comment changed since it was reworded: Edit to compare">Accept</button>')
         + '<button class="cb-cm-act" data-c="reword-edit" title="Open these words in the edit box">Edit</button><button class="cb-cm-act" data-c="reword-discard">Discard</button></div>'
         + (fresh ? '' : '<div class="cb-rw-note">The comment changed since it was reworded: Edit to compare, or Discard.</div>') + '<div class="cb-cm-body"></div>';
       el.querySelector('.cb-cm-body').appendChild(mdFragment(s.text));
@@ -716,7 +717,8 @@
     el.setAttribute('data-own-keys', '');
     const title = state.title || (state.id ? (state.reworded ? `Edit comment · reworded: ${state.reworded}` : 'Edit comment') : `Comment on ${R.lineLabel(state.start, state.end)}${state.side === 'old' ? ' (base)' : ''}`);
     const placeholder = state.placeholder != null ? state.placeholder : state.id ? '' : 'Feedback for the agent';
-    const orig = state.reworded ? '<button class="cb-cm-act" data-c="orig" aria-expanded="false" title="The comment\'s words before Claude reworded them">Show original</button>' : '';
+    const orig = state.reworded ? '<button class="cb-cm-act" data-c="orig" aria-expanded="false" title="The comment\'s words before Claude reworded them">Show original</button>'
+      : state.id ? '<button class="cb-cm-act" data-c="orig" disabled title="These words were not reworded">Show original</button>' : '';
     el.innerHTML = `<div class="cb-cm-head"><span class="cb-cm-where" title="${escHtml(title)}">${escHtml(title)}</span><span class="spacer"></span>${orig}<span class="cb-cm-hint">Markdown · ${MAC ? '⌘↩' : 'Ctrl+Enter'} saves · Esc cancels${state.id && state.draft === false ? ' · sent: the agent sees the edit only in a later round' : ''}</span></div>` +
       (state.reworded ? '<div class="cb-rw-orig cb-cm-body hidden"></div>' : '') +
       `<textarea class="cb-cm-input" aria-label="${escHtml(title)}" rows="3" spellcheck="true" placeholder="${escHtml(placeholder)}"></textarea>` +
@@ -839,15 +841,23 @@
     return [{ text: 'reply', title: said ? `In reply to: ${said}` : 'A reply to the comment sent before at these lines' }];
   }
 
+  // sentWhy is why a comment sent with a round is no longer discarded: it is resolved instead
+  const sentWhy = c => `Sent with round ${c.round}: Resolve it instead`;
+  // rewordWhy is why Reword… is off on a comment on lines of code: only a draft not yet sent rewords
+  const rewordWhy = c => (c.github ? 'Posted to GitHub: only a draft not yet sent can be reworded' : c.round ? `Sent with round ${c.round}: only a draft not yet sent can be reworded` : 'Only a draft can be reworded');
+
   function cardEl(c, ws = '') {
     const posted = !!c.github, reword = !!ws && R.rewordable(c);
-    // a draft is discarded as its row in Comments is, by that word (Z6-22); its Leave out is its tick (draftRow)
-    const acts = [['edit', 'Edit'], ...(reword ? [['reword', 'Reword…']] : []), ...(!c.round ? [['discard', 'Discard']] : []), posted ? null : c.status === 'resolved' ? ['reopen', 'Reopen'] : c.status !== 'draft' ? ['resolve', 'Resolve'] : null].filter(Boolean);
+    // a draft is discarded as its row in Comments is, by that word (Z6-22); its Leave out is its tick (draftRow).
+    // An action the comment's state rules out keeps its place, off, saying why (w127e); Reword… is
+    // for comments on lines of code alone (a document's or a capture's has none).
+    const acts = [['edit', 'Edit'], ...(reword ? [['reword', 'Reword…']] : ws && R.isLines(c) ? [['reword', 'Reword…', rewordWhy(c)]] : []), ['discard', 'Discard', c.round ? sentWhy(c) : ''],
+      posted ? null : c.status === 'resolved' ? ['reopen', 'Reopen'] : c.status !== 'draft' ? ['resolve', 'Resolve'] : ['resolve', 'Resolve', 'A draft cannot be resolved: it is not sent yet']].filter(Boolean);
     const where = R.isMedia(c) ? R.mediaPlace(c) : R.isDoc(c) ? R.docPlace(c) : R.lineLabel(c.start, c.end) + (R.commentSide(c.side) === 'old' ? ' · base' : '');
     const el = commentCard({
       cls: `cb-cm-${c.status}`, id: c.id, chip: posted ? 'On GitHub' : R.statusLabel(c.status), author: R.authorLabel(c), where,
       notes: [...(c.round ? [{ text: `round ${c.round}` }] : []), ...replyNote(c, ws), ...timeNotes(c, ws)],
-      acts: [...acts.map(([c, label]) => ({ c, label })), ...(posted ? [{ href: c.github, label: 'Open review', title: 'Open the review it was posted with on GitHub' }] : [])],
+      acts: [...acts.map(([c, label, why]) => ({ c, label, why })), ...(posted ? [{ href: c.github, label: 'Open review', title: 'Open the review it was posted with on GitHub' }] : [])],
       quote: R.isDoc(c) && c.doc ? c.doc.quote || '' : '', body: typeof paneutil !== 'undefined' ? paneutil.unprefixed(c.body) : c.body,
     });
     if (ws && typeof commentsutil !== 'undefined' && commentsutil.pending(c)) el.appendChild(draftRow(c, ws));
@@ -875,7 +885,7 @@
       + `<span class="cb-cm-triage cb-cm-t-${triage}">${escHtml(U.triageChip(c, { reviewer }))}</span>`
       + (at ? `<span class="cb-cm-dim" title="J / K in the Comments pane step the drafts">draft ${at.k} of ${at.n}</span>` : '') + '</span>'
       + '<span class="cb-cm-draftacts">'
-      + (c.original ? btn('restore', 'Use agent\'s words', 'Puts back the words the agent wrote') : '')
+      + (c.original ? btn('restore', 'Use agent\'s words', 'Puts back the words the agent wrote') : R.authorLabel(c) ? '<button class="cb-cm-btn" data-c="restore" disabled title="You have not changed the agent\'s words">Use agent\'s words</button>' : '')
       + btn('ask', 'Ask the agent', 'Puts this comment in the Agent pane\'s composer as a question; nothing sends until you do') + '</span>';
     return row;
   }
@@ -896,8 +906,11 @@
     el.innerHTML = `<div class="cb-cm-head">${chip ? `<span class="cb-cm-chip">${escHtml(chip)}</span>` : ''}`
       + `${author ? `<span class="cb-cm-author" title="Left by an agent reviewing the changes">${escHtml(author)}</span>` : ''}${where ? `<span class="cb-cm-where">${escHtml(where)}</span>` : ''}` +
       notes.map(n => `<span class="cb-cm-dim"${n.title ? ` title="${escHtml(n.title)}"` : ''}>${escHtml(n.text)}</span>`).join('') +
-      '<span class="spacer"></span>' + acts.map(act).join('') + '</div>' + (quote ? `<div class="cb-cm-quote">“${escHtml(quote)}”</div>` : '') + '<div class="cb-cm-body"></div>';
+      '<span class="spacer"></span>' + acts.map(act).join('') +
+      (acts.length ? `<button class="cb-cm-fold" title="Its actions: no room for them on the card" aria-label="Actions" aria-haspopup="menu" aria-expanded="false">${ICON.more}</button>` : '') + '</div>' + (quote ? `<div class="cb-cm-quote">“${escHtml(quote)}”</div>` : '') + '<div class="cb-cm-body"></div>';
     el.querySelector('.cb-cm-body').appendChild(mdFragment(body));
+    const fold = el.querySelector('.cb-cm-fold');
+    if (fold) fold.addEventListener('click', () => foldMenu(fold));
     headFits.observe(el.querySelector('.cb-cm-head'));
     return el;
   }
@@ -908,19 +921,34 @@
     const name = ACT_ICONS[a.c];
     if (name === 'pencil' && CB.icons && !CB.icons.has('pencil')) CB.icons.add('pencil', '<path d="M21.17 6.81a1 1 0 0 0-3.99-3.99L3.84 16.17a2 2 0 0 0-.5.83l-1.32 4.35a.5.5 0 0 0 .62.62l4.35-1.32a2 2 0 0 0 .83-.5z"/><path d="m15 5 4 4"/>');
     const icon = name && CB.icon ? CB.icon(name, 12, 'cb-cm-ai') : '';
-    return `<button class="cb-cm-act" data-c="${escHtml(a.c)}" title="${escHtml(a.title || a.label)}" aria-label="${escHtml(a.label)}"${icon ? ' data-ic' : ''}>${icon}<span class="cb-cm-aw">${escHtml(a.label)}</span></button>`;
+    return `<button class="cb-cm-act" data-c="${escHtml(a.c)}" title="${escHtml(a.why || a.title || a.label)}" aria-label="${escHtml(a.label)}"${icon ? ' data-ic' : ''}${a.why ? ' disabled' : ''}>${icon}<span class="cb-cm-aw">${escHtml(a.label)}</span></button>`;
   }
   // fitHead fits a card's head in its one row, never leaving anything as a sliver: its dim notes go
   // whole, the last (its date) first (r20fable-2), then its actions become their icons (their words
-  // in their tooltips and names), so the agent that wrote it and where it is stay whole.
+  // in their tooltips and names), so the agent that wrote it and where it is stay whole; where even
+  // the icons do not fit (a 412px window's editor beside the sidebar), they fold into its ⋯ (w127j).
   function fitHead(head) {
     const dims = [...head.querySelectorAll(':scope > .cb-cm-dim')];
     for (const d of dims) d.classList.remove('cb-cm-gone');
-    head.classList.remove('cb-cm-iconic');
+    head.classList.remove('cb-cm-iconic', 'cb-cm-folded');
     // cut by any part of a pixel (wbutil.overflows, W120b): the head, and each of its words that clips its own
     const tight = () => wbutil.overflows(head) || [...head.querySelectorAll(':scope > :is(.cb-cm-where, .cb-cm-author, .cb-cm-dim:not(.cb-cm-gone))')].some(wbutil.overflows);
     for (let i = dims.length - 1; i >= 0 && tight(); i--) dims[i].classList.add('cb-cm-gone');
     if (head.querySelector(':scope > .cb-cm-act[data-ic]') && tight()) head.classList.add('cb-cm-iconic');
+    if (head.querySelector(':scope > .cb-cm-fold') && tight()) head.classList.add('cb-cm-folded');
+  }
+  // foldMenu is a folded head's ⋯: each of its actions as a row, as the action's own button does it,
+  // one off with its why as its second line
+  function foldMenu(fold) {
+    if (!CB.menu) return;
+    const rows = [...fold.parentElement.querySelectorAll(':scope > .cb-cm-act')].map(b => {
+      const label = b.getAttribute('aria-label') || b.textContent.trim();
+      return b.disabled ? { label, disabled: true, desc: b.title, title: b.title } : { label, action: () => b.click() };
+    });
+    // in the diff's view zone ctxmenu takes it for a place of typing and leaves it unmarked: it says
+    // so itself
+    fold.setAttribute('aria-expanded', 'true');
+    CB.menu.openAt(fold, rows, { onClose: () => fold.setAttribute('aria-expanded', 'false') });
   }
   // the heads fit as a thread's box is placed or filled (placeZone, fillZone) and as any card's width
   // changes; fitCards(el) fits the heads in el
@@ -1082,7 +1110,7 @@
       this.fitWatch.observe(root);
       root.innerHTML = `<div class="cb-rv-bar" role="toolbar" aria-label="Review">
           <button class="cb-rv-mode" data-a="mode" aria-pressed="false">${ICON.edit}<span class="cb-rv-mode-text">Reviewing</span></button>
-          <button class="cb-rv-btn hidden" data-a="undoRevert" title="Undo Revert: put the last reverted change back and save">${ICON.undo}</button>
+          <button class="cb-rv-btn" data-a="undoRevert" disabled title="Nothing reverted to undo" aria-label="Undo Revert">${ICON.undo}</button>
           <span class="cb-rv-sep"></span>
           <button class="cb-rv-btn" data-a="prev" title="Previous difference (${kbd('prev')})">${ICON.up}</button>
           <button class="cb-rv-btn" data-a="next" title="Next difference (${kbd('next')})">${ICON.down}</button>
@@ -1097,7 +1125,7 @@
           <span class="cb-rv-seg" role="radiogroup" aria-label="Viewer"><button data-a="side" role="radio" aria-checked="false" title="Side-by-side viewer" aria-label="Side-by-side viewer">${ICON.viewSide}<span class="cb-rv-seg-t">Side-by-side</span></button><button data-a="unified" role="radio" aria-checked="false" title="Unified viewer" aria-label="Unified viewer">${ICON.viewUnified}<span class="cb-rv-seg-t">Unified</span></button></span>
           <button class="cb-rv-btn" data-a="collapse" title="Collapse unchanged fragments">${ICON.collapse}</button>
           <span class="spacer"></span>
-          <button class="cb-rv-chip hidden" data-a="filter" title="F7 steps through unreviewed changes only (U)">Unreviewed only</button>
+          <button class="cb-rv-chip" data-a="filter" aria-pressed="false" title="F7 steps through every change: press for the unreviewed ones only (U)">Unreviewed only</button>
           <span class="cb-rv-count"></span>
           <button class="cb-rv-btn cb-rv-more" data-a="more" title="More: the files, the viewer, the count" aria-label="More" aria-haspopup="menu" aria-expanded="false">${ICON.more}</button>
         </div>
@@ -1622,8 +1650,7 @@
     renderSide() { return this.sideBySide() || !!(this.view && this.emptySide()); }
     fitLayout() {
       const w = this.root ? this.root.clientWidth : 0, narrow = w > 0 && w < NARROW_DIFF;
-      // under TIGHT_DIFF the toolbar drops Collapse too (it stays in the right-click menu)
-      if (this.root) this.root.classList.toggle('cb-rv-tight', w > 0 && w < TIGHT_DIFF);
+      this.fitBar(w);
       if (narrow === !!this.narrow) return;
       this.narrow = narrow;
       this.root.dataset.layout = this.sideBySide() ? 'side' : 'unified';
@@ -1633,22 +1660,55 @@
       // evenly otherwise, and a new file's empty side would take half the tab again
       this.diff.updateOptions({ renderSideBySide: this.renderSide(), splitViewDefaultRatio: this.splitRatio() });
       if (!this.sideBySide()) this.side = 'modified';
+      this.fitBar(w);
       this.renderAll();
       this.renderZones();
     }
-    // barMore is the tight toolbar's ⋯ (Z7-27): what it has no room for, the file counter and its
-    // arrows, the viewer, Collapse, the filter and the count, each as the bar's own button does it.
+    // fitBar fits the toolbar to its tab, so nothing in it is cut off (w127j): snug (its narrow form:
+    // icons, the short count, the filter in the ⋯) while the diff is narrow or wherever the wide form
+    // does not fit, which it remembers needing (wideNeeds) so the two forms do not take turns; tight
+    // (Undo Revert, the file arrows, the viewer, Collapse and the count in the ⋯ too) under
+    // TIGHT_DIFF or wherever the snug form does not fit either; tiny (the differences' arrows, Jump
+    // to source and Ask in the ⋯ too: the mode and the ⋯ alone) where tight does not fit (a 412px
+    // window's editor beside the sidebar).
+    fitBar(w) {
+      if (!this.root || !this.el) return;
+      const r = this.root, bar = this.el.bar, over = () => bar.scrollWidth > bar.clientWidth;
+      let snug = !!this.narrow;
+      if (!snug && w > 0) {
+        if (this.snug && w < (this.wideNeeds || 0)) snug = true;
+        else {
+          r.classList.remove('cb-rv-snug', 'cb-rv-tight');
+          if (over()) { this.wideNeeds = bar.scrollWidth; snug = true; }
+        }
+      }
+      r.classList.toggle('cb-rv-snug', snug);
+      r.classList.remove('cb-rv-tight', 'cb-rv-tiny');
+      const tight = w > 0 && (w < TIGHT_DIFF || (snug && over()));
+      r.classList.toggle('cb-rv-tight', tight);
+      r.classList.toggle('cb-rv-tiny', tight && over());
+      if (snug === !!this.snug) return;
+      this.snug = snug;
+      this.renderBar();
+    }
+    // barMore is the narrow toolbar's ⋯ (Z7-27): what it has no room for, of the file counter and its
+    // arrows, the viewer, Collapse, Undo Revert, the filter and the count, each as the bar's own button
+    // does it (snug, the filter alone; tight, all of them; tiny, the differences' arrows, Jump to
+    // source and Ask first).
     barMore(anchor) {
       if (!CB.menu) return;
-      const b = a => this.el.btn(a), shown = el => !!el && !el.classList.contains('hidden');
+      const b = a => this.el.btn(a), away = el => !!el && !el.getClientRects().length;
       const row = (label, run, { on = null, off = false, title = '' } = {}) => ({ html: `<span class="mcheck">${on ? '✓' : ''}</span><span>${escHtml(label)}</span>`, action: run || (() => {}), disabled: off || !run, title });
       const files = this.el.files.textContent.trim(), count = this.el.count.textContent.trim(), seg = a => this.el.bar.querySelector(`.cb-rv-seg [data-a="${a}"]`);
-      const items = [...(files ? [row(files, null, { title: this.el.files.title })] : []),
-        row('Previous file', () => b('prevFile').click(), { off: b('prevFile').disabled }), row('Next file', () => b('nextFile').click(), { off: b('nextFile').disabled }), 'sep',
-        row('Side-by-side', () => seg('side').click(), { on: seg('side').classList.contains('on'), off: seg('side').disabled }), row('Unified', () => seg('unified').click(), { on: seg('unified').classList.contains('on'), off: seg('unified').disabled }),
-        row('Collapse unchanged fragments', () => b('collapse').click(), { on: !!this.collapse }),
-        ...(shown(this.el.filter) ? [row('Unreviewed only', () => this.el.filter.click(), { on: true })] : []),
-        ...(count ? ['sep', row(count, null)] : [])];
+      const undo = b('undoRevert'), as = (label, a) => ({ ...row(label, () => b(a).click(), { off: b(a).disabled, title: b(a).disabled ? b(a).title : '' }), desc: b(a).disabled ? b(a).title : '' });
+      const items = [...(away(b('prev')) ? [as('Previous difference', 'prev'), as('Next difference', 'next'), as('Jump to source', 'jump'), as('Ask the agent about this change', 'ask'), 'sep'] : []),
+        ...(files && away(this.el.files) ? [row(files, null, { title: this.el.files.title })] : []),
+        ...(away(b('prevFile')) ? [row('Previous file', () => b('prevFile').click(), { off: b('prevFile').disabled }), row('Next file', () => b('nextFile').click(), { off: b('nextFile').disabled }), 'sep'] : []),
+        ...(away(seg('side')) ? [row('Side-by-side', () => seg('side').click(), { on: seg('side').classList.contains('on'), off: seg('side').disabled }), row('Unified', () => seg('unified').click(), { on: seg('unified').classList.contains('on'), off: seg('unified').disabled })] : []),
+        ...(away(b('collapse')) ? [row('Collapse unchanged fragments', () => b('collapse').click(), { on: !!this.collapse })] : []),
+        ...(away(undo) ? [as('Undo revert', 'undoRevert')] : []),
+        row('Unreviewed only', () => this.el.filter.click(), { on: this.el.filter.getAttribute('aria-pressed') === 'true' }),
+        ...(count && away(this.el.count) ? ['sep', row(count, null)] : [])];
       CB.menu.openAt(anchor, items);
     }
 
@@ -2376,7 +2436,7 @@
           row.innerHTML = `<div class="cb-cm-head"><span class="cb-cm-where">was ${escHtml(R.lineLabel(c.start, c.end))}${R.commentSide(c.side) === 'old' ? ' · base' : ''}</span>` +
             (by ? `<span class="cb-cm-author">${escHtml(by)}</span>` : '') +
             `<span class="cb-rv-od-line"></span>` +
-            (!c.round ? '<button class="cb-cm-act" data-c="discard">Discard</button>' : '') + '<button class="cb-cm-act" data-c="resolve">Resolve</button></div>';
+            (!c.round ? '<button class="cb-cm-act" data-c="discard">Discard</button>' : `<button class="cb-cm-act" data-c="discard" disabled title="${escHtml(sentWhy(c))}">Discard</button>`) + '<button class="cb-cm-act" data-c="resolve">Resolve</button></div>';
           // titled as its row in Comments is (commentsutil.tagOf, summaryOf): its tag a small chip, then what it says
           const title = typeof commentsutil !== 'undefined' ? { label: commentsutil.tagOf(c), text: commentsutil.summaryOf(c) } : { label: '', text: String(c.body || '').trim().split('\n')[0] };
           const line = row.querySelector('.cb-rv-od-line');
@@ -2523,7 +2583,7 @@
         { label: st === 'all' ? 'Mark as not reviewed' : 'Mark as reviewed', kbd: k('toggle'), disabled: !st, action: () => this.toggleSpans([i]) },
         { label: fileState === 'all' ? 'Mark file as not reviewed' : 'Mark file as reviewed', kbd: k('toggleFile'), disabled: !fileState, action: () => this.toggleFile({ advance: false }) },
         { label: 'Revert change', kbd: k('revert'), disabled: i < 0 || !!this.whyNoRevert(), action: () => this.revert(i) },
-        { label: 'Undo revert', kbd: k('undo'), hidden: !(stack && stack.length), action: () => this.undoRevert() },
+        stack && stack.length ? { label: 'Undo revert', kbd: k('undo'), action: () => this.undoRevert() } : { label: 'Undo revert', kbd: k('undo'), disabled: true, desc: 'Nothing reverted to undo', title: 'Nothing reverted to undo' },
         '-',
         { label: 'Comment…', kbd: k('comment'), hidden: RV.off, disabled: !this.commentable() || (i < 0 && (!sel || sel.isEmpty())), title: this.commentable() ? '' : this.whyNoComment(), action: () => this.commentHere(ed) },
         // the one agent row, as a file's menu has (a3-50): the Agent tab, else the workspace's Claude Code
@@ -2532,7 +2592,7 @@
           title: i < 0 ? 'Put the caret in a change to ask about it' : agent ? 'Ask about this change in the Agent tab' : claude ? "Paste this change's diff into the workspace's Claude Code prompt" : 'The Agent tab is not loaded',
           action: () => (agent ? this.askAgent(i) : this.sendClaude(i)) },
         { label: 'Send round…', hidden: RV.off || !CB.reviewMode, action: () => CB.reviewMode.submit(this.ws()) },
-        { label: 'Reword reviewer drafts…', hidden: RV.off || !rewordCount(this.ws()), action: () => rewordDialog(this.ws()) },
+        { label: 'Reword reviewer drafts…', hidden: RV.off, ...(rewordCount(this.ws()) ? {} : { disabled: true, desc: 'No reviewer agent drafts to reword', title: 'No reviewer agent drafts to reword' }), action: () => rewordDialog(this.ws()) },
         '-',
         { label: 'Next difference', kbd: kbd('next'), action: () => this.step(1) },
         { label: 'Previous difference', kbd: kbd('prev'), action: () => this.step(-1) },
@@ -2614,7 +2674,7 @@
       const said = shown && this.diffAt ? R.countText(c, fileState) : '';
       // MO-flows-4: the count cross-fades in tabular figures as a difference is marked reviewed
       const setCount = t => { if (CB.motion) CB.motion.count(this.el.count, t); else this.el.count.textContent = t; };
-      setCount(!shown ? (whole ? (whole === 'all' ? 'Reviewed' : 'Not reviewed') : '') : this.diffAt ? (this.narrow ? R.countShort(c, fileState) : said) : '…');
+      setCount(!shown ? (whole ? (whole === 'all' ? 'Reviewed' : 'Not reviewed') : '') : this.diffAt ? (this.snug ? R.countShort(c, fileState) : said) : '…');
       this.el.count.classList.toggle('all', !rd && ((c.reviewable > 0 && c.reviewed === c.reviewable) || (shown ? fileState : whole) === 'all'));
       this.el.count.title = said;
       if (said) this.el.count.setAttribute('aria-label', said); else this.el.count.removeAttribute('aria-label');
@@ -2624,7 +2684,9 @@
         this.el.count.removeAttribute('aria-label');
         this.el.count.title = this.unplaced ? `${this.unplaced} comment${this.unplaced === 1 ? '' : 's'} of these rounds could not be placed: their lines are not in this version` : '';
       }
-      this.el.filter.classList.toggle('hidden', !(s && s.chgFilter === 'pending'));
+      const only = !!(s && s.chgFilter === 'pending');
+      this.el.filter.setAttribute('aria-pressed', String(only));
+      this.el.filter.title = only ? 'F7 steps through unreviewed changes only: press for every change (U)' : 'F7 steps through every change: press for the unreviewed ones only (U)';
       for (const [a, on] of [['side', this.sideBySide()], ['unified', !this.sideBySide()]]) { const b = this.el.btn(a); b.classList.toggle('on', on); b.setAttribute('aria-checked', String(on)); b.tabIndex = on ? 0 : -1; }
       this.el.btn('collapse').classList.toggle('on', this.collapse);
       this.el.btn('collapse').title = this.collapse ? 'Expand unchanged fragments' : 'Collapse unchanged fragments';
@@ -2636,7 +2698,10 @@
       this.el.modeText.innerHTML = edit ? 'Editing<span class="cb-rv-mode-more"> · Esc to leave</span>' : 'Reviewing';
       mode.title = edit ? `Editing the current version: ${MAC ? '⌘S' : 'Ctrl+S'} saves; back to reviewing (${kbd('review')})`
         : why ? `Reviewing (${why})` : `Reviewing: edit the current version here (${kbd('edit')}, Enter or a double-click on it)`;
-      this.el.btn('undoRevert').classList.toggle('hidden', !(edit && this.lastRevert()));
+      // Undo Revert keeps its place, off with why while there is nothing to put back (w127e)
+      const undo = this.el.btn('undoRevert'), undoWhy = !this.lastRevert() ? 'Nothing reverted to undo' : !edit ? 'Undo Revert works while editing' : '';
+      undo.disabled = !!undoWhy;
+      undo.title = undoWhy || 'Undo Revert: put the last reverted change back and save';
     }
 
     // renderMarks draws the checkboxes and the revert arrows of the changes in the right side's

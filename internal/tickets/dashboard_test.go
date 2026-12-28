@@ -182,11 +182,33 @@ func TestDashboardTickets(t *testing.T) {
 	}
 }
 
+// A folder of the spaces dir named after a ledger ticket is marked so, whether the Board lists the
+// ticket or not (DEMO-4, done in January, is past its days): the client routes its Clean Up to the
+// ticket's own. A key-named folder with no ledger entry, and an ask space, are not marked.
+func TestDashboardSpacesMarkLedgerTickets(t *testing.T) {
+	t.Parallel()
+	e := DemoEnv(t)
+	for _, dir := range []string{"DEMO-4/web", "DEMO-9/web"} {
+		if err := os.MkdirAll(filepath.Join(e.spaces, dir), 0o755); err != nil {
+			t.Fatal(err)
+		}
+	}
+	got := e.Build(dashDays)
+	marked := map[string]bool{}
+	for _, s := range got.Spaces {
+		marked[s.Key] = s.Ticket
+	}
+	want := map[string]bool{"DEMO-1": true, "DEMO-3": true, "DEMO-4": true, "DEMO-9": false}
+	if !reflect.DeepEqual(marked, want) || findTicket(got.Tickets, "DEMO-4") != nil {
+		t.Errorf("marked = %v, want %v; DEMO-4 listed %v", marked, want, findTicket(got.Tickets, "DEMO-4") != nil)
+	}
+}
+
 func TestDashboardSourcesAndSecrets(t *testing.T) {
 	t.Parallel()
 	e := DemoEnv(t)
 	got := e.Build(dashDays)
-	want := []dashSpace{{Key: "DEMO-1", Path: e.ws("DEMO-1"), ProjectID: "demo-1"}, {Key: "DEMO-3", Path: e.ws("DEMO-3")}}
+	want := []dashSpace{{Key: "DEMO-1", Path: e.ws("DEMO-1"), ProjectID: "demo-1", Ticket: true}, {Key: "DEMO-3", Path: e.ws("DEMO-3"), Ticket: true}}
 	if !reflect.DeepEqual(got.Spaces, want) {
 		t.Errorf("spaces = %+v", got.Spaces)
 	}

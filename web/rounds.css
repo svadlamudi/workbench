@@ -153,3 +153,10 @@
 .rd-ans > .tp-crx .rd-reply-full { margin: 6px 0 0; }
 .rd-ans > .tp-crx .rd-reply-full b { color: var(--g-e0); font-weight: 600; }
 .rd-dsec .tp-h .rd-span { margin-left: 8px; font-family: var(--code-font); }
+
+/* a control the round's state rules out keeps its place, off, its tooltip saying why (w127e) */
+.pa.rd .tp-btn:disabled, .pa.rd .tp-btn:disabled:hover { border-color: var(--g-35); background: transparent; color: var(--text-disabled); cursor: default; }
+.pa.rd .tp-btn.tp-quiet:disabled { border-color: transparent; }
+.pa.rd .tp-link:disabled, .pa.rd .tp-link:disabled:hover { color: var(--text-disabled); cursor: default; text-decoration: none; }
+.pa.rd .rd-drafting:disabled, .pa.rd .rd-drafting:disabled:hover { background: none; cursor: default; }
+.pa.rd .rd-drafting:disabled :is(.m, .tp-link), .pa.rd .rd-drafting:disabled:hover .tp-link { color: var(--text-disabled); }

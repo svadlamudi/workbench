@@ -96,38 +96,38 @@
       await until(() => !!dlg() && !q('.pb-notes .ld-spin'));
       check('it opens the Submit dialog in place: the panes stay as they were', [!!dlg(), CB.panes.active('right'), CB.panes.maximized('right')], [true, ...paneWas]);
       check('the dialog names what posts and as whom, by the same name as the button that opened it', [words(dlg().querySelector('.wm-hd h2')), words(dlg().querySelector('.wm-sub'))], ['Submit 4 comments to GitHub', '4 comments on 2 PRs']);
-      check('its footer: Cancel with esc, Submit to GitHub with ⌘↵, and that nothing goes to an agent',
+      // w127a: a blocking draft starts api#308 at Request changes, which GitHub takes only with a
+      // summary: Submit is off, its foot saying so, until one is written
+      check('its footer: Cancel with esc, Submit to GitHub with ⌘↵, off while Request changes has no summary, saying so',
         [[...dlg().querySelectorAll('.wm-ft button')].map(b => [words(b), b.dataset.key || '']), words(dlg().querySelector('.wm-fl'))],
-        [[['Cancel', 'Esc'], ['Submit to GitHub', '⌘↵']], 'Posts to GitHub as you, not to an agent']);
-      check('a row per PR with its verdict and its comments by kind', qa('.pb-pr').map(r => [words(r.querySelector('.pb-ref')), r.querySelector('.pb-verdict').value, words(r.querySelector('.pb-kinds'))]),
-        [['api#308', 'request_changes', '1 blocking · 2 points'], ['web#44', 'comment', '1 question']]);
-      check("the reviewer's suggested summary is where it starts", words(q('.pb-sum')), 'Summary on web#44: “Copy reads well.” Edit');
+        [[['Cancel', 'Esc'], ['Submit to GitHub', '⌘↵']], 'Request changes needs a summary on GitHub: write one for api#308']);
+      const verdictOf = url => q(`.pb-pr[data-url="${url}"] [data-act="verdict"][aria-checked="true"]`);
+      check('a row per PR with its verdict and its comments (w127a: counted, kinds in its title)', qa('.pb-pr').map(r => [words(r.querySelector('.pb-ref')), verdictOf(r.dataset.url).dataset.ev, words(r.querySelector('.pb-kinds')), r.querySelector('.pb-kinds').title]),
+        [['api#308', 'request_changes', '3 comments · 1 blocking', '1 blocking · 2 points'], ['web#44', 'comment', '1 comment', '1 question']]);
+      check("the reviewer's suggested summary is where it starts", [words(dlg().querySelector('[role="tab"][aria-selected="true"]')), q('.pb-body').value], ['web#44 ✓', 'Copy reads well.']);
       q(`.pb-pr[data-url="${WEB}"] .pb-tick`).click();
       check('the title counts what goes: a PR held back leaves its comments out', words(dlg().querySelector('.wm-hd h2')), 'Submit 3 comments to GitHub');
       q(`.pb-pr[data-url="${WEB}"] .pb-tick`).click();
       check('and back in', words(dlg().querySelector('.wm-hd h2')), 'Submit 4 comments to GitHub');
       check('there is no publish page, and no second primary in the header to post', [qa('.pb-head, .pb-back, .pb-foot').length, (primary() || {}).id], [0, 'publish']);
 
-      const sel = q(`.pb-pr[data-url="${API}"] .pb-verdict`);
+      const pickVerdict = (url, ev) => q(`.pb-pr[data-url="${url}"] [data-act="verdict"][data-ev="${ev}"]`).click();
       const tall = () => dlg().getBoundingClientRect().height, shortH = tall();
       CB.motion.reduced(false);
-      sel.value = 'comment';
-      sel.dispatchEvent(new Event('change', { bubbles: true }));
-      check('a verdict changed eases to its tint (reduced motion off)', q(`.pb-pr[data-url="${API}"] .pb-verdict`).getAnimations().length > 0, true);
+      pickVerdict(API, 'comment');
+      check('a verdict changed eases to its tint (reduced motion off)', verdictOf(API).getAnimations().length > 0, true);
       CB.motion.reduced(null);
-      const sel2 = q(`.pb-pr[data-url="${API}"] .pb-verdict`);
-      sel2.value = 'request_changes';
-      sel2.dispatchEvent(new Event('change', { bubbles: true }));
-      q(`.pb-pr[data-url="${API}"] [data-act="preview"]`).click();
+      pickVerdict(API, 'request_changes');
+      q(`[data-act="preview"][data-url="${API}"]`).click();
       await sleep(400);
       check('the dialog grows as a preview opens', tall() > shortH + 20, true);
-      q('[data-act="sumedit"]').click();
+      q(`[data-act="sumof"][data-url="${API}"]`).click();
       const t = q('.pb-body');
       t.value = 'One blocker.';
       t.dispatchEvent(new Event('input', { bubbles: true }));
-      q('[data-act="sumdone"]').click();
-      check('the verdict shows its colour', q(`.pb-pr[data-url="${API}"] .pb-verdict`).className, 'pb-verdict bad');
-      check('the summary shows what you wrote', words(q('.pb-sum')), 'Summary on api#308: “One blocker.” Edit');
+      check('the verdict shows its colour', verdictOf(API).className, 'pb-verdict bad');
+      check('the summary shows what you wrote, and Submit is on', [words(dlg().querySelector('[role="tab"][aria-selected="true"]')), q('.pb-body').value, dlg().querySelector('.wm-ft .ok').disabled, words(dlg().querySelector('.wm-fl'))],
+        ['api#308 ✓', 'One blocker.', false, 'Posts to GitHub as you, not to an agent']);
       check('the preview is exactly what posts', [words(q('.pb-pv-h')), qa('.pb-pv-file').map(words)],
         ['Request changes on api#308 · 2 inline comments · 1 folded into the body', ['pkg/x.go:5', 'pkg/x.go:12']]);
       const pvb = q('.pb-pv-body');
@@ -154,8 +154,8 @@
       check('Esc closes it, asking nothing and posting nothing', [!!q('.modal'), POSTS.some(x => x[0] === '/api/reviews/github')], [false, false]);
       await primary().run();
       await until(() => !!dlg() && !q('.pb-notes .ld-spin'));
-      check('the header\'s primary opens the same dialog, the summary typed kept', [!!dlg(), words(q('.pb-sum'))], [true, 'Summary on api#308: “One blocker.” Edit']);
-      check('each row opens its own summary', qa('.pb-pr [data-act="sumof"]').map(words), ['Summary ✓', 'Summary ✓']);
+      check('the header\'s primary opens the same dialog, the summary typed kept', [!!dlg(), words(dlg().querySelector('[role="tab"][aria-selected="true"]')), q('.pb-body').value], [true, 'api#308 ✓', 'One blocker.']);
+      check('each PR\'s name picks its own summary', qa('[data-act="sumof"]').map(words), ['api#308 ✓', 'web#44 ✓']);
 
       // round 4: the post is a job and the dialog its view, the line while it posts; a PR GitHub
       // refuses ends it failed, what went and what did not, with Try again
@@ -266,7 +266,7 @@
       asked().querySelector('.row-btns .ok').click();
       await until(() => !!asked() && !!asked().querySelector('.rs-out.warn'));
       check('a PR the space has not caught up with is never approved, nor updated on its own: the question stays, saying so, with Close',
-        [approvals() - before, lastPost('/api/askspaces'), askBtns()], [0, null, ['Close']]);
+        [approvals() - before, lastPost('/api/askspaces'), askBtns(), qa('.modal.rf-post .row-btns .ok').map(b => [b.disabled, b.title])], [0, null, ['Close', 'Approve 2'], [[true, 'Nothing is left to approve']]]);
       asked().querySelector('.row-btns .cancel').click();
       await until(() => !asked());
       await run;
@@ -311,7 +311,7 @@
       check('Clean up… opens the review space\'s clean-up dialog, removing nothing yet', [words(q('#asCleanHead')), POSTS.filter(x => x[0] === '/api/askspaces/remove').every(x => x[1].dryRun === true)], ['Clean up review-proj-12', true]);
       const cleanBox = () => q('#asCleanHead').closest('.modal, dialog, .as-clean');
       await until(() => !cleanBox().querySelector('.ok').disabled);
-      check('with nothing at work it is one sentence and one button, no Force tick', [words(cleanBox().querySelector('.dn-hint')), cleanBox().querySelectorAll('.dn-hint').length, words(cleanBox().querySelector('.ok')), cleanBox().querySelector('.as-force-row').classList.contains('hidden')],
+      check('with nothing at work it is one sentence and one button, the Force tick off (w127d)', [words(cleanBox().querySelector('.dn-hint')), cleanBox().querySelectorAll('.dn-hint').length, words(cleanBox().querySelector('.ok')), cleanBox().querySelector('.as-force').disabled],
         ['Removes this review space from your machine. Your clones under ~/code and their branches stay.', 1, 'Clean up', true]);
       cleanBox().querySelector('.cancel').click();
       await until(() => !q('#asCleanHead'));
@@ -319,7 +319,7 @@
       window.REMOVE_PLAN = { path: SPACE, sessions: ['review-proj-12-1'], atWork: 'review-proj-12-1 is waiting for you: needs input', waiting: true, trees: [], belongings: [] };
       CB.askSpace.cleanUp(SPACE);
       await until(() => !!q('#asCleanHead') && !cleanBox().querySelector('.ok').disabled);
-      check('a waiting session is said once, with no Force tick, and Clean up is on', [[...cleanBox().querySelectorAll('.as-plan-line')].map(words), cleanBox().querySelector('.as-force-row').classList.contains('hidden'), cleanBox().querySelector('.ok').disabled],
+      check('a waiting session is said once, the Force tick off, and Clean up is on', [[...cleanBox().querySelectorAll('.as-plan-line')].map(words), cleanBox().querySelector('.as-force').disabled, cleanBox().querySelector('.ok').disabled],
         [['Ends its session review-proj-12-1, which waits for you.'], true, false]);
       cleanBox().querySelector('.cancel').click();
       await until(() => !q('#asCleanHead'));
@@ -343,6 +343,25 @@
       cleanBox().querySelector('.cancel').click();
       await until(() => !q('#asCleanHead'));
       check('M-28: Cancel removes nothing', removes() - removesWere, 0);
+      {
+        // w127e: Pause keeps its place on the approved page, its state as its label, off while there is nothing to pause
+        const pause = () => q('.ap-page [data-act="pause"]'), posted = POSTS.length;
+        WATCHED.spaces = { [SPACE]: { paused: true, states: {} } };
+        await CB.reviewFlow.read({ force: true });
+        await until(() => !!pause() && words(pause()) === 'Paused');
+        check('w127e: paused, the page keeps Pause, off, reading Paused and saying where Resume is', [words(pause()), pause().disabled, pause().title], ['Paused', true, 'Watching is paused: Resume watching is in the header']);
+        pause().click();
+        await sleep(100);
+        check('w127e: a click on it posts nothing', POSTS.length - posted, 0);
+        WATCHED.spaces = { [SPACE]: { paused: false, states: { [API.toLowerCase()]: 'MERGED', [WEB.toLowerCase()]: 'CLOSED' } } };
+        await CB.reviewFlow.read({ force: true });
+        await until(() => !!pause() && words(pause()) === 'Not watching');
+        check('w127e: every PR merged or closed, Pause reads Not watching, off, saying why', [words(q('.ap-page h2')).startsWith('Merged'), words(pause()), pause().disabled, pause().title],
+          [true, 'Not watching', true, 'All its PRs merged or closed: nothing is watched']);
+        WATCHED.spaces = {};
+        await CB.reviewFlow.read({ force: true });
+        await until(() => !!pause() && words(pause()) === 'Pause watching');
+      }
       // a push after the approval reopens it to Re-review
       WATCHED.spaces = { [SPACE]: { paused: false, pushed: { [WEB]: 'd'.repeat(40) }, states: {}, checked: new Date(Date.now() + 60000).toISOString() } };
       await CB.reviewFlow.read({ force: true });

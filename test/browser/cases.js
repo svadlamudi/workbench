@@ -834,7 +834,8 @@
         at(640), [[['PROJ-10', '1 group', 'No PRs yet', 'now'], [], ''], [['export-plan', 'approved at the gate'], [], ''], [['QA 1', 'independent', 'Pass', 'Mon 02:55'], [], '']]);
       k3.remove();
     }
-    check('its tabs: Pull requests with its count, then Feedback, and a ticket\'s Merge; no Checks while none fails', [...pane.querySelectorAll('[data-pp-tab]')].map(t => [t.textContent, t.getAttribute('aria-selected')]), [['Pull requests5', 'true'], ['Feedback', 'false'], ['Merge0 of 5', 'false']]);
+    check('its tabs: Pull requests with its count, then Feedback, Checks off while none fails (w127d), and a ticket\'s Merge', [...pane.querySelectorAll('[data-pp-tab]')].map(t => [t.textContent, t.getAttribute('aria-selected'), t.disabled]),
+      [['Pull requests5', 'true', false], ['Feedback', 'false', false], ['Checks', 'false', true], ['Merge0 of 5', 'false', false]]);
     check('a row: the checks\' glyph, the ref, its place in the merge order, one word; the title every PR shares is said once, over the rows; no tooltip repeats it', (r => [$('.pa-g', r).dataset.st, $('.tp-id', r).textContent, $('.pp-ord', r).textContent, $('.tp-tx', r).textContent, $('.tp-ev', r).textContent, rowBtn(r).hasAttribute('title'), [...pane.querySelectorAll('.pp-shared')].map(x => x.textContent)])(prsEntry(PRS.prs[0])),
       ['wait', 'lib#243', '1', '1', 'Not approved yet', false, [PRS.title]]);
     rowBtn(prsEntry(PRS.prs[0])).click();
@@ -898,7 +899,8 @@
       [$('.v', kv('Review')).textContent, $('.v', kv('Threads')).textContent, pane.querySelectorAll('[data-pp="tofeedback"], [data-pp="prfeedback"]').length, !!$('.pa-diff', kv('Size')), $('.pa-stat', kv('Size')).textContent],
       ['Not approved yet · erin requested', '2 open of 2', 0, true, '+74 −3']);
     check('pushed, the PR takes the pane\'s place: no head and no tabs over its back line', [pane.querySelectorAll('[data-pp-tab], .tp-head').length, $('.pp', pane).hasAttribute('data-pp-pushed'), $('.pa-crumb', pane).getBoundingClientRect().height > 0], [0, true, true]);
-    check('its actions are grey buttons in the open row', [...prsEntry(LIB).querySelectorAll('.tp-crx .tp-btns .tp-btn')].map(b => [b.textContent, b.tagName, b.getAttribute('href') || '']), [['Open on GitHub', 'A', LIB]]);
+    check('its actions are grey buttons in the open row; Mark ready stands off as "Ready for review" on a PR that is no draft (w127d)', [...prsEntry(LIB).querySelectorAll('.tp-crx .tp-btns .tp-btn')].map(b => [b.textContent, b.tagName, b.getAttribute('href') || '', !!b.disabled]),
+      [['Open on GitHub', 'A', LIB, false], ['Ready for review', 'BUTTON', '', true]]);
     prsEntry(LIB).querySelector('[data-pa="more"]').click();
     const more = menuLabels(MENU);
     $('[data-pp-drill="next"]', pane).click();
@@ -918,7 +920,7 @@
     MENU = [];
     rowBtn(prsEntry(LIB)).dispatchEvent(new MouseEvent('contextmenu', { bubbles: true, cancelable: true, clientX: 10, clientY: 10 }));
     check('a right click on the row is its ⋯: the same items', [menuLabels(MENU), more.length > 0], [more, true]);
-    check('the row\'s items', more, ['Open on GitHub', 'Copy link', 'Checks on GitHub', 'All its feedback']);
+    check('the row\'s items: Mark ready for review stands off on a PR that is no draft (w127d)', more, ['Open on GitHub', 'Copy link', 'Checks on GitHub', 'All its feedback', 'Mark ready for review']);
     check('a failing check brings the Checks tab, with its count', [...pane.querySelectorAll('[data-pp-tab]')].map(t => t.textContent.replace(/^Feedback\d+$/, 'Feedback')), ['Pull requests5', 'Feedback', 'Checks2', 'Merge0 of 5']);
     $('[data-pp-tab="checks"]', pane).click();
     const cks = () => [...pane.querySelectorAll('.pp-ck-row')];
@@ -936,8 +938,8 @@
     delete PR_ROWS[LIB];
     delete PR_ROWS[INFRA];
     CB.prs.refresh();
-    await until(() => !CB.prs.busy() && !$('[data-pp-tab="checks"]', pane));
-    check('every check passing again: the Checks tab goes', [...pane.querySelectorAll('[data-pp-tab]')].map(t => t.dataset.ppTab), ['prs', 'feedback', 'merge']);
+    await until(() => !CB.prs.busy() && !$('[data-pp-tab="checks"]:not(:disabled)', pane));
+    check('every check passing again: the Checks tab stands off, saying so (w127d)', [[...pane.querySelectorAll('[data-pp-tab]:not(:disabled)')].map(t => t.dataset.ppTab), $('[data-pp-tab="checks"]', pane).title], [['prs', 'feedback', 'merge'], 'No failing checks']);
   }
 
   // ---- the stage tabs (D-panesB-10): a mark on the first stage not done, a tick on those done; a
@@ -945,7 +947,8 @@
   async function prsStages() {
     showPane('prs');
     const pane = prsPane(), A = PRS.prs[0];
-    const marks = () => [...pane.querySelectorAll('[data-pp-tab]')].map(t => { const g = t.querySelector('.pa-g'); return [t.dataset.ppTab, g ? g.dataset.st : '']; });
+    // the tabs on (Checks stands off with none failing: w127d)
+    const marks = () => [...pane.querySelectorAll('[data-pp-tab]:not(:disabled)')].map(t => { const g = t.querySelector('.pa-g'); return [t.dataset.ppTab, g ? g.dataset.st : '']; });
     // a draft's row says Draft beside its number and no word at its right edge (Z6-23)
     const rows = () => [...pane.querySelectorAll('.pp-pr')].map(r => [$('.pa-g', r).dataset.st, ($('.tp-ev', r) || { textContent: '' }).textContent]);
     PR_ROWS[A] = { draft: true };
@@ -1021,7 +1024,8 @@
     const pane = $('#rpPRs'), API = PRS.prs[2], WORKER = PRS.prs[3], WEB = PRS.prs[4];
     const entry = url => pane.querySelector(`.pp-pr[data-url="${CSS.escape(url)}"]`);
     const badge = url => ({ draft: 'Draft', open: 'Open', merged: 'Merged', closed: 'Closed' }[(entry(url) || { dataset: {} }).dataset.state] || '');
-    const button = url => entry(url) && entry(url).querySelector('[data-pp="ready"]');
+    // Mark ready on: off ("Ready for review") on a PR that is no draft (w127d)
+    const button = url => entry(url) && [...entry(url).querySelectorAll('[data-pp="ready"]')].find(b => !b.disabled || /Marking/.test(b.textContent));
     const modal = () => $('.modal.cf-dialog');
     const asked = () => ASKED.filter(a => a.route === 'ready');
     const readsOf = url => ASKED.filter(a => a.route === 'prs' && a.urls.includes(url)).length;
@@ -1036,11 +1040,11 @@
     PR_ROWS[WEB] = { state: 'CLOSED', draft: true };
     refresh();
     await until(() => badge(API) === 'Draft' && badge(WORKER) === 'Merged' && badge(WEB) === 'Closed');
-    const itemsOf = url => { MENU = []; rowBtn(entry(url)).dispatchEvent(new MouseEvent('contextmenu', { bubbles: true, cancelable: true })); return menuLabels(MENU).includes('Mark ready for review'); };
+    const itemsOf = url => { MENU = []; rowBtn(entry(url)).dispatchEvent(new MouseEvent('contextmenu', { bubbles: true, cancelable: true })); return MENU.some(i => i !== 'sep' && !i.disabled && /Mark ready for review/.test(i.html)); };
     const readyItems = [API, PRS.prs[0], WORKER, WEB].map(itemsOf), foldName = $('.pa-fold[data-fold="gone"] summary b', pane).textContent, folded = [...pane.querySelectorAll('.pa-fold[data-fold="gone"] .pp-pr')].map(r => r.dataset.url);
     rowBtn(entry(API)).click();
     check('Mark ready: on the draft\'s open row and in its ⋯ alone, none for the open, merged or closed ones; the merged and closed ones folded away',
-      [[...pane.querySelectorAll('[data-pp="ready"]')].map(b => b.closest('.pp-pr').dataset.url), readyItems, foldName, folded], [[API], [true, false, false, false], 'Merged and closed', [WORKER, WEB]]);
+      [[...pane.querySelectorAll('[data-pp="ready"]:not(:disabled)')].map(b => b.closest('.pp-pr').dataset.url), readyItems, foldName, folded], [[API], [true, false, false, false], 'Merged and closed', [WORKER, WEB]]);
     const within = () => { const b = button(API).getBoundingClientRect(), s = entry(API).getBoundingClientRect(); return b.width >= 23.5 && b.left >= s.left && b.right <= s.right + 0.5; };
     const at = w => { $('#host').style.width = w + 'px'; return [w, within()]; };
     check('Mark ready at every width of the panel: whole within its row', [at(640), at(500), at(380), at(280)], [[640, true], [500, true], [380, true], [280, true]]);
@@ -1150,7 +1154,7 @@
     const pr = repo => PRS.recorded.find(r => r.repo === repo).url;
     const message = [`[${KEY}]: ${PRS.title}`, '', `Lib: ${pr('lib')}`, `InfraOps: ${pr('infra')}`, `Api: ${pr('api')}`, `Worker: ${pr('worker')}`, `Web: ${pr('web')}`].join('\n');
     await prsDrawn(PRS.prs.length);
-    check('the pane\'s own items of the slot head\'s ⋯', menuLabels(CB.prs.menu()), ['Refresh', 'Copy for chat', 'Open all 5 on GitHub', 'Show resolved threads in the editors', 'Send all open to agent…']);
+    check('the pane\'s own items of the slot head\'s ⋯; with no draft, marking the drafts stands off (w127d)', menuLabels(CB.prs.menu()), ['Refresh', 'Copy for chat', 'Open all 5 on GitHub', 'Mark the drafts ready for review', 'Show resolved threads in the editors', 'Send all open to agent…']);
     check('the PR announcement\'s item: its label, and its tip over the message in merge order', [label(), item().title, !!item().disabled],
       ['Copy for chat', `Copy the PR links for chat, in merge order:\n\n${message}`, false]);
     item().action();
@@ -1349,8 +1353,8 @@
     $('[data-pp-fc="reviews"]', pane).click();
     check('Reviews: the review summaries and the conversation comments of every PR', pane.querySelectorAll('.pp-fb-row').length, 5);
     rowBtn(row('R1')).click();
-    check('a review has no line to hang a draft on: no reply box, no Show in editor; Send to agent… alone', [[...row('R1').querySelectorAll('.tp-btns .tp-btn')].map(b => b.textContent), !!$('.pp-rbox', row('R1'))],
-      [['Send to agent…S'], false]);
+    check('a review has no line to hang a draft on: no reply box, no Show in editor; Send to agent… alone on, Include in round off saying why (w127d)', [[...row('R1').querySelectorAll('.tp-btns .tp-btn')].map(b => [b.textContent, !!b.disabled]), !!$('.pp-rbox', row('R1'))],
+      [[['Include in round', true], ['Send to agent…S', false]], false]);
     // Send to agent… opens the agent's one composer (CB.wsHeader.message, Z6-13), a note of the user's
     // optional: with one the thread goes now with it, with none as a round of its own
     const realFetch = window.fetch, typed = [], composed = [], headerWas = CB.wsHeader;
@@ -1532,7 +1536,8 @@
     for (const [tier, w, h] of [['narrow', 380, 700], ['medium', 520, 700], ['short', 480, 247]]) {
       size(w, h);
       await until(() => pane.dataset.tier === tier);
-      tabsNarrow = tabsNarrow || tabsAt();
+      // the words at medium: at 380 the four tabs (Checks standing off, w127d) take their short forms
+      if (tier === 'medium') tabsNarrow = tabsAt();
       rowBtn(prsEntry(LIB)).click();
       const pushed = [!!$('.pp-drill', pane), !!$('.pa-scale', pane), [...pane.querySelectorAll('.pp-drill .pp-fb-row')].map(r => r.dataset.id), past()];
       $('.pp-drill', pane).focus();

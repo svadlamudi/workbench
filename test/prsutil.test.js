@@ -712,8 +712,8 @@ test('waitsOn: one rule for ready to merge, Home\'s ladder\'s: approved with che
     row({ base: 'conflict' }), row({ base: 'behind' }), row({ read: false }), row({ state: { key: 'closed', label: 'Closed' } }), merged].map(u.waitsOn),
   ['', '', 'checks failing', 'checks still running', 'not approved yet', 'a draft', 'conflicts with its base', 'behind its base', 'not read from GitHub yet', 'closed', '']);
   const none = u.mergeState([merged, row({ ci: { key: 'none' } })]);
-  assert.deepStrictEqual([none.key, none.lead, u.mergeActs('', [merged, row({ ci: { key: 'none' } })]).map(a => a.id)], ['ready', '1 of 2 merged · web#88 is left · approved, no checks: Merge in order is yours to press', ['merge-start']]);
-  assert.deepStrictEqual([u.mergeState([merged, row({ approved: false })]).lead, u.mergeActs('', [merged, row({ approved: false })]).map(x => [x.id, x.disabled])], ['1 of 2 merged · web#88 is left: not approved yet', [['merge-start', true]]]);
+  assert.deepStrictEqual([none.key, none.lead, u.mergeActs('', [merged, row({ ci: { key: 'none' } })]).filter(a => !a.disabled).map(a => a.id)], ['ready', '1 of 2 merged · web#88 is left · approved, no checks: Merge in order is yours to press', ['merge-start']]);
+  assert.deepStrictEqual([u.mergeState([merged, row({ approved: false })]).lead, [u.mergeActs('', [merged, row({ approved: false })])[1]].map(x => [x.id, x.disabled])], ['1 of 2 merged · web#88 is left: not approved yet', [['merge-start', true]]]);
   assert.strictEqual(u.mergeState([row({ ref: 'api#2', ci: { key: 'red' } }), row({ approved: false }), row({ ref: 'lib#3' })]).lead, 'Merge in order waits on api#2: checks failing, and 1 more');
   const facts = { state: 'OPEN', checks: '', failing: [], mergeable: 'MERGEABLE', mergeState: 'CLEAN', reviewDecision: '', reviewers: [{ login: 'rev', state: 'APPROVED' }], reviewRequested: [], threads: { unresolved: 0, total: 0, authors: [] } };
   const ship = u.shipRow('https://github.com/acme/web/pull/88', facts);
@@ -777,7 +777,7 @@ test('botReports: what bots left that asks nothing folds into one line; emoji co
     [u.sendPlan([{ url: 'https://github.com/acme/web/pull/7', items: [it(1), it(2), it(5)] }]), [[], 0]],
   ];
   for (const [plan, want] of plans) assert.deepStrictEqual([plan.ids, plan.n], want);
-  assert.strictEqual(u.sendAllLabel(u.sendPlan([{ url: 'https://github.com/acme/web/pull/7', items: [it(1), it(2), it(5)] }]).n), '', 'nine reports folded, no action: no Send N to agent');
+  assert.strictEqual(u.sendAllLabel(u.sendPlan([{ url: 'https://github.com/acme/web/pull/7', items: [it(1), it(2), it(5)] }]).n), 'Nothing to send', 'nine reports folded, no action: Send stands as "Nothing to send"');
   assert.strictEqual(u.emojiText(':white_check_mark: ok :not_a_code_we_know: std::string::npos 10:30:15'), '✅ ok  std::string::npos 10:30:15');
   assert.strictEqual(u.excerpt(':warning: Perf\n\n| Metric | Before | After |\n|---|---:|:--|\n| p95 | 12ms | 14ms |'), '⚠️ Perf');
 });
@@ -797,23 +797,33 @@ test('Send to agent… of one thread: with a note it is typed to the session wit
 
 test('the Merge tab: its action beside the sentence by run state, and the Jira move and Clean up as last steps', () => {
   const r = (merged, ok = true) => ({ ref: 'a#1', merged, approved: ok, ci: { key: ok ? 'ok' : 'bad' }, state: { key: merged ? 'merged' : 'open' } });
-  const ids = (...a) => u.mergeActs(...a).map(x => x.id);
+  // the same five buttons in every state, each [label, on] (w127d): Ready for review, Merge, the run's
+  // Pause or Resume, Try again, Send to the agent
+  const acts = (...a) => u.mergeActs(...a).map(x => [x.label, !x.disabled]);
   assert.strictEqual(u.mergeConsequence([{ ref: 'api#1', merged: true }, { ref: 'web#2', merged: false }, { ref: 'docs#3' }]), "Merges web#2, docs#3 one at a time on GitHub, waiting for each next PR's CI; stops on a failure", 'the tooltip names the PRs still to merge, as many as the label counts (N-U9)');
   assert.deepStrictEqual([u.mergeLabel([{ merged: true }, { merged: true }, { merged: false }]), u.mergeLabel([{}, {}]), u.mergeLabel(null)], ['Merge 1 in order', 'Merge 2 in order', 'Merge 0 in order']);
-  assert.deepStrictEqual(ids('running', [r(false)]), ['merge-pause']);
-  assert.deepStrictEqual(u.mergeActs('paused', [r(false)]).map(x => x.label), ['Resume']);
-  assert.deepStrictEqual(u.mergeActs('failed', [r(false)]).map(x => x.label), ['Try again', 'Send to the agent']);
-  assert.deepStrictEqual(ids('done', [r(true)]), []);
-  assert.deepStrictEqual(ids('', [r(true), r(true)]), [], 'all merged: nothing to merge');
+  const states = [
+    ['', [r(false)], [['Ready for review', false], ['Merge 1 in order', false], ['Not running', false], ['Try again', false], ['Send to the agent', false]]],
+    ['running', [r(false)], [['Ready for review', false], ['Merge 1 in order', false], ['Pause after this PR', true], ['Try again', false], ['Send to the agent', false]]],
+    ['paused', [r(false)], [['Ready for review', false], ['Merge 1 in order', false], ['Resume', true], ['Try again', false], ['Send to the agent', false]]],
+    ['failed', [r(false)], [['Ready for review', false], ['Merge 1 in order', false], ['Not running', false], ['Try again', true], ['Send to the agent', true]]],
+    ['done', [r(true)], [['Ready for review', false], ['Merged', false], ['Not running', false], ['Try again', false], ['Send to the agent', false]]],
+    ['', [r(true), r(true)], [['Ready for review', false], ['Merged', false], ['Not running', false], ['Try again', false], ['Send to the agent', false]]],
+  ];
+  for (const [status, rows, want] of states) assert.deepStrictEqual(acts(status, rows), want, status || 'idle');
+  const tips = status => u.mergeActs(status, [r(false)]).filter(x => x.disabled).map(x => [x.id, x.tip]);
+  assert.deepStrictEqual(tips('running'), [['merge-ready', 'No drafts to mark ready'], ['merge-start', 'A merge run is under way'], ['merge-retry', 'The merge has not failed'], ['merge-send', 'No merge failure to send']]);
+  assert.deepStrictEqual(tips(''), [['merge-ready', 'No drafts to mark ready'], ['merge-start', 'Not yet: it waits on a#1: not read from GitHub yet'], ['merge-pause', 'No merge is running'], ['merge-retry', 'The merge has not failed'], ['merge-send', 'No merge failure to send']]);
+  assert.deepStrictEqual(u.mergeActs('done', [r(true)])[1].tip, 'Every PR is merged');
   // disabled, not hidden, with why as its title (W116 #7)
-  assert.deepStrictEqual(u.mergeActs('', [r(false)], { github: false }).map(x => [x.id, x.disabled, x.tip]), [['merge-start', true, 'GitHub is off here: merging needs it']]);
-  assert.deepStrictEqual(u.mergeActs('', [r(true), r(false, false)]).map(x => [x.label, x.disabled, x.tip]), [['Merge 1 in order', true, 'Not yet: it waits on a#1: not read from GitHub yet']]);
+  assert.deepStrictEqual([u.mergeActs('', [r(false)], { github: false })[1]].map(x => [x.id, x.disabled, x.tip]), [['merge-start', true, 'GitHub is off here: merging needs it']]);
+  assert.deepStrictEqual([u.mergeActs('', [r(true), r(false, false)])[1]].map(x => [x.label, x.disabled, x.tip]), [['Merge 1 in order', true, 'Not yet: it waits on a#1: not read from GitHub yet']]);
   const wait = u.tailSteps({ done: false, key: 'K-1', status: 'Done', worktrees: 2, sandbox: 'sb1' });
-  assert.deepStrictEqual(wait.map(x => [x.id, x.state, x.act]), [['jira', 'wait', ''], ['clean', 'wait', '']]);
+  assert.deepStrictEqual(wait.map(x => [x.id, x.state, x.act, x.off || '']), [['jira', 'wait', '', ''], ['clean', 'wait', 'Clean up…', 'Clean up waits until every PR is merged']]);
   assert.strictEqual(wait[0].text, 'K-1 → Done when the last PR merges');
   assert.strictEqual(wait[1].text, 'removes 2 worktrees, sandbox sb1 and the session; keeps branches, PRs, Jira and the transcript');
-  assert.deepStrictEqual(u.tailSteps({ done: true, key: 'K-1', moved: true }).map(x => [x.state, x.act]), [['done', ''], ['next', 'Clean up…']]);
-  assert.deepStrictEqual([0, 1, 4].map(u.sendAllLabel), ['', 'Send 1 to agent…', 'Send 4 to agent…']);
+  assert.deepStrictEqual(u.tailSteps({ done: true, key: 'K-1', moved: true }).map(x => [x.state, x.act, x.off || '']), [['done', '', ''], ['next', 'Clean up…', '']]);
+  assert.deepStrictEqual([0, 1, 4].map(u.sendAllLabel), ['Nothing to send', 'Send 1 to agent…', 'Send 4 to agent…']);
 });
 
 test('excerpt drops an emoji code it has no character for; cycleOf takes the rounds sent where the caller has them', () => {
@@ -880,21 +890,21 @@ test('the Merge tab holds a draft: Draft on its row, Merge disabled naming the d
   };
   const api = pr('api', 41), web = pr('web', 88);
   assert.deepStrictEqual([api, web].map(r => [r.ref, u.waitsOn(r), u.mergeChip(r).label, u.mergeChip(r).tone]), [['api#41', 'draft', 'Draft', 'draft'], ['web#88', 'draft', 'Draft', 'draft']]);
-  assert.deepStrictEqual(u.mergeActs('', [api, web]).map(x => [x.id, x.label, !!x.disabled, x.tip]), [
+  assert.deepStrictEqual(u.mergeActs('', [api, web]).slice(0, 2).map(x => [x.id, x.label, !!x.disabled, x.tip]), [
     ['merge-ready', 'Ready for review', false, 'Marks api#41 and web#88 ready for review; GitHub notifies the reviewers'],
     ['merge-start', 'Merge 2 in order', true, 'api#41 and web#88 are drafts']]);
   assert.deepStrictEqual(u.readyBatch([api, web]), [api.url, web.url]);
   // one draft left, the other approved and green (or merged already): it alone is named and marked
   const ok = pr('web', 88, { draft: false }), done = pr('docs', 3, { draft: true, merged: true });
-  assert.deepStrictEqual(u.mergeActs('', [api, ok, done]).map(x => [x.id, !!x.disabled, x.tip]), [
+  assert.deepStrictEqual(u.mergeActs('', [api, ok, done]).slice(0, 2).map(x => [x.id, !!x.disabled, x.tip]), [
     ['merge-ready', false, 'Marks api#41 ready for review; GitHub notifies the reviewers'], ['merge-start', true, 'api#41 is a draft']]);
   assert.deepStrictEqual(u.readyBatch([api, ok, done]), [api.url]);
   // the server's draft holds the PR even when its own row has not said so yet
   const late = u.shipRow(api.url, { url: api.url, state: 'OPEN', checks: 'SUCCESS', reviewDecision: 'APPROVED', failing: [] }, { inbox: { url: api.url, reasons: [{ code: 'ready-to-merge' }, { code: 'draft' }] }, words });
   assert.deepStrictEqual([u.waitsOn(late), u.readyBatch([late, ok])], ['draft', [api.url]]);
   // GitHub off says so first; none a draft and all ready: Merge alone, on
-  assert.deepStrictEqual(u.mergeActs('', [api], { github: false }).map(x => [x.id, x.tip]), [['merge-start', 'GitHub is off here: merging needs it']]);
-  assert.deepStrictEqual(u.mergeActs('', [ok]).map(x => [x.id, !!x.disabled]), [['merge-start', false]]);
+  assert.deepStrictEqual(u.mergeActs('', [api], { github: false }).slice(0, 2).map(x => [x.id, x.tip]), [['merge-ready', 'No drafts to mark ready'], ['merge-start', 'GitHub is off here: merging needs it']]);
+  assert.deepStrictEqual(u.mergeActs('', [ok]).slice(0, 2).map(x => [x.id, !!x.disabled]), [['merge-ready', true], ['merge-start', false]]);
 });
 
 // fable-loading on mgd2: a closed draft is neither named nor marked (GitHub refuses it)

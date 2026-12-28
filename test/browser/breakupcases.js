@@ -28,7 +28,7 @@
     const el = q('.bk-prog');
     if (!el || el.classList.contains('hidden')) return null;
     const open = q('.bk-prog-toggle').getAttribute('aria-expanded') === 'true';
-    return { state: el.dataset.state, line: q('.bk-prog-now').textContent, open, body: !q('.bk-prog-body').hidden, stop: !q('.bk-prog-stop').classList.contains('hidden'),
+    return { state: el.dataset.state, line: q('.bk-prog-now').textContent, open, body: !q('.bk-prog-body').hidden, stop: !q('.bk-prog-stop').disabled,
       steps: open ? qa('.bk-step').map(x => `${x.dataset.st}: ${x.textContent}`) : [] };
   };
   const pushed = evs => { for (const ev of evs) BREAKUP.push(ev); };

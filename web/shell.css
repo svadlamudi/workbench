@@ -75,6 +75,7 @@ svg.ic.ic12[data-ic] { width: var(--ic-s); height: var(--ic-s); vertical-align: 
 .bp { background: var(--you); color: var(--you-ink); border: 0; font-weight: 600; }
 .bp:hover { filter: brightness(1.08); }
 .btn[disabled], .bp[disabled], .btn-ghost[disabled] { opacity: .45; cursor: default; filter: none; }
+.btn-ghost[disabled]:hover { background: none; color: var(--g-bd); }
 .kd { display: inline-flex; align-items: center; gap: 4px; height: var(--h-chip, 18px); padding: 0 6px; border-radius: 4px; background: var(--g-2a); color: var(--g-bd); font-size: var(--fs-2xs, 11px); white-space: nowrap; }
 
 /* stepper and next line */

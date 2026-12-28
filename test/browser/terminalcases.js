@@ -20,7 +20,9 @@
   // endOf is a tab's menu's End session (W122a: the × only hides)
   const endOf = name => menu(name).item('End session').action();
   const hiddenBtn = () => $('#bTermTabs .term-hidden');
-  const hiddenSays = () => (hiddenBtn() && !hiddenBtn().hidden ? hiddenBtn().textContent : '');
+  // hiddenSays is the pane head's count of hidden terminals while one is ('' while none: the button
+  // reads "None hidden", disabled, w127c)
+  const hiddenSays = () => (hiddenBtn() && !hiddenBtn().hidden && !hiddenBtn().disabled ? hiddenBtn().textContent : '');
   const holds = () => NOTES.filter(n => n.kind === 'hold');
   const words = o => o && { text: o.text, also: o.also, undone: o.undone, failed: o.failed, commit: o.commit };
   const undoOf = text => TOAST_ACTS.filter(a => a.text === text && a.label === 'Undo').at(-1);
@@ -303,7 +305,8 @@
     endOf('PROJ-5-1');
     await waitFor(() => ENDED.includes('PROJ-5-1'), 3000);
     check('the menu\'s End session is the same hold: gone out, the session ended and its tab gone', [holds().at(-1).text, [...ENDED], tabs()], ['Ending Agent', ['PROJ-5-1'], ['api-sh']]);
-    check('with nothing hidden the pane head says nothing of it', hiddenSays(), '');
+    check('w127c: with nothing hidden the pane head\'s count stays, "None hidden", disabled, why its tooltip; a click does nothing',
+      (() => { const b = hiddenBtn(), was = MENUS.length; b.click(); return [b.textContent, b.disabled, b.title, b.checkVisibility(), MENUS.length - was]; })(), ['None hidden', true, 'No hidden terminals', true, 0]);
     let had = holds().length;
     x('api-sh');
     await sleep(300); // past a hold of 0 ms going out, had there been one

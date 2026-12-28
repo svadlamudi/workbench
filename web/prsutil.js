@@ -1003,19 +1003,25 @@ const prsutil = (() => {
   // mergeConsequence is that button's tooltip: it names the PRs the press merges, the ones not
   // merged yet, in their order, so it names as many as the label counts.
   const mergeConsequence = rows => `Merges ${list(rows).filter(r => r && !r.merged).map(r => r.ref).filter(Boolean).join(', ') || 'them'} one at a time on GitHub, waiting for each next PR's CI; stops on a failure`;
+  // mergeActs are the Merge tab's buttons, the same five in every state, each off with why where it
+  // does not apply (W116 #7, w127d): Ready for review, Merge N in order ("Merged" once none is left),
+  // the run's Pause or Resume ("Not running" with no run going), Try again and Send to the agent.
   function mergeActs(status, rows, { github = true } = {}) {
-    const n = mergeLeft(rows);
-    if (status === 'running') return [{ id: 'merge-pause', label: 'Pause after this PR', tip: 'The PR merging now finishes; the next one waits until you resume' }];
-    if (status === 'paused') return [{ id: 'merge-resume', label: 'Resume', tip: "Merges the remaining PRs one at a time, waiting for each next PR's CI" }];
-    if (status === 'failed') return [{ id: 'merge-retry', label: 'Try again', tip: 'Merges again from the PR it stopped at; those already merged stay merged' },
-      { id: 'merge-send', label: 'Send to the agent', tip: 'Messages the workspace agent with the failure to fix and push' }];
-    if (status === 'done' || !n) return [];
-    // disabled, not hidden, while it cannot go: why is its title (W116 #7); drafts first, as GitHub
-    // merges none, with Ready for review beside it (the PRs pane's Mark ready for all)
+    const n = mergeLeft(rows), running = status === 'running', paused = status === 'paused', failed = status === 'failed', underway = running || paused || failed;
+    const off = (id, label, tip) => ({ id, label, tip, disabled: true });
+    // drafts first, as GitHub merges none, with Ready for review beside it (the PRs pane's Mark ready for all)
     const drafts = github ? list(rows).filter(openDraft) : [];
-    const why = !github ? 'GitHub is off here: merging needs it' : drafts.length ? draftsLine(drafts) : !mergeable(rows) ? `Not yet: it ${waitLine(rows)}` : '';
-    const ready = drafts.length ? [{ id: 'merge-ready', label: 'Ready for review', tip: `Marks ${andList(drafts.map(r => r.ref))} ready for review; GitHub notifies the reviewers` }] : [];
-    return [...ready, { id: 'merge-start', label: mergeLabel(rows), tip: why || "Merges them one at a time on GitHub, waiting for each next PR's CI; stops on a failure", disabled: !!why }];
+    const why = !n || status === 'done' ? 'Every PR is merged' : underway ? 'A merge run is under way' : !github ? 'GitHub is off here: merging needs it'
+      : drafts.length ? draftsLine(drafts) : !mergeable(rows) ? `Not yet: it ${waitLine(rows)}` : '';
+    const ready = drafts.length && !underway ? { id: 'merge-ready', label: 'Ready for review', tip: `Marks ${andList(drafts.map(r => r.ref))} ready for review; GitHub notifies the reviewers` }
+      : off('merge-ready', 'Ready for review', underway && drafts.length ? 'A merge run is under way' : 'No drafts to mark ready');
+    const merge = { id: 'merge-start', label: n && status !== 'done' ? mergeLabel(rows) : 'Merged', tip: why || "Merges them one at a time on GitHub, waiting for each next PR's CI; stops on a failure", disabled: !!why };
+    const run = running ? { id: 'merge-pause', label: 'Pause after this PR', tip: 'The PR merging now finishes; the next one waits until you resume' }
+      : paused ? { id: 'merge-resume', label: 'Resume', tip: "Merges the remaining PRs one at a time, waiting for each next PR's CI" }
+        : off('merge-pause', 'Not running', 'No merge is running');
+    const retry = failed ? { id: 'merge-retry', label: 'Try again', tip: 'Merges again from the PR it stopped at; those already merged stay merged' } : off('merge-retry', 'Try again', 'The merge has not failed');
+    const send = failed ? { id: 'merge-send', label: 'Send to the agent', tip: 'Messages the workspace agent with the failure to fix and push' } : off('merge-send', 'Send to the agent', 'No merge failure to send');
+    return [ready, merge, run, retry, send];
   }
   // isDraft is a PR's draft flag (shipRow: GitHub's row says so, or the server holds an open one as one)
   const isDraft = r => !!(r && r.draft);
@@ -1025,14 +1031,16 @@ const prsutil = (() => {
   const draftsLine = rs => (rs.length === 1 ? `${rs[0].ref} is a draft` : `${andList(rs.map(r => r.ref))} are drafts`);
   // tailSteps are the run's last steps, after its PRs in the same list: the Jira move, then Clean up,
   // each waiting (greyed) until every PR is merged. {id, label, text, state: 'wait' | 'next' | 'done',
-  // act (the button's words, '' with none)}. Clean up is offered only once the last PR merged.
+  // act (the button's words, '' with none), off (why it is off)}. Clean up stands, off until the last
+  // PR merged (w127d).
   function tailSteps({ done = false, key = '', status = '', moved = false, worktrees = 0, sandbox = '' } = {}) {
     const what = [worktrees ? `${worktrees} worktree${worktrees === 1 ? '' : 's'}` : 'the worktrees', sandbox ? `sandbox ${sandbox}` : '', 'the session'].filter(Boolean);
     return [{ id: 'jira', label: 'Jira', text: `${key} → ${status || 'merged'}${done ? '' : ' when the last PR merges'}`, state: !done ? 'wait' : moved ? 'done' : 'next', act: '' },
-      { id: 'clean', label: 'Clean up', text: `removes ${what.slice(0, -1).join(', ')} and ${what.slice(-1)[0]}; keeps branches, PRs, Jira and the transcript`, state: done ? 'next' : 'wait', act: done ? 'Clean up…' : '' }];
+      { id: 'clean', label: 'Clean up', text: `removes ${what.slice(0, -1).join(', ')} and ${what.slice(-1)[0]}; keeps branches, PRs, Jira and the transcript`, state: done ? 'next' : 'wait', act: 'Clean up…', off: done ? '' : 'Clean up waits until every PR is merged' }];
   }
-  // sendAllLabel is the one Send above the Feedback list: how many open comments of others go.
-  const sendAllLabel = n => (n > 0 ? `Send ${n} to agent…` : '');
+  // sendAllLabel is the one Send above the Feedback list: how many open comments of others go, or
+  // that none does (w127d).
+  const sendAllLabel = n => (n > 0 ? `Send ${n} to agent…` : 'Nothing to send');
 
   // agentNote is what Send to agent… types to the ticket's session for one thread with the user's own
   // note (their answer to the reviewer, or what to do about it): where the comment is, who wrote

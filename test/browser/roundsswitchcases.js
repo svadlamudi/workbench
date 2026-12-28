@@ -3,9 +3,10 @@
 // on the app as it ships, in a frame 1440 x 900 the page opens of itself and in run.mjs's 412 and 380
 // frames (narrow.js). ACME-12's review has rounds, ACME-9's nothing. Rounds is shown at ACME-12; a
 // switch to ACME-9 and back is read at the switch (the strip as the workspace's tab shows, before its
-// project has loaded) and once the project has: the strip offers Rounds at ACME-12 and not at ACME-9
-// from the first, and ACME-12's Rounds comes back open and stays, its place kept with it open. Rounds
-// hidden of itself (its review emptied) is no choice of the user's: the place keeps it open, and it
+// project has loaded) and once the project has: the strip offers Rounds at both from the first (w127e:
+// an empty Rounds offers Open Comments, so it is never hidden by state), ACME-9's not open, and
+// ACME-12's Rounds comes back open and stays, its place kept with it open. Its review emptied, Rounds
+// stays open on its empty pane, Open Comments on, the place kept open as the user left it, and it
 // shows again as the workspace is entered once its review has rounds again. A workspace entered the
 // first time, its place kept with Rounds open by a session before, keeps it open while its review is
 // read, not yet known to have nothing. o-home's W124 walk found
@@ -24,7 +25,8 @@
 
   // what shows of Rounds: its strip button offered, its pane shown in its slot
   const slot = () => (CB.dock && typeof CB.dock.slotOf === 'function' && CB.dock.slotOf('rounds')) || 'right';
-  const button = () => { const b = q('#rstrip [data-rtool="rounds"]'); return !!b && !b.classList.contains('hidden'); };
+  // offered: on; a workspace with no rounds keeps the button in its place, off (w127b)
+  const button = () => { const b = q('#rstrip [data-rtool="rounds"]'); return !!b && !b.classList.contains('hidden') && !b.disabled; };
   const open = () => CB.panes.active(slot()) === 'rounds';
   const look = () => ({ button: button(), open: open() });
   // kept is how ACME-12's place keeps its right slot (localStorage, rp.places)
@@ -43,21 +45,24 @@
     check('Rounds shows at ACME-12, its strip button offered', look(), { button: true, open: true });
 
     const away = enter(OTHER);
-    check('switched to ACME-9 (no review): at once, its strip offers no Rounds', away, { button: false, open: false, pidThen: 'on its way' });
+    check('switched to ACME-9 (no review): at once, its strip offers Rounds, not open (w127e)', away, { button: true, open: false, pidThen: 'on its way' });
     await settle('acme-9');
-    check('at ACME-9 loaded: no Rounds button, no Rounds', look(), { button: false, open: false });
+    check('at ACME-9 loaded: the Rounds button offered, Rounds not open', look(), { button: true, open: false });
 
     const back = enter(SPACE);
     check('back at ACME-12: at once, Rounds is open again and offered', back, { button: true, open: true, pidThen: 'on its way' });
     await settle('acme-12');
     check('at ACME-12 loaded: Rounds stays open, its place kept with it open', [look(), kept()], [{ button: true, open: true }, { tab: 'rounds', shown: true }]);
 
-    // ---- Rounds hidden of itself is no choice of the user's
+    // ---- its review emptied, Rounds stays: its empty pane offers Open Comments (w127e)
     const was = { comments: REVIEW.comments, rounds: REVIEW.rounds };
     REVIEW.comments = []; REVIEW.rounds = [];
     await CB.reviews.load(SPACE).catch(() => {});
-    await until(() => !open() && !button(), 5000, 'Rounds hides as the review empties');
-    check('its review emptied: Rounds hides of itself, and the place keeps it open, as the user left it', [look(), kept()], [{ button: false, open: false }, { tab: 'rounds', shown: true }]);
+    const empty = () => q('#rpRounds .pa-empty');
+    await until(() => !!empty(), 5000, 'Rounds shows its empty pane as the review empties');
+    check('its review emptied: Rounds stays open on its empty pane, Open Comments on, and the place keeps it open, as the user left it',
+      [look(), kept(), (empty().querySelector('.eh') || {}).textContent, [...empty().querySelectorAll('.tp-btns .tp-btn')].map(b => [b.textContent.trim(), b.disabled])],
+      [{ button: true, open: true }, { tab: 'rounds', shown: true }, 'No rounds yet', [['Open Comments', false]]]);
     Object.assign(REVIEW, was);
     await CB.reviews.load(SPACE).catch(() => {});
     await until(() => button(), 5000, 'the button is offered again');

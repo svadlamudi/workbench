@@ -103,7 +103,8 @@
       await until(() => posted('/api/tickets/pause').length === 1);
       check('Pause writes the hold', posted('/api/tickets/pause'), [{ key: 'ACME-12', on: true }]);
       await until(() => /pausing after this step/.test(text('#wshead .sc .cd')));
-      check('the chip says it pauses after this step', [chip().slice(0, 4), shown('#wshead [data-wh="pause"]')], [['work', 'work', 'Working', 'pausing after this step'], false]);
+      const pauseOff = () => { const b = $1('#wshead [data-wh="pause"]'); return b && [shown('#wshead [data-wh="pause"]'), b.disabled, b.title]; };
+      check('the chip says it pauses after this step; Pause stays in its place, off (w127b)', [chip().slice(0, 4), pauseOff()], [['work', 'work', 'Working', 'pausing after this step'], [true, true, 'Pausing: it stops before its next step']]);
 
       CREW.working = false;
       await CB.dash.refresh();
@@ -133,7 +134,7 @@
       check('the chip is red with ✕ and its action is neutral: red says what happened, orange is only ever an ask of yours', [chip(), !!$1('#wshead .sc .ci svg')], [['stop', 'fail', 'Signed out', 'during Implement · exit 1', 'Sign in & resume', 'q'], true]);
       check('its tooltip says why, which the chip does not show', /\(sign-in expired\)/.test(hoverChip().title), true);
       check('no orange on the screen of a stopped agent; the neutral segment is still a full button', [oranges(), text('#wshead [data-wh="primary"]'), $1('#wshead .cseg').offsetWidth >= 96, $1('#wshead .cseg').offsetHeight === $1('#wshead .sc').offsetHeight], [0, 'Sign in & resume', true, true]);
-      check('no Pause on a stopped agent', shown('#wshead [data-wh="pause"]'), false);
+      check('a stopped agent\'s Pause in its place, off: "Not running" (w127b)', pauseOff(), [true, true, 'Not running']);
       check('the inventory marks it stopped', CB.inventory.get(P.a14).state, 'fail');
       check('the feed of a stopped agent ends red with why', (CB.panes.show('agent'), await until(() => CB.agentFeed.lines().some(l => /session ended/.test(l))), CB.agentFeed.lines().slice(-1)), ['The agent\'s session ended (exit 1): sign-in expired']);
 
@@ -269,24 +270,26 @@
           check('MO-flows-1: an answered question\'s band closes by its height as a ghost no one can click; none is left in the feed', gone, [true, [120, 170], true]);
           for (const an of document.getAnimations()) an.finish();
           // b8deep r20: the feed head is drawn in place: the tabs stay the same buttons, the state word
-          // cross-fades, Stop goes and comes by its width
-          const head = $1('#rpAgent .af-head'), tabs0 = [...head.querySelectorAll('.af-tab')], word0 = head.querySelector('.af-state');
+          // cross-fades; w127c: Stop stays the same button in its place, "Not running" and disabled with
+          // no agent working, Stop again once one works
+          const head = $1('#rpAgent .af-head'), tabs0 = [...head.querySelectorAll('.af-tab')], word0 = head.querySelector('.af-state'), stop0 = head.querySelector('.af-stop');
           const headDrawn = test => new Promise(resolve => {
             const mo = new MutationObserver(() => { const v = test(); if (v) { mo.disconnect(); resolve(v); } });
             mo.observe(head, { childList: true, subtree: true, characterData: true, attributes: true });
             setTimeout(() => { mo.disconnect(); resolve(null); }, 8000);
           });
-          const stopped = headDrawn(() => { const g = head.querySelector('.af-stop.mo-ghost'); return g && [g.inert, durs(g), [...head.querySelectorAll('.af-tab')].every((b, i) => b === tabs0[i]), head.querySelector('.af-state') === word0, durs(word0)]; });
+          const stopOf = () => { const b = head.querySelector('.af-stop'); return [b === stop0, b.querySelector('.af-tab-l').textContent, b.disabled, b.title]; };
+          const stopped = headDrawn(() => { const b = head.querySelector('.af-stop'); return b && b.disabled && [stopOf(), [...head.querySelectorAll('.af-tab')].every((x, i) => x === tabs0[i]), head.querySelector('.af-state') === word0, durs(word0)]; });
           CREW.working = false;
           await CB.dash.refresh();
-          check('b8deep r20: the agent stopping: Stop leaves by its width as a ghost no one can click, the tabs stay the same buttons, the state word cross-fades in its place',
-            await stopped, [true, [120, 170], true, true, [100, 170]]);
+          check('b8deep r20, w127c: the agent stopping: Stop stays the same button in its place, "Not running", disabled, why its tooltip; the tabs stay the same buttons, the state word cross-fades in its place',
+            await stopped, [[true, 'Not running', true, "The agent isn't working: nothing to stop"], true, true, [100, 170]]);
           for (const an of document.getAnimations()) an.finish();
           await sleep(30);
-          const working = headDrawn(() => { const b = head.querySelector('.af-stop:not(.mo-ghost)'); return b && [durs(b), !head.querySelector('.af-stop.mo-ghost')]; });
+          const working = headDrawn(() => { const b = head.querySelector('.af-stop'); return b && !b.disabled && stopOf(); });
           CREW.working = true;
           await CB.dash.refresh();
-          check('b8deep r20: the agent working again: Stop comes in by its width (--motion-fast fade, --motion-size width)', await working, [[120, 170], true]);
+          check('b8deep r20, w127c: the agent working again: the same button reads Stop, enabled', await working, [true, 'Stop', false, 'Interrupts the agent at once (Esc Esc)']);
           for (const an of document.getAnimations()) an.finish();
         } finally { CB.motion.reduced(null); }
         CB.motion.reduced(true);

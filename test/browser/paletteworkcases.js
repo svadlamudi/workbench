@@ -139,7 +139,8 @@
     moveTo('j:PROJ-300');
     key('Tab');
     const hit = titles();
-    check('a hit\'s actions are the Board\'s for a row of Jira\'s, then the palette\'s', hit, ['Assign to me', 'Start…', 'Open in Jira', 'Copy ticket', 'Copy key', 'Ask the agent about PROJ-300…', 'Comment in Jira…', 'Transition in Jira']);
+    check('a hit\'s actions are the Board\'s for a row of Jira\'s, then the palette\'s', hit, ['Assign to me', 'Show', 'Start…', 'Open in Jira', 'Copy ticket', 'Copy key', 'Ask the agent about PROJ-300…', 'Comment in Jira…', 'Transition in Jira']);
+    check('dashutil.hitShowOff: Show stands off, greyed with why, for one the board has no card of (w127d2)', [titled('Show').classList.contains('off'), titled('Show').getAttribute('aria-disabled'), titled('Show').querySelector('.pal-s') && titled('Show').querySelector('.pal-s').textContent], [true, 'true', 'No card on the board yet']);
     check('Assign to me is marked as the write to Jira it is', titled('Assign to me').querySelector('.pal-mark').textContent, 'Jira');
     key('Escape');
     key('Escape');

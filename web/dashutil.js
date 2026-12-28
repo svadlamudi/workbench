@@ -2638,14 +2638,18 @@ Object.assign(dashutil, (() => {
   // one of your epics, its section (section), else Track on board for one the server says it takes
   // (trackable) that the ledger lacks, while a ticket tool records it; Start…, but for an epic of
   // yours, whose section holds its work; and Open in Jira for one with a link, Copy ticket beside it.
+  // The Show / Track slot stands: Show off where neither is offered (hitShowOff says why; w127d2).
   function hitActs(hit, shown, section = false) {
     const acts = hit.mine === false ? ['assign'] : [];
-    if (shown || section) acts.push('show');
-    else if (!hit.onBoard && hit.trackable === true && P.feature('ticketTool')) acts.push(TRACK);
+    if (!shown && !section && !hit.onBoard && hit.trackable === true && P.feature('ticketTool')) acts.push(TRACK);
+    else acts.push('show');
     if (!section) acts.push('start');
     if (isURL(hit.url)) acts.push('jira', 'copy');
     return acts;
   }
+
+  // hitShowOff is why the Show of an issue found is off ('' when it is on): the board has no card of it.
+  const hitShowOff = (hit, shown, section = false) => (shown || section ? '' : 'No card on the board yet');
 
   // assigneeLabel is the assignee of an issue found as its row says it, {text, tip, none}: you, their
   // name, or unassigned.
@@ -2680,7 +2684,7 @@ Object.assign(dashutil, (() => {
     return { ok: false, theirs: '', text: /^could not /.test(why) ? why.charAt(0).toUpperCase() + why.slice(1) : `Cannot assign ${key} to you: ${why}` };
   }
 
-  return { JIRA_SEARCH_MIN, HIT_ACTS, jiraQuery, searchOutcome, hitActs, assigneeLabel, jiraFound, takeOverWords, assignOutcome };
+  return { JIRA_SEARCH_MIN, HIT_ACTS, jiraQuery, searchOutcome, hitActs, hitShowOff, assigneeLabel, jiraFound, takeOverWords, assignOutcome };
 })());
 
 // Moving a ticket's card (POST /api/tickets/status): moved to the merged lane, a Jira ticket's issue

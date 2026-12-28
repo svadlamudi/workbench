@@ -111,7 +111,9 @@ window.BLOCKED = {}; // by key: the "blocked by:" lines its dry run ends with
 const PLAN = key => `${key} clean would:\n  web: remove /ws/${key}/web (wtg delete)\n  web: keep branch me/${key} (PR OPEN)\n  space: remove /ws/${key}/ticket-docs: 2 docs`;
 const setStatus = (key, status) => { const t = DASHBOARD.tickets.find(x => x.key === key); t.status = t.column = status; };
 // POST /api/workspaces/cleanup answers by WSCLEAN, the workspaces of the spaces dir that are no
-// ticket's: nt-tidy with nothing unsaved and a terminal, nt-dirty with a worktree that would lose work.
+// ticket's: nt-tidy with nothing unsaved and a terminal, nt-dirty with a worktree that would lose work;
+// WSREFUSE, by path, [status, body] for a folder it is not for (a ticket's, an ask space) or a failure.
+window.WSREFUSE = {};
 window.WSCLEAN = {
   '/Users/me/code/spaces/nt-tidy': { trees: [{ name: 'web', branch: 'nt-tidy', dirty: 0, unpushed: 0 }], sessions: ['nt-tidy-claude'] },
   '/Users/me/code/spaces/nt-dirty': { trees: [{ name: 'web', branch: 'nt-dirty', dirty: 2, unpushed: 1 }, { name: 'api', branch: 'nt-dirty', dirty: 0, unpushed: 0 }], sessions: [] },
@@ -135,7 +137,8 @@ window.fetch = async (url, opts = {}) => {
         ...(body.key === 'SBX-53' ? [{ cmd: 'tix lock revoke SBX-53 --to none', exitCode: 1, output: 'tix: the queue is busy' }] : [])] });
   }
   if (path === 'workspaces/cleanup') {
-    const w = WSCLEAN[body.path];
+    const w = WSCLEAN[body.path], no = WSREFUSE[body.path];
+    if (no) return json(no[1], no[0]);
     if (!w) return json({ error: body.path + ' is no workspace of the spaces folder' }, 400);
     const lost = w.trees.some(t => t.dirty || t.unpushed);
     const line = { path: body.path, ok: !lost || !!body.force, sessions: w.sessions, killed: [], trees: w.trees, others: [], belongings: [] };

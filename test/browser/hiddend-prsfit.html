@@ -1,0 +1,29 @@
+<!doctype html>
+<html lang="en"><head><meta charset="utf-8"><title>Workbench: the Merge tab's head in the right slot of a narrow window, in a browser</title>
+<!-- w127i: the Merge tab's five buttons in the PRs pane in its right slot (run.mjs runs it in headless
+     Chrome, then in a 412 and a 380 wide frame: narrow.js), the geometry the W127 walk found "Not
+     running" past the window in: web/index.html as the app ships it, on roundsstub.js's server with
+     prsbackstub.js's routes (two PRs found, then approved and green, nothing merged yet).
+     hiddendprsfitcases.js writes its findings as JSON into #out. -->
+<base href="../../web/">
+<script src="../test/browser/roundsstub.js"></script>
+<script src="../test/browser/prsbackstub.js"></script>
+<script src="../test/browser/notifyfake.js"></script>
+<script src="../test/browser/activityfake.js"></script>
+<script>
+// INDEX is web/index.html as the app ships it, its web fonts left out: the page reaches no network.
+window.INDEX = (() => {
+  const x = new XMLHttpRequest();
+  x.open('GET', 'index.html', false);
+  x.send();
+  return x.responseText.replace(/<link[^>]*fonts\.(googleapis|gstatic)\.com[^>]*>\n?/g, '');
+})();
+const part = tag => INDEX.slice(INDEX.indexOf(`<${tag}>`) + tag.length + 2, INDEX.indexOf(`</${tag}>`));
+document.write(part('head'));
+</script>
+</head><body>
+<script>document.write(part('body'));</script>
+<pre id="out">pending</pre>
+<script src="../test/browser/narrow.js"></script>
+<script src="../test/browser/hiddendprsfitcases.js"></script>
+</body></html>

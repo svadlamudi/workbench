@@ -31,17 +31,19 @@ const overviewutil = (() => {
   const chipId = id => (MAP_CHIPS.some(x => x.id === id) ? id : CHIP_ALIASES[id] || 'all');
 
   // treeChips is the Tree's one filter row, the Map's chips (MAP_CHIPS, a chip a bucket, so they add
-  // up to the workspaces listed): a chip per bucket that has workspaces (the one picked stays, even
-  // at none), then Reviews while there are review spaces. No chip on shows every workspace, so there
-  // is no All chip and no second count of them. counts: {you, agents, …}, by chip id.
+  // up to the workspaces listed): a chip per bucket, then Reviews. A chip with none stands at 0, off
+  // (off: why), but the one picked (w127d2). No chip on shows every workspace, so there is no All chip
+  // and no second count of them. counts: {you, agents, …}, by chip id.
   const REVIEWS_CHIP = 'reviews';
   // loose: the asks of no workspace, which You counts too, as Home's You does (homeutil.outsideOf).
   function treeChips(counts, chip, { reviews = 0, scope = 'all', withReviews = true, loose = 0 } = {}) {
     const at = chipId(chip), n = { ...(counts || {}) }, more = Math.max(0, +loose || 0);
     if (more) n.you = (+n.you || 0) + more;
     const tipOf = f => (f.id === 'you' && more ? `${f.tip}; ${more} of them ${more === 1 ? 'an ask' : 'asks'} of no workspace, in ⌘J` : f.tip);
-    const out = MAP_CHIPS.filter(f => n[f.id] > 0 || f.id === at).map(f => ({ id: f.id, name: f.name, tip: tipOf(f), n: +n[f.id] || 0, on: f.id === at }));
-    if (withReviews && (reviews > 0 || scope === 'reviews')) out.push({ id: REVIEWS_CHIP, name: 'Reviews', tip: 'Only the review spaces, by their PRs\' author', n: +reviews || 0, on: scope === 'reviews' });
+    const offOf = f => (n[f.id] > 0 || f.id === at ? '' : f.id === 'you' ? 'No workspace waits on you right now' : `No workspace is ${f.name.toLowerCase()} right now`);
+    const out = counts ? MAP_CHIPS.map(f => ({ id: f.id, name: f.name, tip: offOf(f) || tipOf(f), n: +n[f.id] || 0, on: f.id === at, off: offOf(f) })) : [];
+    const noReviews = reviews > 0 || scope === 'reviews' ? '' : 'No review spaces';
+    if (withReviews && counts) out.push({ id: REVIEWS_CHIP, name: 'Reviews', tip: noReviews || 'Only the review spaces, by their PRs\' author', n: +reviews || 0, on: scope === 'reviews', off: noReviews });
     return out;
   }
 
@@ -65,8 +67,8 @@ const overviewutil = (() => {
   // keeps it
   const mapChipOf = b => (MAP_CHIPS.find(c => c.bucket === b) || MAP_CHIPS.find(c => c.id === 'idle')).id;
   const keepsMap = (chip, b) => chipId(chip) === 'all' || (!!b && mapChipOf(b) === chipId(chip));
-  // mapChips are the chips over the workspaces' places, each {id, name, tip, n, on}: a chip for
-  // each place that has workspaces, as the Tree's row, the one on staying at none too
+  // mapChips are the chips over the workspaces' places, each {id, name, tip, n, on, off}: a chip for
+  // each place, as the Tree's row, the ones with none off but the one on
   const chipCounts = places => { const n = {}; for (const p of list(places)) { const id = mapChipOf(p); n[id] = (n[id] || 0) + 1; } return n; };
   const mapChips = (places, on) => treeChips(chipCounts(places), on, { withReviews: false });
 

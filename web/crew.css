@@ -30,6 +30,8 @@
 #rpAgent .af-tab:disabled { opacity: .45; cursor: default; }
 #rpAgent .af-tools { margin-left: auto; display: inline-flex; align-items: center; gap: 4px; }
 #rpAgent .af-stop { height: var(--h-row, 22px); padding: 0 8px; gap: 4px; font-size: var(--fs-xs, 11.5px); color: var(--fail); }
+/* no agent working: Stop stays in its place, "Not running", disabled (w127c) */
+#rpAgent .af-stop:disabled { color: var(--text-disabled); background: none; cursor: default; }
 #rpAgent .af-feed { flex: 1 1 auto; overflow: auto; padding: 8px 12px; font-family: var(--mono, ui-monospace, monospace); font-size: var(--fs-sm, 12px); line-height: 1.5; }
 #rpAgent .af-feed.hidden { display: none; }
 #rpAgent.af-mode-feed > .ag-msgs, #rpAgent.af-mode-feed > .ag-compose { display: none; }
@@ -141,6 +143,8 @@
 #wshead .wh-right > .sc.sc-tight { margin-right: 8px; }
 #wshead .sc.sc-tight .cseg { padding: 0 8px; }
 #wshead .wh-right.wh-fold > :is([data-wh="pause"], [data-wh="agent"]) { display: none; }
+/* the off tools give way before the chip's description is cut (wsheader.js fitChip, w127m); a busy one keeps its box */
+#wshead .wh-right.wh-offfit > .wh-ib:disabled:not(.is-busy, [aria-busy="true"]) { display: none; }
 #wsheadLine1.wh-noname > :is(.wh-key, .wh-title) { display: none; }
 /* a segment on its action's icon (fitChip, step 7: no room for even its short form) needs no more than the icon */
 #wshead .sc .cseg[data-icon] { min-width: 0; padding: 0 8px; }

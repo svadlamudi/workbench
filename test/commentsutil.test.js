@@ -139,7 +139,9 @@ test('the row\'s ⋯ and its keys are one list: a key acts only where the menu h
   const m = u.tabsModel(TABBED, {}), g = TABBED.comments[6], c = TABBED.comments[2];
   assert.deepStrictEqual(u.rowMenu(g, m.life(g)).map(x => (x === '-' ? x : [x.id, x.label, x.key])),
     [['show', 'Show in editor', 'O'], ['edit', 'Edit', 'E'], ['out', 'Leave out', 'Space'], '-', ['copy', 'Copy link', ''], ['discard', 'Discard', '⌫']]);
-  assert.deepStrictEqual(u.rowMenu(c, m.life(c)).map(x => (x === '-' ? x : x.id)), ['show', 'reply', 'resolve', '-', 'copy']);
+  // w127e: a sent comment's Leave out and Discard keep their place, off, why their second line; their keys do nothing
+  assert.deepStrictEqual(u.rowMenu(c, m.life(c)).map(x => (x === '-' ? x : x.why ? [x.id, x.why] : x.id)),
+    ['show', 'reply', 'resolve', ['out', 'Sent with round 1: only a draft is left out'], '-', 'copy', ['discard', 'Sent with round 1: Resolve it instead']]);
   assert.deepStrictEqual(['e', 'x', ' ', 'r', 'o', 'Backspace', 'm'].map(k => [u.keyAct(k, g, m.life(g)), u.keyAct(k, c, m.life(c))]),
     [['edit', ''], ['', 'resolve'], ['out', ''], ['', 'reply'], ['show', 'show'], ['discard', ''], ['', '']], 'R is Reply: no key refreshes');
 });
@@ -154,30 +156,36 @@ test('one name per action on a row\'s buttons and in its menu; no button shows i
     }
   }
   const ids = id => { const c = TABBED.comments.find(x => x.id === id); return u.rowActs(c, m.life(c)).map(a => a.label); };
-  assert.deepStrictEqual([ids('a'), ids('c'), ids('d'), ids('g')], [['Reopen', 'Reply'], ['Resolve'], ['Reply', 'Resolve'], ['Edit', 'Leave out', 'Discard']]);
+  assert.deepStrictEqual([ids('a'), ids('c'), ids('d'), ids('g')], [['Reopen', 'Reply', 'Leave out', 'Discard'], ['Resolve', 'Leave out', 'Discard'], ['Reply', 'Resolve', 'Leave out', 'Discard'], ['Edit', 'Leave out', 'Discard']]);
   // every action a row's menu has that is not the click itself is on the row too (A2-15)
   const done = TABBED.comments.find(x => x.id === 'a'), acts = new Set(u.rowActs(done, m.life(done)).map(a => a.id));
   assert.deepStrictEqual(u.rowMenu(done, m.life(done)).filter(x => x !== '-' && !['show', 'copy', 'link'].includes(x.id) && !acts.has(x.id)).map(x => x.id), []);
   const skipped = { id: 's', status: 'submitted', round: 1, resolution: { did: 'no', declined: true } }, life = u.lifeOf(skipped);
-  assert.deepStrictEqual([u.rowActs(skipped, life).map(a => a.label), u.rowMenu(skipped, life).filter(x => x !== '-').map(x => x.label)], [['Accept', 'Ask again'], ['Show in editor', 'Ask again', 'Accept', 'Copy link']]);
+  assert.deepStrictEqual([u.rowActs(skipped, life).map(a => a.label), u.rowMenu(skipped, life).filter(x => x !== '-').map(x => x.label)], [['Accept', 'Ask again', 'Leave out', 'Discard'], ['Show in editor', 'Ask again', 'Accept', 'Leave out', 'Copy link', 'Discard']]);
   assert.strictEqual(u.labelOf('out', { status: 'draft', out: true }, { tab: 'drafts' }), 'Put back in');
 });
 
 test('the menu is the row\'s buttons, Show in editor and Copy link (A2-15)', () => {
   const ids = xs => xs.filter(x => x !== '-').map(x => x.id);
+  // w127e: what a row's state rules out keeps its place on the row and in the menu, off (offs, the ids
+  // with a why), never hidden: an outdated draft's Leave out, a sent comment's Leave out and Discard,
+  // and Reopen of one posted to GitHub
+  const SENT = ['out', 'discard'];
   const cases = [
-    ['draft', { status: 'draft' }, ['show', 'edit', 'out', 'copy', 'discard'], ['edit', 'out', 'discard']],
-    ['outdated draft', { status: 'outdated' }, ['show', 'move', 'edit', 'copy', 'discard'], ['move', 'edit', 'discard']],
-    ['open', { status: 'submitted', round: 1 }, ['show', 'reply', 'resolve', 'copy'], ['reply', 'resolve']],
-    ['answered', { status: 'submitted', round: 1, resolution: { did: 'Moved it' } }, ['show', 'reply', 'resolve', 'copy'], ['resolve']],
-    ['outdated (sent)', { status: 'outdated', round: 1 }, ['show', 'reply', 'resolve', 'copy'], ['resolve', 'reply']],
-    ['skipped', { status: 'submitted', round: 1, resolution: { did: 'no', declined: true } }, ['show', 'reply', 'resolve', 'copy'], ['resolve', 'reply']],
-    ['resolved', { status: 'resolved', round: 1 }, ['show', 'reply', 'reopen', 'copy'], ['reopen', 'reply']],
-    ['resolved on GitHub', { status: 'resolved', github: 'r1' }, ['show', 'reply', 'copy'], ['reply']],
+    ['draft', { status: 'draft' }, ['show', 'edit', 'out', 'copy', 'discard'], ['edit', 'out', 'discard'], []],
+    ['outdated draft', { status: 'outdated' }, ['show', 'move', 'edit', 'out', 'copy', 'discard'], ['move', 'edit', 'out', 'discard'], ['out']],
+    ['open', { status: 'submitted', round: 1 }, ['show', 'reply', 'resolve', 'out', 'copy', 'discard'], ['reply', 'resolve', ...SENT], SENT],
+    ['answered', { status: 'submitted', round: 1, resolution: { did: 'Moved it' } }, ['show', 'reply', 'resolve', 'out', 'copy', 'discard'], ['resolve', ...SENT], SENT],
+    ['outdated (sent)', { status: 'outdated', round: 1 }, ['show', 'reply', 'resolve', 'out', 'copy', 'discard'], ['resolve', 'reply', ...SENT], SENT],
+    ['skipped', { status: 'submitted', round: 1, resolution: { did: 'no', declined: true } }, ['show', 'reply', 'resolve', 'out', 'copy', 'discard'], ['resolve', 'reply', ...SENT], SENT],
+    ['resolved', { status: 'resolved', round: 1 }, ['show', 'reply', 'reopen', 'out', 'copy', 'discard'], ['reopen', 'reply', ...SENT], SENT],
+    ['resolved on GitHub', { status: 'resolved', github: 'r1' }, ['show', 'reply', 'reopen', 'out', 'copy', 'discard'], ['reopen', 'reply', ...SENT], ['reopen', ...SENT]],
   ];
-  for (const [name, c, menu, acts] of cases) {
+  for (const [name, c, menu, acts, offs] of cases) {
     const life = u.lifeOf({ id: 'x', ...c });
     assert.deepStrictEqual([ids(u.rowMenu(c, life)), u.rowActs(c, life).map(a => a.id)], [menu, acts], name);
+    assert.deepStrictEqual([u.rowActs(c, life).filter(a => a.why).map(a => a.id), ids(u.rowMenu(c, life).filter(x => x.why))], [offs, offs], `${name}: off, saying why`);
+    assert.deepStrictEqual(offs.map(id => u.keyAct({ out: ' ', discard: 'Backspace', reopen: '' }[id], c, life)), offs.map(() => ''), `${name}: the key of an action off does nothing`);
     const plus = name === 'answered' ? ['reply'] : [];
     assert.deepStrictEqual(new Set(ids(u.rowMenu(c, life)).filter(id => !['show', 'copy'].includes(id))), new Set([...acts, ...plus]), name);
   }

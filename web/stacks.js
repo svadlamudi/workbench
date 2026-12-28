@@ -92,6 +92,11 @@
   // there are any (breakup.js whyNot, A2-L38)
   const prsOf = w => { const it = w && CB.inventory ? CB.inventory.get(w.parent) : null, d = CB.dash && typeof CB.dash.data === 'function' ? CB.dash.data() : null, t = it && d ? list(d.tickets).find(x => x.key === it.key) : null; return list(t && t.repos).map(r => r && r.pr).filter(Boolean); };
   const canBreakUp = w => !!w && !!CB.breakup && typeof CB.breakup.takes === 'function' && !!CB.breakup.takes(w.parent);
+  // breakUpWhy is why Break up changes is off for w's space ('' when it takes it), null with no Break
+  // Up loaded (no button at all). Off, the button stands with its reason (w127d).
+  const breakUpWhy = w => (!w || !CB.breakup ? null : typeof CB.breakup.whyAt === 'function' ? CB.breakup.whyAt(w.parent) || '' : canBreakUp(w) ? '' : null);
+  const breakUpBtn = w => { const why = breakUpWhy(w); return why == null ? '' : P.btn('Break up changes…', { act: 'breakup', disabled: !!why, tip: why }); };
+  const HERE_TIP = 'Already shown';
 
   // sameGroups says whether the projects list the groups the stack read last named: when they do not
   // (a group discovered or dropped since), that read no longer decides whether the tab is offered.
@@ -351,9 +356,10 @@
     });
   }
 
-  // emptyHTML teaches how a stack comes: Break up changes, offered where it takes the workspace.
+  // emptyHTML teaches how a stack comes: Break up changes, off with why where it does not take the
+  // workspace.
   function emptyHTML(w) {
-    const can = canBreakUp(w), prs = prsOf(w);
+    const prs = prsOf(w);
     // a change that already has PRs is one piece for good: say so, teach nothing that cannot be done
     if (prs.length) {
       const merged = prs.every(p => p.merged || /^merged$/i.test(String(p.state || '')));
@@ -366,7 +372,7 @@
       { icon: 'commit', text: 'Break up changes splits this ticket into groups' },
       { icon: 'arrow', text: 'Each group gets its own branch and PR' },
       { icon: 'down', text: 'Groups stack: a PR builds on the one below' },
-    ], action: can ? P.btn('Break up changes…', { act: 'breakup' }) : '', foot: 'Worth it when a change is too big to review in one sitting.' })}</div>`;
+    ], action: breakUpBtn(w), foot: 'Worth it when a change is too big to review in one sitting.' })}</div>`;
   }
 
   function stackHTML(w, st, data, failed) {
@@ -409,11 +415,14 @@
     return lines.length ? P.sectionHead('Checks', lines.length) + lines.join('') : '';
   }
 
+  // showBtn is Show, which reads "Here" on what the workspace shows already (w127d).
+  const showBtn = on => (on ? P.btn('Here', { act: 'switch', disabled: true, tip: HERE_TIP }) : P.btn('Show', { act: 'switch', key: '↵' }));
+
   // spaceRowHTML is the ticket's own space, first on the rail.
   function spaceRowHTML(w, data, open) {
     const on = !w.group, base = (list(data.groups).flatMap(g => list(g.prs)).find(p => p && p.base && !list(data.groups).some(g => g.branch === p.base)) || {}).base || 'main';
     const detail = P.kv('Folder', h(tilde(data.parent)), { mono: true, clip: 'path' })
-      + `<div class="tp-btns">${on ? '' : P.btn('Show', { act: 'switch', key: '↵' })}${canBreakUp(w) ? P.btn('Break up changes…', { act: 'breakup' }) : ''}</div>`;
+      + `<div class="tp-btns">${showBtn(on)}${breakUpBtn(w)}</div>`;
     return P.row({ id: SPACE_ROW, st: 'none', glyph: `<i class="pa-g sk-home" data-st="none">${ICON.home}</i>`, text: 'The ticket\'s space', ev: `<span class="sk-mono">${h(on ? `here · ${base}` : base)}</span>`,
       open, detail, cls: `sk-row${on ? ' sk-here' : ''}`, tip: tilde(data.parent) });
   }
@@ -449,9 +458,19 @@
       + prs.map((p, i) => P.kv(i ? '' : 'PR', h(p.text), { action: `<a class="pa-ib" href="${h(p.url)}" target="_blank" rel="noopener noreferrer" title="Open on GitHub" aria-label="Open on GitHub">${P.ic('ext', 12)}</a>` })).join('')
       + (size.known ? P.kv('Size', P.diff(size.added, size.removed, { width: 46 })) : '')
       + checkHTML(w, data, g)
-      + (redo ? `<div class="tp-btns sk-check-btns">${failing ? P.btn('Move a change…', { act: 'check-move', disabled: true, tip: 'Coming soon: opens Break up changes on the plan these groups were made from, to move a change and replace them' }) : ''}`
-        + `${out ? P.btn('Open output', { act: 'check-out', tip: `The command, its exit and its whole output, of ${out.repo}` }) : ''}${P.btn('Re-run', { act: 'check-rerun', tip: 'Check that this group builds again' })}${on ? '' : P.btn('Show', { act: 'switch', key: '↵' })}</div>` : '')
-      + `<div class="tp-btns">${on || redo ? '' : P.btn('Show', { act: 'switch', key: '↵' })}${prs.length ? P.btn('Open PRs', { act: 'prs' }) : ''}${P.btn('Split off…', { act: 'split' })}</div>`;
+      + (c ? checkBtns(c, failing, redo, out) : '')
+      + `<div class="tp-btns">${showBtn(on)}${P.btn('Open PRs', { act: 'prs', disabled: !prs.length, tip: prs.length ? '' : 'No PRs for this group yet' })}${P.btn('Split off…', { act: 'split' })}</div>`;
+  }
+
+  // checkBtns are a checked group's: Move a change (coming), Open output and Re-run, each standing,
+  // off with why where it does not apply; Re-run reads "Checking…" or "Builds" (w127d).
+  function checkBtns(c, failing, redo, out) {
+    const moveWhy = failing ? 'Coming soon: opens Break up changes on the plan these groups were made from, to move a change and replace them'
+      : c.live ? 'Checking now' : c.stale ? 'Checked before the last commit: re-run it first' : c.state === 'pass' ? 'The group builds' : 'Only a group that does not build has a change to move';
+    const rerun = redo ? P.btn('Re-run', { act: 'check-rerun', tip: 'Check that this group builds again' })
+      : P.btn(c.live ? 'Checking…' : 'Builds', { act: 'check-rerun', disabled: true, tip: c.live ? 'Checking now' : 'It builds' });
+    return `<div class="tp-btns sk-check-btns">${P.btn('Move a change…', { act: 'check-move', disabled: true, tip: moveWhy })}`
+      + `${P.btn('Open output', { act: 'check-out', disabled: !out, tip: out ? `The command, its exit and its whole output, of ${out.repo}` : 'No check output yet' })}${rerun}</div>`;
   }
 
   // ---- the build check (stackcheck.go): after Create, Workbench checks that each new group builds,
@@ -510,7 +529,7 @@
       + `<button type="button" class="bk-prog-toggle" data-pa="check-fold" aria-expanded="${open}" aria-controls="skCheckBody" title="${open ? 'Hide' : 'Show'} each group's check">`
       + `<span class="bk-prog-icon" aria-hidden="true">${icon}</span><span class="bk-prog-now" aria-live="polite">${h(line)}</span>`
       + `<span class="bk-prog-time">${live ? wtutil.elapsed(Date.now() - run.t0) : ''}</span><span class="bk-prog-chev" aria-hidden="true">${ICON.down}</span></button>`
-      + `${live ? '<button type="button" class="bk-prog-stop" data-pa="check-stop" title="Stop the check: the results so far stay">Stop</button>' : ''}</div>`
+      + `${live ? '<button type="button" class="bk-prog-stop" data-pa="check-stop" title="Stop the check: the results so far stay">Stop</button>' : '<button type="button" class="bk-prog-stop" data-pa="check-stop" disabled title="No build check running">Not running</button>'}</div>`
       + `<div class="bk-prog-body" id="skCheckBody"${open ? '' : ' hidden'}><ol class="bk-prog-steps">${steps}</ol></div></div>`;
   }
 
@@ -674,11 +693,12 @@
   function rowMenu(el) {
     const w = here(), id = el.dataset.id, g = id === SPACE_ROW ? null : groupOf(id);
     if (!w || (id !== SPACE_ROW && !g)) return [];
-    const item = (label, name, title = '') => ({ html: `<span class="mcheck"></span><span>${h(label)}</span>`, title, action: () => act(name, id) });
-    const on = w.group === groupId(id);
-    if (!g) return [...(on ? [] : [item('Show', 'switch', 'Show the ticket\'s own space')]), ...(canBreakUp(w) ? [item('Break up changes…', 'breakup')] : [])];
-    return [...(on ? [] : [item('Show', 'switch', 'Show this group in the workspace')]), ...(list(g.prs).length ? [item('Open PRs', 'prs', 'Show this group and its PRs tab')] : []),
-      ...(g.branch ? [item('Copy branch', 'copy', g.branch)] : []), ...(checkFor(w, g) ? [item('Check it builds again', 'check-rerun', 'Run the build check of this group again')] : []),
+    // the rows stand whatever the state: off, with why as their second line (w127d)
+    const item = (label, name, title = '', off = '') => ({ html: `<span class="mcheck"></span><span>${h(label)}</span>`, title, ...(off ? { desc: off, disabled: true, action() {} } : { action: () => act(name, id) }) });
+    const on = w.group === groupId(id), why = breakUpWhy(w);
+    if (!g) return [item('Show', 'switch', 'Show the ticket\'s own space', on ? HERE_TIP : ''), ...(why == null ? [] : [item('Break up changes…', 'breakup', '', why)])];
+    return [item('Show', 'switch', 'Show this group in the workspace', on ? HERE_TIP : ''), item('Open PRs', 'prs', 'Show this group and its PRs tab', list(g.prs).length ? '' : 'No PRs for this group yet'),
+      item('Copy branch', 'copy', g.branch || '', g.branch ? '' : 'Its repos are on different branches'), item('Check it builds again', 'check-rerun', 'Run the build check of this group again', checkFor(w, g) ? '' : 'It has no build check'),
       'sep', item('Split off…', 'split', 'Move this group into a workspace and ticket of its own')];
   }
 

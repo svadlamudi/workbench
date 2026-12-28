@@ -110,7 +110,7 @@
         const rp = $1('#rpanel'), app = $1('#app');
         const state = () => ({ active: CB.panes.active('right'), visible: CB.panes.visible('right'), drawn: rp.checkVisibility(), foldRight: app.classList.contains('fold-right'), foldLeft: app.classList.contains('fold-left'),
           body: (() => { const b = rp.querySelector(`:scope > [data-rp-pane="${CB.panes.active('right')}"]`); return !!b && b.checkVisibility(); })() });
-        const strip = () => [...document.querySelectorAll('#rstrip [data-rtool]')].filter(b => !b.classList.contains('hidden')).map(b => b.dataset.rtool);
+        const strip = () => [...document.querySelectorAll('#rstrip [data-rtool]')].filter(b => !b.classList.contains('hidden') && !b.disabled).map(b => b.dataset.rtool);
         const foldRight = async first => {
           CB.panes.show(first, 'api'); await settle();
           CB.panes.show('project', 'api'); await settle();
@@ -147,7 +147,7 @@
       // (the right folded) came back with the right kept, the sidebar folded
       if (window.NARROW) await part(async () => {
         const app = $1('#app'), side = $1('#sidebar'), rp = $1('#rpanel');
-        const tools = () => [...document.querySelectorAll('#rstrip [data-rtool]')].filter(b => !b.classList.contains('hidden')).map(b => b.dataset.rtool);
+        const tools = () => [...document.querySelectorAll('#rstrip [data-rtool]')].filter(b => !b.classList.contains('hidden') && !b.disabled).map(b => b.dataset.rtool);
         const a = tools()[0];
         const left = () => ({ view: CB.views.current(), drawn: side.checkVisibility(), foldLeft: app.classList.contains('fold-left'), foldRight: app.classList.contains('fold-right'), body: !!$1('#viewChanges') && $1('#viewChanges').checkVisibility() });
         const key = (code, mods = {}) => document.body.dispatchEvent(new KeyboardEvent('keydown', { code, key: code.replace(/^Digit/, ''), bubbles: true, cancelable: true, ...mods }));

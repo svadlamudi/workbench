@@ -197,7 +197,9 @@
       check('O shows the draft in the review diff at its lines', lineAt('api/backoff.go'), 20);
       await until(() => !!q('.cb-cm[data-id="b"] .cb-cm-draftrow'));
       check('its card says it goes with the round, its severity, its triage and which draft of how many', qa('.cb-cm[data-id="b"] .cb-cm-drafthead > span').map(words), ['In the round', 'question', 'your decision', 'draft 1 of 5']);
-      check('its card has a tick for in or left out, and Ask the agent', [q('.cb-cm[data-id="b"] .cb-cm-tick').getAttribute('aria-checked'), qa('.cb-cm[data-id="b"] .cb-cm-draftacts .cb-cm-btn').map(words)], ['true', ['Ask the agent']]);
+      // w127e: an agent's draft you did not edit keeps Use agent's words in its place, off, saying why
+      check('its card has a tick for in or left out, Use agent\'s words off and Ask the agent', [q('.cb-cm[data-id="b"] .cb-cm-tick').getAttribute('aria-checked'), qa('.cb-cm[data-id="b"] .cb-cm-draftacts .cb-cm-btn').map(b => [words(b), b.disabled, b.disabled ? b.title : ''])],
+        ['true', [['Use agent\'s words', true, 'You have not changed the agent\'s words'], ['Ask the agent', false, '']]]);
       const cardBox = q('.cb-cm[data-id="b"]').getBoundingClientRect(), actBox = q('.cb-cm[data-id="b"] .cb-cm-draftacts').getBoundingClientRect();
       check('in a narrow diff the card takes the gutter\'s width too and its buttons stay inside it', [cardBox.width >= 160 && cardBox.right <= q('.cb-review').getBoundingClientRect().right, actBox.right <= cardBox.right + 1, q('.cb-review').dataset.layout, q('.cb-rv-thread').style.left], [true, true, 'unified', '8px']);
       await until(() => picked() === 'b');
@@ -279,8 +281,9 @@
       check('a comment the agent answered and left open says answered (its move is yours); the round\'s state is on its line once, on no row', [row('s1').querySelector('.pa-g').dataset.st, words(row('s1').querySelector('.tp-ev')), words(row('q1').querySelector('.tp-ev'))], ['you', 'answered', '']);
       row('s1').querySelector('.tp-cr').click();
       await until(() => !!row('s1').querySelector('.tp-crx'));
-      check('open, it shows the agent\'s answer, the reply box and its actions', [words(row('s1').querySelector('.cm-out')), words(row('s1').querySelector('.pa-rbox')), [...row('s1').querySelectorAll('.tp-crx .tp-btn')].map(words)],
-        ['It is per account so one account cannot use it all. Keep it?', 'Reply…R', ['ResolveX']]);
+      // w127e: what a sent comment cannot do keeps its place, off: Leave out, Discard and Ask the agent
+      check('open, it shows the agent\'s answer, the reply box and its actions, those a sent comment cannot do off', [words(row('s1').querySelector('.cm-out')), words(row('s1').querySelector('.pa-rbox')), [...row('s1').querySelectorAll('.tp-crx .tp-btn')].map(b => [words(b), b.disabled])],
+        ['It is per account so one account cannot use it all. Keep it?', 'Reply…R', [['ResolveX', false], ['Leave outSpace', true], ['Discard⌫', true], ['Ask the agent', true]]]);
       key('r');
       await until(() => !!row('s1').querySelector('[data-pa="reply-field"]'));
       let field = row('s1').querySelector('[data-pa="reply-field"]');
@@ -560,7 +563,8 @@
       row('rs1').querySelector('.tp-cr').click();
       await until(() => !!row('rs1').querySelector('.tp-crx'), 3000);
       CB.reviews.open = openHeld;
-      check('a resolved row offers what its menu does: Reopen and Reply (A2-15)', [...row('rs1').querySelectorAll('.tp-crx .tp-btns .tp-btn')].map(b => words(b).replace(/\s*[A-Z⌫↵⌘]$/, '')), ['Reopen', 'Reply']);
+      check('a resolved row offers what its menu does: Reopen and Reply, Leave out, Discard and Ask the agent off (A2-15, w127e)', [...row('rs1').querySelectorAll('.tp-crx .tp-btns .tp-btn')].map(b => [words(b).replace(/\s*(Space|[A-Z⌫↵⌘])$/, ''), b.disabled]),
+        [['Reopen', false], ['Reply', false], ['Leave out', true], ['Discard', true], ['Ask the agent', true]]);
 
       // TA1: a tag line with its own punctuation is a chip, the row leads with the sentence; the place
       // column is as wide as the list's longest place, the line number never cut

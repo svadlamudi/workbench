@@ -183,6 +183,8 @@ code .ag-ref { color: var(--link); }
 .ag-pick:hover { background: var(--hover); color: var(--text); }
 .ag-pick.fixed { cursor: default; }
 .ag-pick.fixed:hover { background: none; color: var(--text-dim); }
+/* a control with nothing to act on yet (a workspace that is no project yet) stays, disabled (w127c) */
+:is(.ag-pick, .ag-conv, .ag-new):disabled { color: var(--text-disabled); background: none; cursor: default; }
 .ag-pick svg { flex: none; }
 .ag-effort { color: var(--text-dimmer); }
 .ag-access { color: var(--text-dimmer); }
@@ -260,6 +262,9 @@ code .ag-ref { color: var(--link); }
   .ag-user { padding: 5px 6px; }
   .ag-empty { padding: 12px 2px; }
 }
+/* w127l: docked short and focused in a pane too narrow for the pickers' row (each a line), they give
+   way (agent.js fitFoot): the text, Attach and Send stay in the pane, Send never past its foot */
+.ag-short .ag-box.ag-tight:focus-within .ag-box-foot > :is(.ag-pick, .ag-hint) { display: none; }
 /* w126c: under 100px Send over the composer's line leaves its text less than the box's middle (at 68px
    a click there pressed Send): docked short, Send goes to its own line under the text, as focused */
 @container agpane (width < 100px) {

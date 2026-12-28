@@ -85,6 +85,8 @@
 .pp .pa-bar > .pp-from { flex: 0 1 auto; min-width: 0; overflow: hidden; text-overflow: ellipsis; }
 /* where it was read from goes once the bar has no room to say it (a sliver of it says nothing) */
 @container pane (max-width: 480px) { .pp-from { display: none; } }
+/* narrow, "All read" gives its room to Send: what is read is the Open chip's count (w127d) */
+@container pane (max-width: 480px) { .pp .pa-bar > .pp-readall:disabled { display: none; } }
 
 /* wide (maximized, docked bottom): the rows, the picked PR's facts, its threads. The rows take what
    their titles need (up to 760px); with no open threads there is no threads column: the rows have
@@ -172,7 +174,9 @@
 .pp-shared > span { min-width: 0; overflow: hidden; text-overflow: ellipsis; color: var(--text); font-weight: 500; font-size: var(--fs-sm, 12px); }
 .pp .pp-noti .tp-id { color: var(--text); }
 
-.ps-acts { display: inline-flex; gap: 6px; margin-left: auto; }
+.ps-acts { display: inline-flex; flex-wrap: wrap; justify-content: flex-end; gap: 6px; margin-left: auto; min-width: 0; max-width: 100%; }
+/* no room for the five on one line: the ones off give way, Merge N in order staying, a busy one keeping its box (prs.js fitMergeActs, w127i) */
+.ps-acts.fit > .btn:disabled:not([data-ps="merge-start"], .is-busy, [aria-busy="true"]) { display: none; }
 .ps-step[data-state="wait"] { color: var(--text-dim); opacity: .6; }
 .ps-step .btn { margin-left: auto; }
 .pp-tri { margin-left: auto; height: 22px; font: inherit; font-size: var(--fs-sm); color: var(--text-dim); background: transparent; border: 1px solid var(--border); border-radius: 4px; padding: 0 4px; }

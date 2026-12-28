@@ -475,8 +475,10 @@
       const ev = word && r.state !== 'unverified' ? esc(word) : `${word ? esc(word) : ''}${P.cmt(cm)}${P.count('image', r.captures.length)}`;
       const shots = r.captures.slice(0, 4).map(n => { const a = m.byName.get(n), ph = PHASE_TAG[U.parseName(n, t.key).phase] || ''; return `<button class="qa-shot" data-af-open="${esc(n)}" title="Open ${esc(n)}" aria-label="Open ${esc(n)}">${thumbHTML(a)}${ph ? `<span class="lbl">${ph}</span>` : ''}</button>`; }).join('');
       const first = r.captures[0], detail = `${r.evidence ? `<p>${esc(r.evidence)}</p>` : ''}${shots ? `<div class="qa-shots">${shots}</div>` : ''}`
-        + ((first && pairOf(t, first)) || r.captures.length > 4 || !first ? `<div class="tp-btns">${first && pairOf(t, first) ? P.btn('Compare', { key: 'C', data: { 'af-open': first, cmp: '1' }, tip: 'The before beside the after' }) : ''}`
-        + `${r.captures.length > 4 ? `<span class="pa-q">+${r.captures.length - 4} more in Captures</span>` : ''}${!first ? '<span class="pa-q">No capture cited</span>' : ''}</div>` : '');
+        // Compare stands, off with why where there is no pair (w127d)
+        + `<div class="tp-btns">${first && pairOf(t, first) ? P.btn('Compare', { key: 'C', data: { 'af-open': first, cmp: '1' }, tip: 'The before beside the after' })
+          : P.btn('Compare', { data: { 'af-open': first || '', cmp: '1' }, disabled: true, tip: first ? 'Its capture has no before/after pair' : 'No capture cited' })}`
+        + `${r.captures.length > 4 ? `<span class="pa-q">+${r.captures.length - 4} more in Captures</span>` : ''}${!first ? '<span class="pa-q">No capture cited</span>' : ''}</div>`;
       const shown = r.shown || r.id, tp = typeof ticketpaneutil !== 'undefined' ? ticketpaneutil : null;
       const own = tp ? tp.leadRef(r.title, [...ids, r.id, shown]).words : r.title, title = U.critTitle([own, r.named, r.evidence]);
       return P.row({ id: r.id, st: CRIT_ST[r.state] || 'open', label: shown, html: title ? U.inlineCode(title, esc) : '<span class="pa-q">(no text)</span>', ev, evTone: { fail: 'fail', partial: 'fail', running: 'run' }[r.state] || '', open, detail: beside ? '' : detail, tip: shown !== r.id ? `${shown} · ${r.id} in this report` : `${r.id} · ${r.text || word || ''}`, cls: `af-critrow${picked === r.id ? ' qa-pick' : ''}` });
@@ -798,13 +800,15 @@
     const malformed = doc.kind === 'qa' && !doc.q.ok;
     const what = doc.kind === 'qa' ? 'The QA report' : 'The hand-off', said = held ? heldText(t, m, doc, $('.af-report', pane)) : '';
     const newer = !held && !t.pin && t.kept === doc.name && m.newest && m.newest.name !== doc.name ? m.newest : null;
+    // Show is one slot that stands: the held or the newest report's Show, else "Up to date" off (w127d)
     const show = (act, title) => `<button class="tbtn af-show" data-af="${act}" title="${esc(title)}">Show</button>`;
+    const latest = !said && !newer ? '<button class="tbtn af-show" data-af="show-held" disabled title="The report shown is the latest">Up to date</button>' : '';
     $('.af-src', pane).innerHTML = `<button class="af-menu" data-af="doc" title="Which report to show: the QA reports, newest first, and the hand-off" aria-haspopup="menu" aria-expanded="false">Report <b>${esc(doc.label)}</b><span class="chev-d"></span></button>`
       + `<span class="af-file" title="${esc(fullTime(doc.modified))}">${esc(doc.name)}</span>`
       + (said ? `<span class="af-held">${esc(said)}</span>` + show('show-held', said === 'changed on disk' ? `${what} changed on disk since it was drawn: show the new version`
         : `${capital(said)} since it was drawn: draw it again with them`) : '')
       + (newer ? `<span class="af-held">${esc(newer.label)} is newer</span>` + show('newest', `Show ${newer.label}, the newest QA report, which came while you wrote a comment on this one`) : '')
-      + dc.chip() + (why ? `<span class="af-why">${esc(why)}</span>` : '')
+      + latest + dc.chip() + (why ? `<span class="af-why">${esc(why)}</span>` : '')
       + (doc.truncated ? '<span class="af-warn">Only its first 256 KiB is shown</span>' : '') + (malformed ? '<span class="af-warn">This report does not follow the QA report\'s shape: shown as written</span>' : '');
   }
 
@@ -999,7 +1003,9 @@
     const rows = placed.map(p => `<div class="pa-row" data-st="${p.c.status === 'draft' ? 'draft' : 'open'}" data-id="${esc(p.c.id)}"><button class="tp-cr" data-af="dc-go" data-id="${esc(p.c.id)}" title="Go to its passage">${P.glyph(p.c.status === 'draft' ? 'draft' : 'open')}`
       + `<span class="tp-tx">${esc(String(p.c.body || '').replace(/\s+/g, ' ').slice(0, FOOT_WORDS))}</span><span class="tp-ev">${p.c.status === 'draft' ? 'draft · ' : ''}L${p.start}${p.end > p.start ? `–${p.end}` : ''}</span></button></div>`).join('');
     const html = P.fold('Comments on the report', esc(meta), { open: !!t.footOpen, id: '~comments', body: rows || '<p class="tnote">Select words in the report and press <kbd>C</kbd>, or use the + beside a block.</p>' })
-      + `<div class="tp-btns qa-rbtns">${doc.path ? P.btn('Open in editor', { key: 'O', data: { af: 'doc-open' } }) + P.btn('Copy path', { quiet: true, data: { af: 'doc-path' } }) : ''}</div>`;
+      // they stand, off with why for a report with no file (w127d)
+      + `<div class="tp-btns qa-rbtns">${doc.path ? P.btn('Open in editor', { key: 'O', data: { af: 'doc-open' } }) + P.btn('Copy path', { quiet: true, data: { af: 'doc-path' } })
+        : P.btn('Open in editor', { data: { af: 'doc-open' }, disabled: true, tip: 'This report has no file on disk' }) + P.btn('Copy path', { quiet: true, data: { af: 'doc-path' }, disabled: true, tip: 'This report has no file on disk' })}</div>`;
     let foot = body.querySelector(':scope > .qa-rfoot');
     if (!foot) { foot = document.createElement('div'); foot.className = 'qa-rfoot'; foot.dataset.derived = ''; }
     if (foot._html !== html) { foot._html = html; foot.innerHTML = html; }
@@ -1234,6 +1240,7 @@
     const run = e.target.closest('[data-pa="run"]');
     if (run) { roundMenu(t, run); return; }
     const shot = e.target.closest('[data-af-open]');
+    if (shot && shot.disabled) return;
     if (shot) { openLightbox(t, shot.dataset.afOpen, { compare: !!shot.dataset.cmp }); return; }
     if (e.target.closest('.pa-down [data-pa="retry"]')) { refresh(t); return; }
     const b = e.target.closest('[data-af]');
@@ -1960,8 +1967,10 @@
       const views = pair ? chip('before', 'Before', 'The capture taken before the change') + chip('after', 'After', 'The capture taken after it')
         + chip('sbs', 'Side by side', 'The before beside the after (C)') + chip('swipe', 'Swipe', this.swipeable() ? 'The after over the before, a divider to drag (S; [ and ] move it)' : 'Swipe needs a before and an after of the same shape', !this.swipeable()) : '';
       const TOOL_NAME = { pan: 'Pan', box: 'Draw a box to comment on', point: 'Drop a point to comment on' };
-      const tools = this.swipe ? '' : [['pan', 'Pan (V); Space and a drag pan with any tool', ICON.pan], ['box', 'Draw a box to comment on (B)', ICON.box], ['point', 'Drop a point to comment on (P)', ICON.point]].map(([id, tip, icon]) =>
-        `<button class="pa-ib hit" data-lb="tool" data-tool="${id}" aria-pressed="${tool === id}" aria-label="${esc(TOOL_NAME[id])}" title="${esc(off && id !== 'pan' ? off : tip)}"${off && id !== 'pan' ? ' disabled' : ''}>${icon}</button>`).join('');
+      // the tools stand in Swipe, off, saying why (w127d)
+      const swiped = id => (this.swipe ? (id === 'pan' ? 'Panning is off in Swipe: a drag moves the divider' : 'Drawing is off in Swipe') : off && id !== 'pan' ? off : '');
+      const tools = [['pan', 'Pan (V); Space and a drag pan with any tool', ICON.pan], ['box', 'Draw a box to comment on (B)', ICON.box], ['point', 'Drop a point to comment on (P)', ICON.point]].map(([id, tip, icon]) =>
+        `<button class="pa-ib hit" data-lb="tool" data-tool="${id}" aria-pressed="${!this.swipe && tool === id}" aria-label="${esc(TOOL_NAME[id])}" title="${esc(swiped(id) || tip)}"${swiped(id) ? ' disabled' : ''}>${icon}</button>`).join('');
       this.top.innerHTML = `${crumb}<div class="pa-bar">${views}<span class="tp-sp"></span>${tools}<button class="pa-fc af-fitb" data-lb="fit" title="Fit (0); 1 is the actual size"><span class="pct"></span></button>`
         + `<button class="pa-ib hit" data-lb="more" title="More: zoom, Open original, Copy Path…" aria-label="More" aria-haspopup="menu" aria-expanded="false">${P.ic('more', 14)}</button></div>`;
       this.drawZoom();
@@ -2242,10 +2251,18 @@
 
     // ---- the transport of a GIF or a video
 
+    // A recording compared or broken keeps its transport, off and saying why (w127d); a still has none.
     drawTransport() {
       const s = this.stages[0], m = !this.cmp && s && s.motion;
-      const on = !!m && m.kind !== 'img-gif' && !s.broken;
-      this.transport.classList.toggle('hidden', !on);
+      const on = !!m && m.kind !== 'img-gif' && !s.broken, motion = !!s && !!s.motion && s.motion.kind !== 'img-gif';
+      this.transport.classList.toggle('hidden', !on && !motion);
+      this.transport.toggleAttribute('data-off', !on && motion);
+      if (!on && motion) {
+        const why = this.cmp ? 'Playback is off while comparing' : 'This recording does not play';
+        this.transport.innerHTML = [['play', ICON.play, 'Play'], ['back', ICON.back, 'Previous frame'], ['fwd', ICON.fwd, 'Next frame']].map(([id, icon, name]) => `<button class="icon-btn" data-lb="${id}" disabled aria-label="${name}" title="${why}">${icon}</button>`).join('')
+          + `<span class="af-time" title="${why}">Not playing</span>`;
+        return;
+      }
       if (!on) { this.transport.innerHTML = ''; return; }
       const mark = this.focusMark();
       this.transport.innerHTML = `<button class="icon-btn" data-lb="play" title="Play / pause (Space)">${ICON.play}</button>`
@@ -2269,7 +2286,7 @@
     // motionChanged follows a GIF or a video playing or stepping: the time, the scrubber, and the
     // pins of the frame shown.
     motionChanged(stage) {
-      if (stage !== this.stages[0] || this.transport.classList.contains('hidden')) { this.drawLayers(); return; }
+      if (stage !== this.stages[0] || this.transport.classList.contains('hidden') || this.transport.hasAttribute('data-off')) { this.drawLayers(); return; }
       const now = stage.now(), time = $('.af-time', this.transport);
       if (!now || !time) return;
       $('[data-lb="play"]', this.transport).innerHTML = stage.playing() ? ICON.pause : ICON.play;

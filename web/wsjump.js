@@ -78,7 +78,7 @@
     if (row && row.classList.contains('wsj-new')) { sel = row.dataset.path; runNew(newSel()); return; }
     if (row) { sel = row.dataset.path; drill = -1; if (e.detail > 1 || e.target.closest('.wsj-key')) openSel(); else render(); input.focus(); return; }
     const b = e.target.closest('[data-wsj]');
-    if (b) ({ open: openSel, act: actSel, beside: besideSel, drill: () => stepIn(), undrill: () => stepOut(), view: () => setView(view() === 'grid' ? 'list' : 'grid'), clear })[b.dataset.wsj]();
+    if (b && !b.disabled) ({ open: openSel, act: actSel, beside: besideSel, drill: () => stepIn(), undrill: () => stepOut(), view: () => setView(view() === 'grid' ? 'list' : 'grid'), clear })[b.dataset.wsj]();
     if (e.target.closest('.wsj-also')) searchCode();
   }
 
@@ -224,9 +224,11 @@
     footEl.innerHTML = `<span class="wsj-fk">${grid ? kbd('↑', '↓', '←', '→') : kbd('↑', '↓')}move</span>`
       + (grid ? `<span class="wsj-fk">${kbd('⇥')}next column</span>` : '')
       + `<button class="wsj-fk hot" data-wsj="open" tabindex="-1" title="${ask ? 'Opens it on the Board' : 'Switches to it, where you are needed'}"${it || ask ? '' : ' disabled'}>${kbd('↵')}${ask ? 'Open on Board' : 'Open'}</button>`
-      + (t ? `<button class="wsj-fk" data-wsj="act" tabindex="-1" title="${esc(`${t.consequence || t.label}, without switching`)}">${kbd('⌥', '↵')}${esc(t.label)}</button>` : '')
-      + (it && canBeside(it.path) ? `<button class="wsj-fk" data-wsj="beside" tabindex="-1" title="Show its asks and agent in the bottom pane, staying where you are">${kbd('⌘', '↵')}Open beside</button>` : '')
-      + (!grid && es.length ? `<button class="wsj-fk" data-wsj="drill" tabindex="-1" title="Steps into its changed files and PRs">${kbd('→')}into the preview</button>` : '')
+      // each key keeps its place in the foot, off with why where it has nothing to do (w127b)
+      + (t ? `<button class="wsj-fk" data-wsj="act" tabindex="-1" title="${esc(`${t.consequence || t.label}, without switching`)}">${kbd('⌥', '↵')}${esc(t.label)}</button>`
+        : it ? `<button class="wsj-fk" data-wsj="act" tabindex="-1" disabled title="Nothing to run for it from here: open it">${kbd('⌥', '↵')}Run it</button>` : '')
+      + besideKey(it)
+      + (!grid && it ? `<button class="wsj-fk" data-wsj="drill" tabindex="-1"${es.length ? ' title="Steps into its changed files and PRs"' : ' disabled title="No changed files or PRs to step into"'}>${kbd('→')}into the preview</button>` : '')
       + `<span class="wsj-fsp"></span><button class="wsj-fk" data-wsj="view" tabindex="-1" title="Switches the view; the pick is kept">${kbd('⌘', 'G')}${grid ? 'list' : 'grid'}</button>${quit}`;
   }
 
@@ -314,6 +316,15 @@
   // canBeside tells a workspace has a live agent terminal to show beside (railpreview.js): ⌘⏎ and
   // its footer key are there only then.
   const canBeside = path => !!CB.railPreview && (typeof CB.railPreview.canBeside === 'function' ? CB.railPreview.canBeside(path) : true);
+  // besideKey is the foot's ⌘↵ Open beside: off with why for a workspace with no live agent terminal,
+  // or the one on screen; out where nothing can show beside (railpreview.js besideOff)
+  function besideKey(it) {
+    if (!it) return '';
+    const off = CB.railPreview && typeof CB.railPreview.besideOff === 'function' ? CB.railPreview.besideOff(it.path) : '';
+    if (off === null) return '';
+    const why = canBeside(it.path) ? '' : off || 'No live agent terminal to show beside';
+    return `<button class="wsj-fk" data-wsj="beside" tabindex="-1"${why ? ` disabled title="${esc(why)}"` : ' title="Show its asks and agent in the bottom pane, staying where you are"'}>${kbd('⌘', '↵')}Open beside</button>`;
+  }
   function besideSel() { const p = sel; if (!selItem() || !canBeside(p)) return; close(); CB.railPreview.openBeside(p); }
   function clear() {
     if (drill >= 0) { stepOut(); return; }

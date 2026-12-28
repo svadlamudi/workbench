@@ -320,6 +320,9 @@ const crewutil = (() => {
   // asked, 'fixed' when the session cannot restart with others: then Model and Permissions are left
   // out), model, permissionMode, selection (lines selected in the editor, 0 for none), conversations
   // [{id, title}], codex {found, known}}.
+  // off is a menu row that cannot act now: disabled, why as its second line and its tooltip
+  const off = (id, label, why, more = {}) => ({ id, label, disabled: true, desc: why, tip: why, ...more });
+
   function agentMenu(st) {
     const s = st || {}, out = [], session = str(s.session), label = str(s.sessionLabel) || session || 'the agent';
     const known = s.launch !== 'unknown', model = known ? str(s.model) : null, mode = known ? (str(s.permissionMode) || 'default') : null;
@@ -327,18 +330,26 @@ const crewutil = (() => {
     const atPrompt = !!(s.waits && s.live);
     out.push(atPrompt
       ? { id: 'agent.message', label: REPLY_TERMINAL, act: 'reply', dot: 'you', dotLabel: 'waiting on you', tip: `Shows ${label}'s terminal with the keyboard at its prompt; answer it there` }
-      : { id: 'agent.message', label: messageLabel(false), hint: s.live ? '' : 'no agent runs here', act: 'message',
-        tip: s.live ? `Opens a box above its terminal; ⌘↵ sends your words to ${label}` : 'No agent runs here: start or resume one first', disabled: !s.live });
-    if (s.selection > 0) out.push({ id: 'agent.selection', label: 'Send selection', key: 'Mod+Alt+K', act: 'selection', tip: `Pastes the ${plural(s.selection, 'selected line')} into the agent's prompt, with the file and line numbers` });
+      : s.live ? { id: 'agent.message', label: messageLabel(false), act: 'message', tip: `Opens a box above its terminal; ⌘↵ sends your words to ${label}` }
+        : off('agent.message', messageLabel(false), 'No agent runs here', { act: 'message', tip: 'No agent runs here: start or resume one first' }));
+    out.push(s.selection > 0
+      ? { id: 'agent.selection', label: 'Send selection', key: 'Mod+Alt+K', act: 'selection', tip: `Pastes the ${plural(s.selection, 'selected line')} into the agent's prompt, with the file and line numbers` }
+      : off('agent.selection', 'Send selection', 'Select lines in the editor first', { key: 'Mod+Alt+K' }));
     out.push({ id: 'agent.attach', label: 'Attach file or capture…', act: 'attach', tip: 'Picks a file or screenshot to send with your next message' });
-    if (session) {
-      const word = str(s.sessionWord);
-      if (!atPrompt) out.push('sep', { id: 'agent.terminal', label: 'Open its terminal', dot: SESSION_TONE[word] || '', dotLabel: word, act: 'terminal', tip: `Shows the agent's terminal, for pickers and permission prompts${word ? `: ${label} is ${word}` : ''}` });
-      if (s.working) out.push(...(atPrompt ? ['sep'] : []), { id: 'agent.stop', label: 'Stop now', key: 'Escape Escape', act: 'stop', tip: 'Interrupts it mid-step; the conversation stays' });
-      if (s.launch !== 'fixed') out.push('sep',
-        { id: 'agent.model', label: 'Model', hint: known ? nameIn(MODELS, model) : '', tip: 'Pick the model; restarts the agent on the same conversation', submenu: launchChoices('model', MODELS, model, label) },
-        { id: 'agent.permissions', label: 'Permissions', hint: known ? nameIn(PERMISSIONS, mode) : '', tip: 'Pick what it may do without asking; restarts the agent', submenu: launchChoices('permissions', PERMISSIONS, mode, label) });
-    }
+    // a row that cannot act now is drawn disabled, why it cannot its second line (w127c); waiting at its
+    // prompt, the first row already shows the terminal, and a launch fixed with the session leaves Model
+    // and Permissions out (they cannot apply)
+    const word = str(s.sessionWord), noSession = 'No agent session in this workspace';
+    if (!atPrompt) out.push('sep', session
+      ? { id: 'agent.terminal', label: 'Open its terminal', dot: SESSION_TONE[word] || '', dotLabel: word, act: 'terminal', tip: `Shows the agent's terminal, for pickers and permission prompts${word ? `: ${label} is ${word}` : ''}` }
+      : off('agent.terminal', 'Open its terminal', noSession));
+    out.push(...(atPrompt ? ['sep'] : []), session && s.working
+      ? { id: 'agent.stop', label: 'Stop now', key: 'Escape Escape', act: 'stop', tip: 'Interrupts it mid-step; the conversation stays' }
+      : off('agent.stop', 'Stop now', 'Not running', { key: 'Escape Escape', tip: session ? "The agent isn't working: nothing to stop" : noSession }));
+    if (s.launch !== 'fixed') out.push('sep', ...(session ? [
+      { id: 'agent.model', label: 'Model', hint: known ? nameIn(MODELS, model) : '', tip: 'Pick the model; restarts the agent on the same conversation', submenu: launchChoices('model', MODELS, model, label) },
+      { id: 'agent.permissions', label: 'Permissions', hint: known ? nameIn(PERMISSIONS, mode) : '', tip: 'Pick what it may do without asking; restarts the agent', submenu: launchChoices('permissions', PERMISSIONS, mode, label) },
+    ] : [off('agent.model', 'Model', 'No agent session to restart'), off('agent.permissions', 'Permissions', 'No agent session to restart')]));
     const convs = list(s.conversations);
     out.push('sep', { id: 'agent.sidechat', label: 'Side chat', hint: convs.length ? String(convs.length) : '', tip: 'Ask about this workspace without interrupting the agent', submenu: [
       { id: 'agent.sidechat.ask', label: 'Ask a question', act: 'ask', desc: 'read-only', tip: 'A read-only chat about the code: it cannot change files' },

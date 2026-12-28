@@ -55,7 +55,8 @@
 
   // job draws a long job's line into el and keeps its clock: opts.what (its bold words), opts.step
   // (what it is at), opts.usually ("a minute or two", said under it from JOB.clockAfter), opts.cancel
-  // ({ label, run }), opts.t0 (when it began, on performance.now's clock), opts.n and opts.of (a count:
+  // ({ label, run }, or { label, off: why } for a stop that cannot go now: off, in its place),
+  // opts.t0 (when it began, on performance.now's clock), opts.n and opts.of (a count:
   // the meter joins the line). It answers { set(opts), end() }: set changes any of what, step, n, of;
   // end stops the clock (el is the caller's to hide or redraw).
   function job(el, opts = {}) {
@@ -63,9 +64,9 @@
     el.classList.add('ld-job');
     el.setAttribute('role', 'status');
     el.innerHTML = '<span class="ld-spin" aria-hidden="true"></span><span class="ld-t"></span><span class="ld-el"></span>'
-      + (o.cancel ? `<button type="button" class="tbtn ld-cancel">${U.esc(o.cancel.label || 'Cancel')}</button>` : '');
+      + (o.cancel ? `<button type="button" class="tbtn ld-cancel"${o.cancel.off ? ` disabled title="${U.esc(o.cancel.off)}"` : ''}>${U.esc(o.cancel.label || 'Cancel')}</button>` : '');
     const [t, clock] = [el.querySelector('.ld-t'), el.querySelector('.ld-el')];
-    if (o.cancel) el.querySelector('.ld-cancel').onclick = () => o.cancel.run();
+    if (o.cancel && !o.cancel.off) el.querySelector('.ld-cancel').onclick = () => o.cancel.run();
     let timer = 0, note = null;
     const draw = () => {
       const words = `<b>${U.esc(o.what)}</b>${o.step ? ` · ${U.esc(o.step)}` : ''}`;

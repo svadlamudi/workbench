@@ -1682,7 +1682,9 @@ const reviewutil = (() => {
   // count the drafts ticked that go on the diff and into the body (null while the plan is unread, all
   // inline where the plan names none); why says what keeps it from going: GitHub not read or the PR
   // closed, its head moved since the space took it, an approval or a request for changes on your own
-  // PR, a comment or a request for changes with neither words nor drafts.
+  // PR, a comment or a request for changes with neither words nor drafts, a request for changes with
+  // drafts and no words (GitHub needs a summary to request changes). An empty summary is no body: the
+  // drafts and the event post alone.
   function githubPRPlan(group, choice, plan = null) {
     const g = group || { drafts: [] }, ch = choice || {}, picked = ch.picked || new Set();
     const ticked = list(g.drafts).filter(c => picked.has(c.id)).map(c => c.id);
@@ -1695,6 +1697,7 @@ const reviewutil = (() => {
     else if (going && plan && plan.moved) why = `Its head moved since this space took it (${String(plan.head || '').slice(0, 7)}, now ${String(plan.moved).slice(0, 7)}): bring it up to date first`;
     else if (going && plan && plan.own && GH_OWN[event]) why = `GitHub does not let you ${GH_OWN[event]} your own pull request`;
     else if (going && event !== GH_APPROVE && !body && !ticked.length) why = 'Write a few words: a review that comments or requests changes needs words or comments';
+    else if (going && event === GH_REQUEST_CHANGES && !body) why = 'Request changes needs a summary on GitHub';
     return { going, ticked, event, body, inline, folded, why };
   }
 

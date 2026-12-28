@@ -66,7 +66,8 @@ body.ws-dragging, body.ws-dragging * { cursor: grabbing !important; }
 .ws-add, .ws-more { flex: none; align-self: center; height: var(--h-ctl, 24px); border-radius: 5px; display: grid; place-items: center; color: var(--text-dim); }
 .ws-add { width: 26px; margin: 0 6px 0 4px; }
 .ws-more { width: 22px; margin-left: 4px; }
-.ws-add:hover, .ws-more:hover { background: var(--hover); color: var(--text); }
+.ws-add:hover, .ws-more:hover:not(:disabled) { background: var(--hover); color: var(--text); }
+.ws-more:disabled { color: var(--text-disabled); cursor: default; }
 .mi .ws-mi { width: 14px; flex: none; display: grid; place-items: center; color: var(--text-dim); }
 .mi .ws-mi-pending { font-style: italic; color: var(--text-dim); }
 .mi .ws-mi-gone { text-decoration: line-through; color: var(--text-dim); }

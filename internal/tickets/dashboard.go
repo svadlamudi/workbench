@@ -111,10 +111,13 @@ func (t *dashTiming) mark(name string, now time.Time) {
 
 func (t *dashTiming) String() string { return strings.Join(t.parts, ", ") }
 
+// Ticket says the ledger holds a ticket of the folder's name, listed on the Board or not (a done
+// ticket past the days window is not): its way out is the ticket's own Clean Up.
 type dashSpace struct {
 	Key       string `json:"key"`
 	Path      string `json:"path"`
 	ProjectID string `json:"projectId,omitempty"`
+	Ticket    bool   `json:"ticket,omitempty"`
 }
 
 // TicketRefresh is a run of the ticket routes' refresh (tickets.go): what started it, the PRs it
@@ -385,6 +388,7 @@ func (d *dashboard) Build(ctx context.Context, now time.Time, days int) *DashPay
 	}
 	timing.mark("devenv", time.Now())
 	out.Tickets, out.DoneOlder = b.tickets(tickets, out.Sessions, out.DevEnv, days)
+	markTicketSpaces(out.Spaces, tickets)
 	timing.mark("tickets", time.Now())
 	if out.DevEnv != nil && out.DevEnv.Lock != nil {
 		out.DevEnv.Lock.Session = devEnvHolderOf(holderSessions(out.Sessions, out.Tickets, out.DevEnv.Lock.Ticket), out.DevEnv.Lock.Ticket)
@@ -937,6 +941,17 @@ func dashCutoff(now time.Time, days int) string {
 // dashListed reports whether the dashboard lists a ledger ticket: one not finished, one finished and
 // completed on cutoff or after or without a completed date, and a merged one a refresh could not
 // close out (noted) whatever its age.
+// markTicketSpaces marks the spaces whose folder is named after a ledger ticket (dashSpace.Ticket).
+func markTicketSpaces(spaces []dashSpace, ledger []ledgerpkg.LedgerTicket) {
+	keys := make(map[string]bool, len(ledger))
+	for _, t := range ledger {
+		keys[t.Key] = true
+	}
+	for i := range spaces {
+		spaces[i].Ticket = keys[spaces[i].Key]
+	}
+}
+
 func dashListed(t ledgerpkg.LedgerTicket, cutoff string, noted map[string]bool) bool {
 	return ledgerpkg.TicketColumn(t.Status) != "done" || t.Completed == nil || *t.Completed >= cutoff || t.Status == keys.StatusMerged && noted[t.Key]
 }

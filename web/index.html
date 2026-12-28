@@ -82,7 +82,7 @@
         <button class="tb-icon" id="chgPrev" title="Previous Change (Alt+Up, Shift+F7)"><svg viewBox="0 0 16 16" width="16" height="16"><path d="M10 3.5L5.5 8l4.5 4.5" fill="none" stroke="currentColor" stroke-width="1.4" stroke-linecap="round" stroke-linejoin="round"/></svg></button>
         <span class="chg-pos" id="chgPos" title="Change at the caret / all changes"></span>
         <button class="tb-icon" id="chgNext" title="Next Change (Alt+Down, F7)"><svg viewBox="0 0 16 16" width="16" height="16"><path d="M6 3.5L10.5 8 6 12.5" fill="none" stroke="currentColor" stroke-width="1.4" stroke-linecap="round" stroke-linejoin="round"/></svg></button>
-        <span class="chg-file hidden" id="chgFile">
+        <span class="chg-file" id="chgFile">
           <button class="tb-icon" id="chgFileUp" title="Previous Change in This File (Ctrl+Alt+Shift+Up)"><svg viewBox="0 0 16 16" width="16" height="16"><path d="M3.5 10L8 5.5l4.5 4.5" fill="none" stroke="currentColor" stroke-width="1.4" stroke-linecap="round" stroke-linejoin="round"/></svg></button>
           <span class="chg-pos" id="chgFilePos" title="Change at the caret / changes in this file"></span>
           <button class="tb-icon" id="chgFileDown" title="Next Change in This File (Ctrl+Alt+Shift+Down)"><svg viewBox="0 0 16 16" width="16" height="16"><path d="M3.5 6L8 10.5 12.5 6" fill="none" stroke="currentColor" stroke-width="1.4" stroke-linecap="round" stroke-linejoin="round"/></svg></button>
@@ -197,7 +197,7 @@
     <div id="sbCrumbs" class="sb-crumbs"></div>
     <div class="sb-right">
       <span id="sbConn" class="sb-conn hidden" role="status"></span>
-      <button id="sbLink" class="sb-link hidden" title="Copy link" aria-label="Copy link"></button>
+      <button id="sbLink" class="sb-link" title="Open a file to copy a link to its lines" aria-label="Copy link" disabled></button>
       <span id="sbPos"></span>
       <span id="sbEol" title="Line separator"></span>
       <span id="sbEnc" title="Encoding"></span>

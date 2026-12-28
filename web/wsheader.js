@@ -176,13 +176,27 @@
   }
 
   // foldedTools are the header's tool icons folded into ⋯ (fitChip's .wh-fold: a phone's header short
-  // of room), named, at the top of its menu: Pause where it shows, then Message agent's own rows
+  // of room), named, at the top of its menu: Pause where it shows, then Message agent's own rows. An
+  // off Pause that gave way for the chip's description alone (.wh-offfit) is folded there too, never
+  // lost: off, its why its second line
   function foldedTools(it) {
-    if (!line1.querySelector(':scope > .wh-right.wh-fold')) return [];
+    const right = line1.querySelector(':scope > .wh-right'), fold = !!right && right.classList.contains('wh-fold');
+    if (!fold && !(right && right.classList.contains('wh-offfit'))) return [];
     const out = [];
-    if (line1.querySelector('[data-wh="pause"]')) out.push({ label: 'Pause', title: 'Pause: stops before its next step; nothing is lost', run: () => pause(it) });
-    out.push({ label: 'Message agent', title: agentTip(), submenu: CB.shell.menus.items('agent', it) });
+    const pb = line1.querySelector('[data-wh="pause"]');
+    if (pb && !pb.getClientRects().length) out.push(pb.disabled ? { label: 'Pause', desc: pb.title, disabled: pb.title } : { label: 'Pause', title: PAUSE_TIP, run: () => pause(it) });
+    if (fold) out.push({ label: 'Message agent', title: agentTip(), submenu: CB.shell.menus.items('agent', it) });
     return out;
+  }
+
+  // pauseHTML is the header's Pause: in its place whenever the workspace is a ticket's (a review space
+  // and a workspace of no ticket have none), off with why while the agent is not working or is pausing
+  // already (w127b: never hidden by state).
+  const PAUSE_TIP = 'Pause: stops before its next step; nothing is lost';
+  function pauseHTML(it, d) {
+    if (isReview(it) || !it.key) return '';
+    const why = d.pausing ? 'Pausing: it stops before its next step' : !(it.agentWorking && d.session) ? 'Not running' : '';
+    return `<button class="ib wh-ib wh-pause" data-wh="pause" aria-label="${why ? `Pause: ${esc(why.toLowerCase())}` : 'Pause'}" title="${esc(why || PAUSE_TIP)}"${why ? ' disabled' : ''}>${CB.icon('pause', 14)}</button>`;
   }
 
   function rightTools(pause, it) {
@@ -345,8 +359,7 @@
     const d = crewData(it);
     primary = CB.shell.primary.current(it.path);
     chip = chipOf(it, askAt.get(it.path) || 0);
-    const pause = it.agentWorking && d.session && !d.pausing && !isReview(it)
-      ? `<button class="ib wh-ib wh-pause" data-wh="pause" aria-label="Pause" title="Pause: stops before its next step; nothing is lost">${CB.icon('pause', 14)}</button>` : '';
+    const pause = pauseHTML(it, d);
     const name = it.key || it.name, at = chip.count ? chip.count.at : 0;
     // a no-ticket workspace's key is its title again as a slug: the title alone names it
     const names = C().titleOnly(name, it.title) ? `<span class="wh-title wh-name wclip" title="${esc(`${it.title} (${name})`)}">${esc(it.title)}</span>`
@@ -533,7 +546,7 @@
       + `<textarea class="crew-compose-in" rows="3" placeholder="${esc(w.placeholder)}" aria-label="Message to the agent"${open ? '' : ' disabled'}></textarea>`
       + `<div class="ask-composer-acts"><button class="btn crew-compose-send" data-cc="send" disabled title="${esc(start ? 'Starts a session with this message (⌘↵)' : 'Send it to the agent (⌘↵)')}">${esc(w.send)} <span class="kd">⌘↵</span></button>`
       + `<button class="btn-ghost" data-cc="cancel" title="Close without sending (Esc)">Cancel <span class="kd">Esc</span></button>`
-      + (live ? `<button class="btn-ghost" data-cc="terminal" title="Shows the agent's terminal, for pickers and permission prompts">Open its terminal</button>` : '')
+      + `<button class="btn-ghost" data-cc="terminal" title="${live ? "Shows the agent's terminal, for pickers and permission prompts" : 'No agent session in this workspace'}"${live ? '' : ' disabled'}>Open its terminal</button>`
       + `<span class="ask-composer-cons">${esc(w.consequence)}</span></div>`;
     head.append(composer);
     head.classList.add('wh-composing');
@@ -573,6 +586,7 @@
       const b = e.target.closest('[data-cc]');
       if (!b) return;
       e.stopPropagation();
+      if (b.disabled) return;
       if (b.dataset.cc === 'send') send();
       else if (b.dataset.cc === 'terminal') { closeComposer(); openTerminal(it); } else closeComposer();
     });
@@ -832,7 +846,10 @@
     const builder = !isReview(it), key = builder ? it.key : '', d = it.key ? crewData(it) : null, name = d && nameOf(d.session);
     const out = [];
     if (key && CB.dash) out.push({ label: 'Ticket details', aside: key, title: `Jira details, local state, hand-off and plans of ${key}`, run: () => CB.dash.details(key) });
+    // a row the state has no use for keeps its place, off, why its second line (w127b)
+    const off = (label, why) => ({ label, desc: why, disabled: why });
     if (name) out.push({ label: 'Attach terminal · Resume session', title: 'Shows the agent terminal; resumes the agent if it exited', run: () => (d.activity.dead ? resume(it) : openTerminal(it)) });
+    else if (key) out.push(off('Attach terminal · Resume session', 'No agent session in this workspace'));
     const rc = document.getElementById('sbRemote');
     if (rc && !rc.classList.contains('hidden')) out.push({ label: 'Remote Control…', hint: 'this session from your phone', run: () => rc.click() });
     out.push('sep');
@@ -851,8 +868,8 @@
     const act = CB.ws && CB.ws.active ? CB.ws.active() : null, here = !!act && (act.path === it.path || (!!act.stack && act.stack.parent === it.path));
     const onIt = fn => async () => { if (CB.direct) await CB.direct.toWorkspace(it.path); fn(); };
     const extra = [];
-    if (here && CB.breakup && CB.breakup.offered && CB.breakup.offered()) extra.push({ label: 'Break up changes…', run: onIt(() => CB.breakup.open()) });
-    if (here && CB.stacks && CB.stacks.offered && CB.stacks.offered()) extra.push({ label: 'Stacks…', run: onIt(() => CB.panes.show('stacks', 'menu')) });
+    if (builder && CB.breakup && CB.breakup.offered) extra.push(!here ? off('Break up changes…', 'Only for the workspace on screen') : CB.breakup.offered() ? { label: 'Break up changes…', run: onIt(() => CB.breakup.open()) } : off('Break up changes…', 'Nothing to break up here'));
+    if (key && CB.stacks && CB.stacks.offered) extra.push(!here ? off('Stacks…', 'Only for the workspace on screen') : CB.stacks.offered() ? { label: 'Stacks…', run: onIt(() => CB.panes.show('stacks', 'menu')) } : off('Stacks…', 'No stack for this ticket'));
     if (CB.walk) extra.push({ label: 'Walkthrough…', run: onIt(() => CB.walk.open()) });
     if (extra.length) out.push('sep', ...extra);
     const seen = new Set(out.filter(m => m && m !== 'sep').map(labelOf).map(l => l.toLowerCase()));
@@ -878,7 +895,7 @@
     if (nb) { stepChip(it, +nb.dataset.chipStep); return; }
     if (e.target.closest('.sc')) { runChip(it, chip, primary, !!e.target.closest('.cseg')); return; }
     const b = e.target.closest('[data-wh]');
-    if (!b) return;
+    if (!b || b.disabled) return; // an off control's click, on its icon too, does nothing
     if (b.dataset.wh === 'pause') pause(it);
     else if (b.dataset.wh === 'agent') CB.shell.menus.open('agent', b, it);
     else if (b.dataset.wh === 'more') CB.shell.menus.open('workspace', b, it, { lead: foldedTools(it) });
@@ -967,14 +984,14 @@
     const seg = sc.querySelector('.cseg'), act = chip.action, back = line1.querySelector(':scope > .tab-back');
     if (back) back.classList.remove('wh-back-short', 'wh-back-gone');
     sc.classList.remove('sc-tight');
-    right.classList.remove('wh-fold');
+    right.classList.remove('wh-fold', 'wh-offfit');
     line1.classList.remove('wh-noname');
     line1.removeAttribute('title');
     if (title) title.classList.remove('wh-gone');
     if (seg && act && seg.dataset.short) { seg.textContent = act.label; seg.title = seg.dataset.tipWas || ''; seg.removeAttribute('aria-label'); delete seg.dataset.short; delete seg.dataset.tipWas; delete seg.dataset.icon; }
     // the tools are measured unfolded (a fit at a phone's width folds them into ⋯, and the next fit, wider,
     // measured them folded: its chip's room an icon short, its detail dropped until a later fit, W118a)
-    const tools = tsep ? right.getBoundingClientRect().right - tsep.getBoundingClientRect().left + parseFloat(getComputedStyle(tsep).marginRight || 0) : 0;
+    const toolsW = () => (tsep ? right.getBoundingClientRect().right - tsep.getBoundingClientRect().left + parseFloat(getComputedStyle(tsep).marginRight || 0) : 0);
     if (cd && chip.long) cd.textContent = chip.detail;
     sc.style.flexShrink = '0';
     sc.style.maxWidth = 'none';
@@ -983,7 +1000,8 @@
     sc.style.flexShrink = '';
     sc.style.maxWidth = '';
     if (cl) cl.style.flex = '';
-    right.style.setProperty('--wh-side', Math.ceil(tools + least + chiputil.CLEAR + whole - label + Math.min(label, CHIP_FLOOR)) + 'px');
+    const side = () => right.style.setProperty('--wh-side', Math.ceil(toolsW() + least + chiputil.CLEAR + whole - label + Math.min(label, CHIP_FLOOR)) + 'px');
+    side();
     // cut: e's words pass its box by any part of a pixel (wbutil.overflows): the long detail, the
     // title, the state word and the detail, each drawn with its ellipsis for a fraction a rounded
     // scrollWidth misses
@@ -991,6 +1009,18 @@
     if (cd && chip.long) {
       cd.textContent = chip.long;
       if (cut(cd) || cut(title)) cd.textContent = chip.detail;
+    }
+    // the header's off tools (a Pause with no agent working) give way before the chip's description is
+    // cut, folded into ⋯ (foldedTools), and come back once there is room (w127m: fit, not state); the
+    // side is measured without them. A segment short of room takes the steps below, the fold among them
+    const offFit = () => {
+      if (right.classList.contains('wh-offfit') || !right.querySelector(':scope > .wh-ib:disabled:not(.is-busy, [aria-busy="true"])')) return false;
+      right.classList.add('wh-offfit');
+      side();
+      return true;
+    };
+    if (cd && (cut(cd) || !wordShows(cd)) && offFit()) {
+      if (chip.long) { cd.textContent = chip.long; if (cut(cd) || cut(title)) cd.textContent = chip.detail; }
     }
     // a segment is cut when its words pass its own box by any part of a pixel (its ellipsis shows for
     // a fraction scrollWidth and clientWidth round away, so the words are measured as laid out), or

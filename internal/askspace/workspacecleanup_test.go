@@ -7,6 +7,7 @@ import (
 	"net/http"
 	"os"
 	"path/filepath"
+	"reflect"
 	"strings"
 	"testing"
 
@@ -160,6 +161,43 @@ func TestWorkspaceCleanupRefused(t *testing.T) {
 		}
 	}
 	for _, kept := range []string{filepath.Join(outside, "api"), filepath.Join(ticket, "api"), filepath.Join(stack, "api"), filepath.Join(nested, "api")} {
+		if !exists(kept) {
+			t.Errorf("%s was removed", kept)
+		}
+	}
+}
+
+// A refusal names the folder's own way out, which the client opens in this dialog's place: a ledger
+// ticket's Clean Up (one past the Board's days too) or an ask space's Clean Up Space…. A ticket entry
+// that cannot be read is a failure with the ledger's status, never worded as a refusal.
+func TestWorkspaceCleanupRefusalNamesItsWayOut(t *testing.T) {
+	e := NewAskspaceEnv(t)
+	terminal.SetConfig(t, e.Srv, func(c *configpkg.Config) { c.TicketsDir = filepath.Join(e.Root, "tickets") })
+	e.Repo(t, "api", "main")
+	old, _ := e.workspaceOf(t, "ABC-12", "api")
+	testkit.WriteFile(t, filepath.Join(e.Srv.Cfg.TicketsDir, "ABC-12.json"), `{"key":"ABC-12","status":"done","completed":"2026-01-05"}`)
+	written, _ := e.workspaceOf(t, "ABC-13", "api")
+	testkit.WriteFile(t, filepath.Join(e.Srv.Cfg.TicketsDir, "ABC-13.json"), `{"key":`)
+	main := filepath.Join(e.Spaces, "main")
+	if err := os.MkdirAll(main, 0o755); err != nil {
+		t.Fatal(err)
+	}
+	for name, c := range map[string]struct {
+		path string
+		code int
+		want map[string]string
+	}{
+		"a done ticket's space":        {old, http.StatusBadRequest, map[string]string{"error": "ABC-12 is a ticket on the Board: its own Clean Up removes it", "ticket": "ABC-12"}},
+		"the main space":               {main, http.StatusBadRequest, map[string]string{"error": "main is an ask space: Clean Up Space… removes it", "askspace": main}},
+		"a ticket entry being written": {written, http.StatusConflict, map[string]string{"error": "could not read the ledger entry of ABC-13: the ledger entry of ABC-13 is being written; try again"}},
+	} {
+		rec := testkit.Call(t, e.Mux, "POST", "/api/workspaces/cleanup", map[string]any{"path": c.path, "dryRun": true})
+		var got map[string]string
+		if err := json.Unmarshal(rec.Body.Bytes(), &got); err != nil || rec.Code != c.code || !reflect.DeepEqual(got, c.want) {
+			t.Errorf("%s: %d %s, want %d %v", name, rec.Code, rec.Body, c.code, c.want)
+		}
+	}
+	for _, kept := range []string{filepath.Join(old, "api"), filepath.Join(written, "api")} {
 		if !exists(kept) {
 			t.Errorf("%s was removed", kept)
 		}

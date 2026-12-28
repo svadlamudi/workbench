@@ -103,7 +103,9 @@
     const gc = t.group ? ` data-gc="${esc(t.group.color)}"` : '';
     return `<div class="sw-t${t.home ? ' sw-ht' : ''}${i === st.i ? ' on' : ''}${t.pending ? ' pending' : ''}${run && run.state === 'ok' ? ' ok' : ''}" data-i="${i}" data-id="${esc(t.id)}" role="option" aria-selected="${i === st.i}"${gc}>`
       + (i < 9 ? `<span class="sw-num">${i + 1}</span>` : '')
-      + (t.tab ? `<button class="sw-close" data-close="${i}" title="Close its tab (W): its sessions keep running" aria-label="Close ${esc(t.name)}" tabindex="-1">${ICON_CLOSE}</button>` : '')
+      // ✕ keeps its place on a workspace not open in a tab, off (w127b); Home has none
+      + (t.tab ? `<button class="sw-close" data-close="${i}" title="Close its tab (W): its sessions keep running" aria-label="Close ${esc(t.name)}" tabindex="-1">${ICON_CLOSE}</button>`
+        : t.home ? '' : `<button class="sw-close" data-close="${i}" disabled title="Not open in a tab" aria-label="Close ${esc(t.name)}: not open in a tab" tabindex="-1">${ICON_CLOSE}</button>`)
       + avatar(t)
       + `<span class="sw-kt">${esc(t.name)}</span>`
       + `<span class="sw-tt">${esc(t.title)}</span>`
@@ -121,7 +123,8 @@
     const chip = t.chip ? chiputil.html({ ...t.chip, count: null }, { icon: CB.icon, brief: listed(t), seg: `tabindex="-1" data-sw="${t.act ? 'act' : 'open'}"` }).replace(' tabindex="0"', '') : '';
     const ctx = t.home ? 'Home · ' + (t.title || 'every workspace by state') : [t.it ? stepWord(t.it) : '', t.title || t.name].filter(Boolean).join(' · ');
     const acts = `<span class="sw-act" data-sw="open">${kbd('↵')}Open</span>`
-      + (t.act ? `<span class="sw-act" data-sw="act" title="${esc(t.act.label)}, without going there">${kbd('A')}Run it</span>` : '');
+      + (t.act ? `<span class="sw-act" data-sw="act" title="${esc(t.act.label)}, without going there">${kbd('A')}Run it</span>`
+        : t.home ? '' : `<span class="sw-act" data-sw="act" aria-disabled="true" title="Nothing to run from here: open it">${kbd('A')}Run it</span>`);
     const note = st.note && st.note.id === t.id ? `<span class="sw-note">${esc(st.note.text)}</span>` : '';
     return `${chip}<span class="sw-ctx">${esc(ctx)}</span>${note}<span class="sw-acts">${acts}</span>`;
   }
@@ -374,13 +377,13 @@
     if (!st) return;
     e.preventDefault(); // the focus stays where it was
     const x = e.target.closest('.sw-close');
-    if (x) { closePicked(+x.dataset.close); return; }
+    if (x) { if (!x.disabled) closePicked(+x.dataset.close); return; }
     const sess = e.target.closest('.sw-look .ssr');
     if (sess) { const id = st.ids[st.i]; end(); if (id && id !== DASH && CB.crew) CB.crew.openSession(id, sess.dataset.sess); return; }
     const o = e.target.closest('[data-order]');
     if (o) { setOrder(o.dataset.order); return; }
     const b = e.target.closest('[data-sw]');
-    if (b) { if (b.dataset.sw === 'act') act(); else { st.drawn = true; commit(); } return; }
+    if (b) { if (b.getAttribute('aria-disabled') === 'true') return; if (b.dataset.sw === 'act') act(); else { st.drawn = true; commit(); } return; }
     const n = e.target.closest('.sw-t');
     if (!n) { if (!e.target.closest('.sw-sheet')) end(); return; }
     st.i = +n.dataset.i;

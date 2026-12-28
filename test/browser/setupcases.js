@@ -23,14 +23,14 @@
       check('Connect lists what was found', $all('#setupWiz .sw-found').map(r => [r.dataset.id, r.querySelector('.sw-mark').dataset.mark]),
         [['git', 'ok'], ['gh', 'ok'], ['claude', 'ok'], ['codex', 'optional'], ['ticket', 'ok'], ['jira', 'optional']]);
       check('and the folders, read-only text with the whole path in the tooltip', $all('#setupWiz .sw-folder').map(i => [i.tagName, i.textContent, i.title]), [['SPAN', '~/code', '/home/alex/code'], ['SPAN', '~/code/spaces', '/home/alex/code/spaces']]);
-      check('a missing tool offers the command that installs it, to copy (G-11)', [$1('#setupWiz .sw-found[data-id="codex"] .sw-cmd code').textContent, $all('#setupWiz .sw-found[data-id="git"] button').length], ['npm install -g @openai/codex', 0]);
+      check('a missing tool offers the command that installs it, to copy (G-11)', [$1('#setupWiz .sw-found[data-id="codex"] .sw-cmd code').textContent, $all('#setupWiz .sw-found[data-id="git"] button').map(b => [b.textContent, b.disabled])], ['npm install -g @openai/codex', [['Installed', true]]]); // found: the fix's place says so, off (w127b)
       const asked = CALLS.filter(c => c === 'GET /api/setup').length;
       $1('#setupWiz .sw-recheck').click();
       await until(() => CALLS.filter(c => c === 'GET /api/setup').length > asked && !$1('#setupWiz .sw-recheck').disabled);
       check('Check again looks again and repaints the rows', [CALLS.filter(c => c === 'GET /api/setup').length > asked, $all('#setupWiz .sw-found').length], [true, 6]);
       check('the side note wraps whole inside the aside (G-13)', (n => n.scrollWidth <= n.clientWidth + 1 && n.getBoundingClientRect().height > 20)($1('#setupWiz .sw-aside-note')), true);
-      check('the footer offers Skip with what it keeps, and Continue', [$1('#setupWiz .sw-skip').textContent, $1('#setupWiz .sw-skipline').textContent, $1('#setupWiz .sw-next').textContent, $1('#setupWiz .sw-back').hidden],
-        ['Skip the rest: use the defaults', 'Claude Code · Rail + Tree · JetBrains keys', 'Continue', true]);
+      check('the footer offers Skip with what it keeps, and Continue; Back keeps its place on the first step, off (w127b)', [$1('#setupWiz .sw-skip').textContent, $1('#setupWiz .sw-skipline').textContent, $1('#setupWiz .sw-next').textContent, $1('#setupWiz .sw-back').hidden, $1('#setupWiz .sw-back').disabled, $1('#setupWiz .sw-back').title],
+        ['Skip the rest: use the defaults', 'Claude Code · Rail + Tree · JetBrains keys', 'Continue', false, true, 'This is the first step']);
 
       $1('#setupWiz [data-act="jira"]').click();
       let form = $1('.modal.sj-dialog');
@@ -54,8 +54,10 @@
       $1('.sj-token', form).value = 'tok';
       $1('.sj-ok', form).click();
       await until(() => !form.isConnected);
-      check('Connect Jira… checks and connects', [POSTS['POST /api/setup/jira'][1], $1('#setupWiz .sw-found[data-id="jira"] .sw-mark').dataset.mark, $1('#setupWiz .sw-found[data-id="jira"] span:last-child').textContent],
-        [{ site: 'acme.atlassian.net', email: 'alex@example.com', token: 'tok' }, 'ok', 'connected · acme.atlassian.net']);
+      // connected, its Connect Jira… place says so, off (w127b)
+      check('Connect Jira… checks and connects', [POSTS['POST /api/setup/jira'][1], $1('#setupWiz .sw-found[data-id="jira"] .sw-mark').dataset.mark, $1('#setupWiz .sw-found[data-id="jira"] > span[title]').textContent,
+        (b => b && [b.textContent, b.disabled])($1('#setupWiz .sw-found[data-id="jira"] .sw-done'))],
+        [{ site: 'acme.atlassian.net', email: 'alex@example.com', token: 'tok' }, 'ok', 'connected · acme.atlassian.net', ['Connected', true]]);
 
       next();
       check('How it works: eight stages, you act on four', [step(), $all('#setupWiz .sw-stage').length, $all('#setupWiz .sw-stage[data-actor="you"]').length, steps().slice(0, 2)], ['how', 8, 4, ['done', 'cur']]);
@@ -81,8 +83,8 @@
       check('VS Code keys are shown but later', $all('#setupWiz .set-card[disabled] b').map(b => b.textContent), ['JetBrains keys', 'VS Code keys']);
 
       next();
-      check('Ready sums up the picks and the four places', [step(), $1('#setupWiz .sw-found[data-id="agent"] span:last-child').textContent, $all('#setupWiz .sw-place b').map(b => b.textContent), $1('#setupWiz .sw-next').textContent, $1('#setupWiz .sw-skipbox').hidden],
-        ['ready', 'Claude Code · planning Max · QA in its own sandbox · permissions Ask every time · 6 passes', ['Home', 'Board', '⌘K · ⌘J', '? bottom right'], 'Save and open Home', true]);
+      check('Ready sums up the picks and the four places', [step(), $1('#setupWiz .sw-found[data-id="agent"] span:last-child').textContent, $all('#setupWiz .sw-place b').map(b => b.textContent), $1('#setupWiz .sw-next').textContent, $1('#setupWiz .sw-skipbox').hidden, $1('#setupWiz .sw-skip').disabled, $1('#setupWiz .sw-skip').title],
+        ['ready', 'Claude Code · planning Max · QA in its own sandbox · permissions Ask every time · 6 passes', ['Home', 'Board', '⌘K · ⌘J', '? bottom right'], 'Save and open Home', false, true, 'This is the last step']); // Skip in its place, off (w127b)
       check('Ready does not say saved before its button (G-12)', [$1('#setupWiz h1').textContent, /saved/i.test($1('#setupWiz .sw-body').textContent)], ['Ready', false]);
       $1('#setupWiz .sw-back').click();
       check('Back returns a step', step(), 'look');

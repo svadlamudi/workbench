@@ -1,0 +1,32 @@
+<!doctype html>
+<html lang="en"><head><meta charset="utf-8"><title>Workbench: the header's chip description before its off tools, in a browser</title>
+<!-- w127m: the workspace header's off tools (a disabled Pause) give way before its chip's description
+     is cut (run.mjs runs it in headless Chrome, again at 2560 (wide.js) for a 1440 window's header widths,
+     and in a 412 and a 380 wide frame: narrow.js): web/index.html as the app ships it, on crewstub.js's
+     stand-in server. hiddendchipfitcases.js writes its findings as JSON into #out. -->
+<base href="../../web/">
+<script src="../test/browser/crewstub.js"></script>
+<script>
+// no agent works in ACME-12: the header draws its Pause off ("Not running", w127b)
+CREW.working = false;
+</script>
+<script>
+// INDEX is web/index.html as the app ships it, its web fonts left out: the page reaches no network.
+window.INDEX = (() => {
+  const x = new XMLHttpRequest();
+  x.open('GET', 'index.html', false);
+  x.send();
+  return x.responseText.replace(/<link[^>]*fonts\.(googleapis|gstatic)\.com[^>]*>\n?/g, '');
+})();
+const part = tag => INDEX.slice(INDEX.indexOf(`<${tag}>`) + tag.length + 2, INDEX.indexOf(`</${tag}>`));
+document.write(part('head'));
+</script>
+</head><body>
+<script>document.write(part('body'));</script>
+<pre id="out">pending</pre>
+<script src="../test/browser/upon.js"></script>
+<script src="../test/browser/narrow.js"></script>
+<script src="../test/browser/wide.js"></script>
+<script src="../test/browser/wordcut.js"></script>
+<script src="../test/browser/hiddendchipfitcases.js"></script>
+</body></html>

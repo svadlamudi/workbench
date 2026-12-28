@@ -300,6 +300,16 @@
       CB.artifacts.report('ACME-12-qa-4.md');
       await until(() => !!$1('#rpArtifacts .af-report figure[data-name]'));
       check('a criterion in the report shows its captures', $all('#rpArtifacts .af-report figure[data-name]').map(f => f.dataset.name).includes('acme-12_after_approved.png'), true);
+      {
+        // w127e: a report with no comments keeps its comments chip, off, reading 0, saying why; a click picks nothing
+        const chip = $1('#rpArtifacts .af-src [data-dc-chip]');
+        check('w127e: no comments on the report: its comments chip keeps its place, off, reading 0, saying why', chip && [chip.textContent.trim(), chip.disabled, chip.title], ['0', true, 'No comments on these documents']);
+        if (chip) {
+          chip.dispatchEvent(new MouseEvent('contextmenu', { bubbles: true, cancelable: true }));
+          await sleep(100);
+          check('w127e: a right click on it opens no menu', $all('#menu .mi').filter(m => m.getClientRects().length).length, 0);
+        }
+      }
       check('the Report leads with who ran it, when and where: the verdict and the tally are the head\'s alone (A2-37)', [$all('#rpArtifacts .qa-sum .pa-ck').length, $all('#rpArtifacts .qa-sum .pa-kv .k').map(k => k.textContent).filter(k => /Verdict|Criteria/.test(k)), $all('#rpArtifacts .tp-status').length], [0, [], 1]);
       check('the Report at 380: nothing off the edge', spill(), []);
       const folds = () => $all('#rpArtifacts .af-report .qa-rf[data-fold]');

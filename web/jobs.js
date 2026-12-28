@@ -184,11 +184,12 @@
     const t0Of = r => performance.now() - Math.max(0, (A() ? A().now() : Date.now()) - (r.at || 0));
     const partsOf = r => (opts.parts ? opts.parts(r, mode) : recordParts(r, { ended: mode === 'end', left: opts.left }));
     const paintParts = r => { const el = body.querySelector('.jb-parts'), html = partsOf(r); if (el && html != null && el.innerHTML !== html) el.innerHTML = html; };
-    const lineOpts = r => ({ ...J.line(r), t0: t0Of(r), cancel: r.can && r.can.stop ? { label: 'Stop', run: () => A() && A().stop(id) } : null });
+    // Stop keeps its place while the job runs, off while it cannot stop: "Can't stop" (w127b)
+    const lineOpts = r => ({ ...J.line(r), t0: t0Of(r), cancel: r.can && r.can.stop ? { label: 'Stop', run: () => A() && A().stop(id) } : { label: 'Can\'t stop', off: 'It can\'t be stopped now' } });
     const keepWords = r => { const u = J.usually(r.job && r.job.usually); return (u ? `Usually ${u}. ` : '') + 'It keeps going if you leave.'; };
 
     function running(r) {
-      if (mode !== 'run' || (!!(r.can && r.can.stop) !== !!body.querySelector('.ld-cancel'))) {
+      if (mode !== 'run' || (!!(r.can && r.can.stop) !== !!body.querySelector('.ld-cancel:not(:disabled)'))) {
         mode = 'run';
         endKey = '';
         if (line) line.end();

@@ -269,6 +269,33 @@ const reviewstageutil = (() => {
     return { event, inline: inline.map(c => ({ id: c.id, file: where(c), body: String(c.body || '') })), folded: out.length, body: text };
   }
 
+  // ---- Covers (w127a): the Submit dialog's right pane, every draft by PR then file
+
+  // coverWords are a draft's first words as Covers lists them: its first line, a kind's prefix
+  // ("Blocking:", "nit:", "Q:") left out, as its kind stands beside them, its first letter up.
+  const coverWords = c => firstLine(c).replace(/^\s*(?:blocking|nit|q|question|point)\s*:\s*/i, '').replace(/^./, x => x.toUpperCase());
+  // coverOrder sorts a PR's drafts as GitHub lists a review's comments: by file, the new side before
+  // the old, then by line (reviewutil.githubGroups's order, the outdated ones among them).
+  const coverOrder = (a, b) => (a.file < b.file ? -1 : a.file > b.file ? 1 : 0) || (a.side === b.side ? 0 : a.side === 'new' ? -1 : 1) || a.start - b.start;
+  // coverFiles lists a PR's drafts by file, in coverOrder: [{path, dir, name, drafts}], path the
+  // file's in its repo (its PR's folder left out), dir its folders ('' at the top) and name the rest.
+  function coverFiles(drafts) {
+    const out = [];
+    for (const c of [...list(drafts)].sort(coverOrder)) {
+      const path = String(c.file || '').split('/').slice(1).join('/');
+      let f = out[out.length - 1];
+      if (!f || f.path !== path) {
+        const cut = path.lastIndexOf('/');
+        f = { path, dir: cut < 0 ? '' : path.slice(0, cut), name: path.slice(cut + 1), drafts: [] };
+        out.push(f);
+      }
+      f.drafts.push(c);
+    }
+    return out;
+  }
+  // coversCount is Covers' count: what goes in how many files, or how many of all the drafts go.
+  const coversCount = (going, all, files) => (going === all ? `${plural(going, 'comment')} in ${plural(files, 'file')}` : `${going} of ${plural(all, 'draft')} go · ${plural(files, 'file')}`);
+
   // outdatedPicked are the drafts a push left without their lines that are still in: they keep a
   // publish from going until each is moved or dropped.
   const outdatedPicked = comments => list(comments).filter(c => c && c.status === 'outdated' && !c.round && !c.out && !c.github);
@@ -331,7 +358,7 @@ const reviewstageutil = (() => {
   const cleanText = (n, alone = true) => `When ${n === 1 ? 'it merges' : `${allOf(n)} merge`}, ${alone ? 'Workbench removes' : 'Clean up shows in the header: it removes'} the ${plural(n, 'worktree')} and the review agent; your comments stay on GitHub.`;
 
   return { prsOf, pushedSince, reviewStageOf, reviewerWorking, recheckOf, recheckLine, recheckNext, RECHECK_GRACE, pushesOf, behindText, freshAnswer, loadingStage, requestCards, requestPath, requestItem, requestHead, requestFrom, startConsequence,
-    kindOf, kindText, publishLabel, publishSub, previewOf, outdatedPicked, moveLabel, moveConsequence, outdatedNote,
+    kindOf, kindText, publishLabel, publishSub, previewOf, coverWords, coverFiles, coversCount, outdatedPicked, moveLabel, moveConsequence, outdatedNote,
     threadState, threadDone, approveTargets, prRef, approveLabel, approveConfirm, approveConsequence, approvedRows, watchText, cleanText, approvedCleanText, cleanedText,
     notPublished, keptLabel, keptConsequence, selfSteps, requestAsk, pushedText, cleanupBlock, isGone, isReviewer, unreadPRs, firstLayout };
 })();

@@ -31,8 +31,12 @@
     check('at 3 s one line under the skeleton says "Still loading…", no Try again yet', [tree().querySelectorAll('.pa-sk').length, [...tree().querySelectorAll('.pa-still')].map(e => e.textContent), tree().querySelectorAll('[data-pa="retry"]').length], [6, ['Still loading…'], 0]);
     await at(8400);
     const retry = tree().querySelector('.pa-still [data-pa="retry"]');
-    check('at 8 s the line has Try again, and the status bar says the server is slow', [!!retry && retry.textContent, shown(conn()), conn().textContent.startsWith('Workbench is slow to answer. Still waiting.'), CB.reach.slow(), CB.reach.down(), CB.boot.done, says('No project')],
-      ['Try again', true, true, true, false, false, 0]);
+    check('at 8 s the line has Try again', [!!retry && retry.textContent, CB.boot.done, says('No project')], ['Try again', false, 0]);
+    // the band's clock is the probe's: sent at the skeleton's stage, given up 8 s on (PROBE_TIMEOUT),
+    // so it lands as late as a long task at boot holds that stage's timer
+    await until(() => CB.reach.slow(), 1000);
+    check('the probe unanswered for 8 s: the status bar says the server is slow', [shown(conn()), conn().textContent.startsWith('Workbench is slow to answer. Still waiting.'), CB.reach.slow(), CB.reach.down(), CB.boot.done],
+      [true, true, true, false, false]);
     const asked = CALLS.filter(c => c === 'GET /api/profile').length;
     retry.click();
     await sleep(50);

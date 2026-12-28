@@ -270,7 +270,9 @@
       await until(() => rowOf('ui.stripStyle') && rowOf('ui.stripStyle').textContent.includes('override'));
       check('Settings › Layout counts the overrides', rowOf('ui.stripStyle').querySelector('.set-over').textContent.trim(), '1 workspace override this · Reset all');
       rowOf('ui.stripStyle').querySelector('[data-reset-all]').click();
-      check('Reset all clears them', [JSON.parse(localStorage.getItem('cb.layoutOverride.' + P.a12)), $1('#app').dataset.stripStyle, !!rowOf('ui.stripStyle').querySelector('.set-over')], [{}, 'label', false]);
+      const reset = () => rowOf('ui.stripStyle').querySelector('[data-reset-all]');
+      check('Reset all clears them; it stays in its place, off, with no override left (w127b)', [JSON.parse(localStorage.getItem('cb.layoutOverride.' + P.a12)), $1('#app').dataset.stripStyle, rowOf('ui.stripStyle').querySelector('.set-over').textContent.trim(), !!reset() && [reset().disabled, reset().title]],
+        [{}, 'label', 'Reset all', [true, 'No workspace overrides this']]);
       // a3-42: Reset order's toast has Undo, which puts the kept orders back; with none kept it says so
       {
         const orderKeys = () => Object.keys(localStorage).filter(k => k.startsWith('cb.ui.order.')).sort();

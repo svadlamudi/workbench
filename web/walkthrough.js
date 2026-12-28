@@ -891,7 +891,10 @@
     }
     const list = wtutil.otherTours(toursShown(), '', a.pid), here = list.filter(x => x.project === a.pid), other = list.filter(x => x.project !== a.pid);
     const saved = (here.length ? PU.sectionHead('This workspace', here.length) + here.map(tourRow).join('') : '') + (other.length ? PU.sectionHead('Other workspaces', other.length) + other.map(tourRow).join('') : '');
-    if (P.current || P.error || P.fetchError) return saved;
+    // under the saved ones Generate… keeps its place, off with why, while a walkthrough of these
+    // changes exists or the last run failed (w127e): the notice above offers Open, Regenerate… or Try again
+    const genWhy = P.current ? 'A walkthrough of these changes exists: Open it above, or Regenerate… once it is out of date' : P.error ? 'The last run failed: Try again above' : P.fetchError ? 'Cannot look for a walkthrough: Try again above' : '';
+    if (genWhy) return saved ? saved + `<div class="wk-more">${PU.btn('Generate…', { act: 'gen-dialog', disabled: true, tip: genWhy })}</div>` : saved;
     return saved ? saved + `<div class="wk-more">${PU.btn('Generate…', { act: 'gen-dialog' })}</div>` : emptyHTML(wtutil.walkAbout(P.view));
   }
 

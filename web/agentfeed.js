@@ -58,16 +58,22 @@
   if (CB.pane && CB.pane.summary) CB.pane.summary('agent', () => { const it = current(), w = stateWord(it, it && CB.crew ? CB.crew.activity(it.path) : null); return w ? w[0].toUpperCase() + w.slice(1) : ''; });
 
   const TAB_ICON = { feed: 'list', chats: 'comment', terminal: 'terminal' };
+  // headHTML is the session's head: its title, Feed, Chats and Open terminal, and Stop, each drawn in
+  // every state, a control that cannot act disabled with why as its tooltip (w127c): with no session
+  // Feed and Open terminal, the chat shown; Stop, with no agent working, reads "Not running"
+  const NO_SESSION = 'No agent session in this workspace';
   function headHTML(it, s) {
     const a = it && CB.crew ? CB.crew.activity(it.path) : null;
-    const word = stateWord(it, a), feed = !!s;
-    const tabs = [['feed', 'Feed', !feed ? 'No agent session in this workspace' : ''], ['chats', 'Chats', ''], ['terminal', 'Open terminal', !feed ? 'No agent session in this workspace' : '']];
+    const word = stateWord(it, a), feed = !!s, shown = mode === 'feed' && !feed ? 'chats' : mode;
+    const tabs = [['feed', 'Feed', !feed ? NO_SESSION : ''], ['chats', 'Chats', ''], ['terminal', 'Open terminal', !feed ? NO_SESSION : '']];
     const label = (icon, text) => `${CB.icon(icon, 12)}<span class="af-tab-l" data-whole="${esc(text)}">${esc(text)}</span>`;
+    const working = !!(it && it.state === 'work' && feed), stopWhy = !feed ? NO_SESSION : "The agent isn't working: nothing to stop";
+    const stop = working ? `<button class="btn af-stop" data-af="stop" title="Interrupts the agent at once (Esc Esc)" data-tip="Interrupts the agent at once (Esc Esc)">${label('stop', 'Stop')}</button>`
+      : `<button class="btn af-stop" data-af="stop" disabled title="${esc(stopWhy)}" data-tip="${esc(stopWhy)}">${label('stop', 'Not running')}</button>`;
     // D-02: this line is the ticket session's, named so beside the chats: "Session · waiting"
     return `<span class="af-title" title="The workspace's agent session, not the chat below">${CB.icon('bot', 12)}<b>Session</b>${word ? ` <span class="af-state" data-st="${esc(it.state)}" data-mo="">${esc(word)}</span>` : ''}</span>`
-      + `<span class="af-switch" role="tablist">${tabs.map(([id, name, off]) => `<button class="af-tab" role="tab" data-af="${id}" aria-selected="${mode === id && !(off && id === 'feed') ? 'true' : 'false'}"${off ? ` disabled title="${esc(off)}" data-tip="${esc(off)}"` : ''}>${label(TAB_ICON[id], name)}</button>`).join('')}</span>`
-      + `<span class="af-tools">${it && it.state === 'work' && feed ? `<button class="btn af-stop" data-af="stop" title="Interrupts the agent at once (Esc Esc)" data-tip="Interrupts the agent at once (Esc Esc)">${label('stop', 'Stop')}</button>` : ''}`
-      + '</span>';
+      + `<span class="af-switch" role="tablist">${tabs.map(([id, name, off]) => `<button class="af-tab" role="tab" data-af="${id}" aria-selected="${shown === id ? 'true' : 'false'}"${off ? ` disabled title="${esc(off)}" data-tip="${esc(off)}"` : ''}>${label(TAB_ICON[id], name)}</button>`).join('')}</span>`
+      + `<span class="af-tools">${stop}</span>`;
   }
 
   // ---- the feed: the question pinned first and whole, the agent's words, its tool calls folded into
@@ -186,8 +192,8 @@
   }
 
   // patchHead draws the head again in place (its first draw and any other shape only change): the
-  // state word cross-fades as its box eases to its width, the tabs are the same buttons with their
-  // state set on them, and Stop comes in and goes by its width. A click never lands on a swapped button.
+  // state word cross-fades as its box eases to its width, and the tabs and Stop are the same buttons
+  // with their state set on them. A click never lands on a swapped button.
   function patchHead(html, was) {
     const M = CB.motion && was && !CB.motion.reduced() ? CB.motion : null;
     const t = document.createElement('template');
@@ -199,8 +205,9 @@
     const w = title.querySelector('.af-state'), w0 = title0.querySelector('.af-state');
     if (w && w0) { w0.dataset.st = w.dataset.st; M.text(w0, w.textContent); }
     else if (title.innerHTML !== title0.innerHTML) M.resize(title0, () => { title0.innerHTML = title.innerHTML; });
-    const bs = [...tabs.children], bs0 = [...tabs0.children];
-    if (bs.length === bs0.length && bs.every((b, i) => b.dataset.af === bs0[i].dataset.af)) {
+    const patch = (row, row0) => {
+      const bs = [...row.children], bs0 = [...row0.children];
+      if (bs.length !== bs0.length || !bs.every((b, i) => b.dataset.af === bs0[i].dataset.af)) { row0.innerHTML = row.innerHTML; return; }
       bs.forEach((b, i) => {
         const b0 = bs0[i];
         for (const k of ['aria-selected', 'title', 'data-tip']) if (b.hasAttribute(k)) b0.setAttribute(k, b.getAttribute(k)); else b0.removeAttribute(k);
@@ -208,12 +215,10 @@
         const l0 = b0.querySelector('.af-tab-l');
         if (!l0 || l0.dataset.whole !== b.querySelector('.af-tab-l').dataset.whole) b0.innerHTML = b.innerHTML;
       });
-    } else tabs0.innerHTML = tabs.innerHTML;
-    const stop = tools.querySelector('.af-stop'), stop0 = tools0.querySelector('.af-stop:not(.mo-ghost)');
-    // fitted before Stop comes in, so that it grows to the width it keeps; fitted again once it has gone
+    };
+    patch(tabs, tabs0);
+    patch(tools, tools0);
     fitHead();
-    if (stop && !stop0) { tools0.append(stop); fitHead(); M.enter(stop, { axis: 'x', dy: 0 }); }
-    else if (!stop && stop0) M.leave(stop0, fitHead, { axis: 'x', dy: 0 });
   }
 
   // fitHead keeps the head's title, tabs and Stop inside it at every width the pane gets (the bottom
@@ -223,7 +228,8 @@
   // left), "Open terminal" is cut at a word ("Open…"), and then each control down to its icon, Open
   // terminal, Stop, Chats and Feed in turn, a control cut keeping its whole name as its accessible
   // name and its tooltip (as the composer's pickers do, agent.js fitPicks); then the title's icon goes
-  // (all of that fits 88px, 118 with Stop). Narrower, a pane no one reads in (68px: the sidebar kept
+  // (all of that fits 118px, Stop drawn in every state since w127c: "Stop" or "Not running").
+  // Narrower, a pane no one reads in (68px: the sidebar kept
   // beside the Agent at 380), the controls not shown go in the same order rather than be cut, the
   // tab shown staying, each then an item of the slot head's ⋯ (droppedItems); under that one the
   // switch is clipped, never scrolled (crew.css .tight).
@@ -280,7 +286,7 @@
     host.classList.toggle('af-mode-feed', showFeed);
     const html = headHTML(it, s);
     if (html !== lastHTML) { const was = lastHTML; lastHTML = html; patchHead(html, was); }
-    headEl.classList.toggle('hidden', !s); // no session: nothing to switch between, so no row of dead tabs
+    headEl.classList.toggle('hidden', !it); // no workspace (beside the board, a tab): no session to have
     feedEl.classList.toggle('hidden', !showFeed);
     if (showFeed) paintFeed(it, s);
     markStrip(it);

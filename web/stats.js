@@ -121,7 +121,7 @@
     const empty = !!st.history && !st.err && SU.isEmpty(st.history);
     const tiles = st.history && !empty ? T.throughput(st.history, { period: per }) : [];
     const seg = host.querySelector('.sx-seg');
-    seg.hidden = empty;
+    // the periods stand with nothing shipped yet, off, saying why (w127d)
     // a radio group: one Tab stop, the period picked, and the arrows move it. Its buttons are made once
     // and only marked at each paint, so a repaint (each poll that brings news) leaves the keyboard on them.
     if (seg.children.length !== PERIODS.length) seg.innerHTML = PERIODS.map(([id, label]) => `<button role="radio" data-p="${id}">${label}</button>`).join('');
@@ -130,6 +130,8 @@
       b.setAttribute('aria-checked', String(on));
       b.tabIndex = on ? 0 : -1;
       b.classList.toggle('on', on);
+      b.disabled = empty;
+      if (empty) b.title = 'Nothing shipped yet: periods show once tickets ship'; else b.removeAttribute('title');
     }
     host.querySelector('.sx-spin').classList.toggle('hidden', !st.loading || !st.history);
     host.querySelector('.sx-ticketslot').innerHTML = st.key ? ticketHTML(st.key) : '';
@@ -159,6 +161,7 @@
       '<div class="sx-now"><div class="sx-head sx-nowhead" hidden><h2>Now</h2></div><div class="sx-tiles sx-extra"></div></div></div>';
     host.onclick = e => {
       const b = e.target.closest('[data-p]');
+      if (b && b.disabled) return;
       if (b && CB.prefs) { CB.prefs.set(PERIOD_KEY, b.dataset.p); st.sel = null; paint(); return; }
       if (e.target.closest('[data-close]')) { closeBehind(); return; }
       const key = e.target.closest('button[data-key]');

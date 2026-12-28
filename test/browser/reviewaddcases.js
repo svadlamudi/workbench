@@ -168,6 +168,10 @@
       check('CB.jobs.line draws the job\'s line where its work lands while it runs', words(spotLine.querySelector('.ld-t')), 'Adding 2 PRs · reading NEW-21 from GitHub');
       check('its card is on the board at once, in To review where it lands, its rows barred while the add reads them',
         A.seen('NEW-21'), { lane: 'toreview', add: 'reading', rows: ['web#21 …', 'web#22 …'], line: 'Reading 2 PRs…', why: '', acts: [] });
+      check('w127e: while the add holds it, the card keeps Run reviewer and Open, off, saying what holds them; a click runs nothing',
+        await (async () => { const bs = [...A.cardBy('NEW-21').querySelectorAll('.bc-marks .tbtn')], runs = RUNS.length, opened = OPENED.length; bs.forEach(b => b.click()); await sleep(50);
+          return [bs.map(b => [words(b), b.disabled, b.title]), RUNS.length - runs, OPENED.length - opened]; })(),
+        [[['Run reviewer', true, 'Reading 2 PRs…'], ['Open review workspace', true, 'Reading 2 PRs…']], 0, 0]);
       answer('pr', PR(21), { row: row(21, 'Cache the totals', 40, 3) });
       await until(() => (A.seen('NEW-21') || {}).rows && A.seen('NEW-21').rows[0] === 'web#21 +40-3' && jparts(dlg)[0] === 'NEW-21 Reading 1 PR…');
       check('the first PR read fills in its row; the second is still barred; the dialog says so too', A.seen('NEW-21'), { lane: 'toreview', add: 'reading', rows: ['web#21 +40-3', 'web#22 …'], line: 'Reading 1 PR…', why: '', acts: [] });
@@ -178,8 +182,8 @@
       bound.stop();
       spotLine.remove();
       check('read, it is a card like any other: its rows, its actions, no job line; with the board in view, its end says nothing',
-        [A.seen('NEW-21'), [...A.cardBy('NEW-21').querySelectorAll('.bc-marks .tbtn')].map(words), TOASTS],
-        [{ lane: 'toreview', add: '', rows: ['web#21 +40-3', 'web#22 +5-1'], line: '', why: '', acts: [] }, ['Open review workspace'], []]);
+        [A.seen('NEW-21'), [...A.cardBy('NEW-21').querySelectorAll('.bc-marks .tbtn')].map(b => [words(b), b.disabled]), TOASTS],
+        [{ lane: 'toreview', add: '', rows: ['web#21 +40-3', 'web#22 +5-1'], line: '', why: '', acts: [] }, [['Run reviewer', true], ['Open review workspace', false]], []]);
     });
 
     // ---- Add & start review, watched to its end: the result in the dialog, no toast
@@ -215,6 +219,12 @@
       answer('open', 'NEW-22', { path: '/home/you/code/spaces/review-new-22' });
       await until(() => S.waiting('run', '/home/you/code/spaces/review-new-22'));
       MARKS.push({ kind: 'review', key: 'NEW-22', path: '/home/you/code/spaces/review-new-22', prs: [{ url: PR(31) }], trees: [] });
+      CB.reviewBoard.refresh();
+      await until(() => !!A.cardBy('NEW-22') && !!A.cardBy('NEW-22').querySelector('.bc-marks [data-rb="open"][aria-label="Open"]'), 8000, 'its review space read while the add still holds it');
+      check('w127e: its space made while the add still holds it, Run reviewer and Open keep their place, off, saying what holds them; a click opens nothing',
+        await (async () => { const bs = [...A.cardBy('NEW-22').querySelectorAll('.bc-marks .tbtn')], opened = OPENED.length; bs.forEach(b => b.click()); await sleep(50);
+          return [bs.map(b => [b.getAttribute('aria-label'), b.disabled, b.title]), OPENED.length - opened]; })(),
+        [[['Run reviewer', true, 'Starting the review…'], ['Open', true, 'Starting the review…']], 0]);
       answer('run', '/home/you/code/spaces/review-new-22', { name: 'review-new-22-1' });
       await until(() => dlg.dataset.state === 'done' && !!recOf(job) && recOf(job).seen);
       check('ended while you watch, the result takes the line\'s place, said here and in no toast, its record seen: Open review space and Done, Done focused; nothing opened by itself',
@@ -418,6 +428,21 @@
       check('Add & start review, off, wears the plain button\'s fill, not the action\'s colour', [ok.disabled, fill(ok) === fill(dlg.querySelector('.add'))], [true, true]);
       dlg.querySelector('.rb-fopen').click();
       check('Open goes straight to its ticket\'s workspace, the dialog closed', [window.WENT, !!A.q('.modal.rb-paste')], [['/ws/PROJ-9'], false]);
+      {
+        // w127e: no workspace of its ticket here: Open keeps its place, off, saying why; a click goes nowhere
+        const inv = window.INVENTORY;
+        window.INVENTORY = [];
+        CB.reviewBoard.addPRs(PR(95));
+        dlg = A.q('.modal.rb-paste');
+        await until(() => !!dlg.querySelector('.rb-yours'), 4000, 'the read marks it yours');
+        const open = dlg.querySelector('.rb-fopen');
+        open.click();
+        check('w127e: your PR with no workspace for its ticket here: Open off, saying why; a click goes nowhere', [words(open), open.disabled, open.title, window.WENT, !!A.q('.modal.rb-paste')],
+          ['Open', true, 'No workspace for this ticket here', ['/ws/PROJ-9'], true]);
+        dlg.querySelector('.cancel').click();
+        await until(() => !A.q('.modal.rb-paste'), 4000, 'the dialog closes');
+        window.INVENTORY = inv;
+      }
 
       const posts = POSTS.length;
       CB.reviewBoard.addPRs(`${PR(95)}\n${PR(96)}`);

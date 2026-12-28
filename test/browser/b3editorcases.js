@@ -306,12 +306,17 @@
       // the count's fade is read as its words change (upon.js), not once the width settled: a loaded run
       // wakes past its 100 ms end (r22)
       const wordsWas = words(count), faded = upon(() => words(count) !== wordsWas && count.getAnimations().length > 0, 5000);
-      await fitAt(900, 'cb-rv-narrow');
+      await fitAt(1000, 'cb-rv-narrow');
       const countAnims = (await faded) ? 1 : 0;
       for (const a of document.getAnimations()) a.finish();
       CB.motion.reduced(null);
-      check('at 900px the count is the sentence again, and Collapse is back', [words(count), !!bar.querySelector('[data-a="collapse"]').offsetParent], ['1 difference, 0 reviewed', true]);
+      check('at 1000px the count is the sentence again, and Collapse is back', [words(count), !!bar.querySelector('[data-a="collapse"]').offsetParent], ['1 difference, 0 reviewed', true]);
       check('owner MO-flows-4: the count cross-fades to its new words in tabular figures', [countAnims >= 1, count.classList.contains('mo-n'), getComputedStyle(count).fontVariantNumeric], [true, true, 'tabular-nums']);
+      // w127j: at 900px the wide bar (the filter and Undo Revert always drawn, w127e) does not fit: it
+      // is snug, as narrow, so nothing in it is cut off: the short count, the filter in the ⋯
+      await fitAt(900, 'cb-rv-narrow');
+      check('w127j: at 900px the bar is snug where the wide form does not fit: nothing cut, the count short, its title the sentence',
+        [fits(), rvRoot.classList.contains('cb-rv-snug'), words(count), count.title, !!bar.querySelector('[data-a="more"]').offsetParent], [true, true, '0/1', '1 difference, 0 reviewed', true]);
       rvRoot.style.width = rvRoot.style.flex = '';
       // ---- G-03: a picture opens as a picture, another binary says what it is
       const bin = () => q('.eg.active .eg-bin');

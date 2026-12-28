@@ -1920,7 +1920,7 @@ test('tells a bare ticket, with nothing to work in, and the one a track left in 
   withProfile(PROFILE_OFF, () => assert.ok(bareTicket(tracked) && !retrackable(tracked), 'no ticket tool to finish the track'));
 });
 
-const { JIRA_SEARCH_MIN, HIT_ACTS, jiraQuery, searchOutcome, hitActs, assigneeLabel, jiraFound, takeOverWords, assignOutcome } = require('../web/dashutil.js');
+const { JIRA_SEARCH_MIN, HIT_ACTS, jiraQuery, searchOutcome, hitActs, hitShowOff, assigneeLabel, jiraFound, takeOverWords, assignOutcome } = require('../web/dashutil.js');
 
 test('searches Jira for a query of two characters or more, its white space collapsed, and for the key a key or a link names', () => {
   assert.strictEqual(JIRA_SEARCH_MIN, 2);
@@ -1951,19 +1951,20 @@ test('offers on the row of an issue Jira found what the issue takes', () => {
     url: 'https://example.atlassian.net/browse/DEMO-20', onBoard: false, trackable: false, ...extra });
   assert.deepStrictEqual(Object.keys(HIT_ACTS), ['assign', 'show', 'track', 'start', 'jira', 'copy']);
   assert.strictEqual(HIT_ACTS.assign, 'Assign to me');
-  assert.deepStrictEqual(hitActs(hit(), false), ['assign', 'start', 'jira', 'copy']);
-  assert.deepStrictEqual(hitActs(hit({ mine: true }), false), ['start', 'jira', 'copy'], 'yours: nothing to assign');
-  assert.deepStrictEqual(hitActs(hit({ mine: null, assignee: 'Ada Example' }), false), ['start', 'jira', 'copy'], 'whose it is unknown: Assign to me could not tell');
-  assert.deepStrictEqual(hitActs(hit({ category: 'indeterminate', assignee: 'Grace Example', trackable: true }), false), ['assign', 'track', 'start', 'jira', 'copy'],
-    'one Track on board takes');
-  assert.deepStrictEqual(hitActs(hit({ status: 'Ready to Ship', category: 'indeterminate' }), false), ['assign', 'start', 'jira', 'copy'],
-    'not one the server says Track on board refuses, Ready to Ship or an epic');
-  assert.deepStrictEqual(hitActs(hit({ trackable: true, onBoard: true }), false), ['assign', 'start', 'jira', 'copy'], 'one the ledger has is not tracked again');
-  assert.deepStrictEqual(hitActs(hit({ trackable: true }), true), ['assign', 'show', 'start', 'jira', 'copy'], 'one the board has a card of shows it');
-  assert.deepStrictEqual(hitActs(hit({ mine: true, type: 'Epic' }), false, true), ['show', 'jira', 'copy'], 'an epic of yours shows its section, which holds its work');
-  assert.deepStrictEqual(hitActs(hit({ url: '' }), false), ['assign', 'start'], 'no link to open, nor one to copy');
-  withProfile(PROFILE_OFF, () => assert.deepStrictEqual(hitActs(hit({ category: 'indeterminate', trackable: true }), false), ['assign', 'start', 'jira', 'copy'],
-    'no Track on board without a ticket tool'));
+  // the Show / Track slot stands: Show off, saying why, where neither is offered (w127d2)
+  for (const [name, h, shown, section, want, off] of [
+    ['someone else\'s, not on the board: Show off', hit(), false, false, ['assign', 'show', 'start', 'jira', 'copy'], 'No card on the board yet'],
+    ['yours: nothing to assign', hit({ mine: true }), false, false, ['show', 'start', 'jira', 'copy'], 'No card on the board yet'],
+    ['whose it is unknown: Assign to me could not tell', hit({ mine: null, assignee: 'Ada Example' }), false, false, ['show', 'start', 'jira', 'copy'], 'No card on the board yet'],
+    ['one Track on board takes', hit({ category: 'indeterminate', assignee: 'Grace Example', trackable: true }), false, false, ['assign', 'track', 'start', 'jira', 'copy'], 'No card on the board yet'],
+    ['not one the server says Track on board refuses, Ready to Ship or an epic', hit({ status: 'Ready to Ship', category: 'indeterminate' }), false, false, ['assign', 'show', 'start', 'jira', 'copy'], 'No card on the board yet'],
+    ['one the ledger has is not tracked again', hit({ trackable: true, onBoard: true }), false, false, ['assign', 'show', 'start', 'jira', 'copy'], 'No card on the board yet'],
+    ['one the board has a card of shows it', hit({ trackable: true }), true, false, ['assign', 'show', 'start', 'jira', 'copy'], ''],
+    ['an epic of yours shows its section, which holds its work', hit({ mine: true, type: 'Epic' }), false, true, ['show', 'jira', 'copy'], ''],
+    ['no link to open, nor one to copy', hit({ url: '' }), false, false, ['assign', 'show', 'start'], 'No card on the board yet'],
+  ]) assert.deepStrictEqual([hitActs(h, shown, section), hitShowOff(h, shown, section)], [want, off], name);
+  withProfile(PROFILE_OFF, () => assert.deepStrictEqual(hitActs(hit({ category: 'indeterminate', trackable: true }), false), ['assign', 'show', 'start', 'jira', 'copy'],
+    'no Track on board without a ticket tool: Show stands off'));
 });
 
 test('words whose an issue Jira found is, and what a search of Jira found', () => {

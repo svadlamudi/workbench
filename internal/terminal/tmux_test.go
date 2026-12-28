@@ -203,6 +203,7 @@ func TestTmuxError(t *testing.T) {
 		{"no server running on /tmp/tmux-501/x", ErrNoSession},
 		{"error connecting to /tmp/tmux-501/x (No such file or directory)", ErrNoSession},
 		{"server exited unexpectedly", ErrNoSession},
+		{"no current target", ErrNoSession},
 		{"duplicate session: x", errSessionExists},
 		{"respawn pane failed: pane x:0.0 still active", errPaneActive},
 	} {

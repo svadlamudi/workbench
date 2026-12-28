@@ -18,7 +18,7 @@
   const $all = s => [...document.querySelectorAll(s)];
   const shown = el => !!el && !el.classList.contains('hidden') && getComputedStyle(el).display !== 'none';
   const base = p => p.split('/').pop();
-  const chips = () => $all('#wsnav .wn-chip').map(b => `${b.textContent}${b.getAttribute('aria-pressed') === 'true' ? ' ✓' : ''}`);
+  const chips = () => $all('#wsnav .wn-chip:not(:disabled)').map(b => `${b.textContent}${b.getAttribute('aria-pressed') === 'true' ? ' ✓' : ''}`);
   const tabs = root => $all(`${root} .ws-scope`).map(b => `${b.textContent}${b.getAttribute('aria-selected') === 'true' ? ' ✓' : ''}`);
   const tree = () => $all('#wsnav .wn-body > *').map(n => (n.classList.contains('wn-divider') ? `— ${n.textContent}` : n.classList.contains('wn-sec')
     ? [n.querySelector('.wn-sname').textContent, n.querySelector('.wn-shead').classList.contains('shut'), [...n.querySelectorAll('.wn-row .wn-name')].map(k => k.textContent)] : n.className));

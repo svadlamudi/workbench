@@ -133,18 +133,21 @@
       await until(() => !tb(docked), 3000);
       // a tool the workspace starts to offer comes into its strip, its height growing so its
       // neighbours make room; one that goes stops being offered at once
-      const tool = $1('#rstrip .vs-btn[data-rtool]:not(.hidden)'), hooks = tool && CB.rpTabs[tool.dataset.rtool];
+      const tool = $1('#rstrip .vs-btn[data-rtool]:not(.hidden):not(:disabled)'), hooks = tool && CB.rpTabs[tool.dataset.rtool];
       if (hooks) {
         const realOffered = hooks.offered;
         CB.motion.reduced(false);
         const slotsAgain = () => $1('#splitBot').dispatchEvent(new MouseEvent('dblclick', { bubbles: true }));
         hooks.offered = () => false;
         slotsAgain();
-        const gone = tool.classList.contains('hidden');
+        const gone = [tool.classList.contains('hidden'), tool.disabled];
         hooks.offered = realOffered || (() => true);
         slotsAgain();
         const props = tool.getAnimations().map(a => Object.keys(a.effect.getKeyframes()[0]).filter(k => ['opacity', 'height'].includes(k)).join(' ')).sort();
-        check('a tool a workspace starts to offer comes into its strip, fading in as its place opens (MO-chrome-11)', [gone, tool.classList.contains('hidden'), props], [true, false, ['height', 'opacity']]);
+        // w127b: a tool beside a workspace's editor that has nothing in it keeps its place, off, so it
+        // turns on where it stood; one its place leaves out still comes in (MO-chrome-11)
+        if (STRIP_WHY[tool.dataset.rtool]) check('a tool a workspace starts to offer turns on in the place it kept, off, nothing moving (w127b)', [gone, tool.classList.contains('hidden'), tool.disabled, props], [[false, true], false, false, []]);
+        else check('a tool a workspace starts to offer comes into its strip, fading in as its place opens (MO-chrome-11)', [gone[0], tool.classList.contains('hidden'), props], [true, false, ['height', 'opacity']]);
         document.getAnimations().forEach(a => { if (a.effect.getTiming().iterations !== Infinity) a.finish(); });
         await sleep(0);
         CB.motion.reduced(null);
@@ -184,7 +187,9 @@
     check('the header\'s right group ends with Message agent and the workspace menu', tools0.slice(-2), ['agent', 'more']);
     dragTo(rb('more'), rb('agent'), { axis: 'x' });
     const r1 = [...r0.filter(id => id !== 'agent' && id !== 'more'), 'more', 'agent'];
-    check('the workspace menu dragged before Message agent: kept by the tools\' ids, no menu opened', [rightNow(), kept('header.right'), !CB.menu.isOpen()], [r1, ['more', 'agent'], true]);
+    // Pause keeps its place in a ticket's workspace, on or off (w127b), so it is kept with the others
+    const pauseKept = r0.includes('pause') ? ['pause'] : [];
+    check('the workspace menu dragged before Message agent: kept by the tools\' ids, no menu opened', [rightNow(), kept('header.right'), !CB.menu.isOpen()], [r1, [...pauseKept, 'more', 'agent'], true]);
     if (rb('primary')) {
       const pr = rb('primary').getBoundingClientRect(), to = rb('agent').getBoundingClientRect();
       mouse('mousedown', rb('primary'), pr.left + 5, pr.top + 5);
@@ -194,7 +199,7 @@
     }
     rb('agent').focus();
     key('ArrowLeft', { altKey: true });
-    check('Alt+Left on Message agent moves it back before the menu', [rightNow().slice(-2), kept('header.right')], [['agent', 'more'], ['agent', 'more']]);
+    check('Alt+Left on Message agent moves it back before the menu', [rightNow().slice(-2), kept('header.right')], [['agent', 'more'], [...pauseKept, 'agent', 'more']]);
     key('ArrowRight', { altKey: true });
     // the git tools left the header: the branch is the status bar's one (Compare with is the Changes
     // head's menu and Pull its count), so no tool order is kept; the change nav is one tool in the pane

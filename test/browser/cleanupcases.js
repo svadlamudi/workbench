@@ -234,7 +234,7 @@
     const job = dialog().dataset.job;
     check('Clean up 2 sends the checked keys, in order, as a job, with no dry run flag', sent()[1], { keys: ['PROJ-12', 'PROJ-11'], job: true });
     check('the dialog becomes the job\'s view: its title, the line with Stop, Run in background alone and focused, a row per ticket waiting, the checkboxes and the What goes fold gone',
-      [text($('h2', dialog())), jline(), !!$('.jb-line .ld-cancel', dialog()), foot(), primaryFocused(), runRows(), plans(), dialog().querySelectorAll('.cu-pick').length, !!$('.cu-goes', dialog())],
+      [text($('h2', dialog())), jline(), !!$('.jb-line .ld-cancel:not(:disabled)', dialog()), foot(), primaryFocused(), runRows(), plans(), dialog().querySelectorAll('.cu-pick').length, !!$('.cu-goes', dialog())],
       ['Clean up finished tickets', 'Cleaning up 2 tickets', true, ['Run in background'], true, [['PROJ-12', 'ready'], ['PROJ-11', 'ready']], ['Waiting', 'Waiting'], 0, false]);
     await until(() => button() && button().dataset.act === 'job-open');
     check('the header\'s Clean up counts the run, and is a way back to it', [button().getAttribute('aria-label'), button().disabled, text(button())], ['Cleaning up 1 of 2', false, 'Cleaning up0/2']);

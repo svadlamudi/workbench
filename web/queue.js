@@ -247,12 +247,17 @@
   // holderItem is the holder's row and what it says of the lock: its reason, since when, until when it
   // holds it, handed over and not taken up yet, or that it ran out, and its build on the dev env; how its
   // session stands and since when (sessionLine), and for a lock handed over while its wait wasn't
-  // running, the nudge (nudgeLines); else that nobody holds it. Its session gone, Release stands out, and
-  // takes it out of the queue rather than queue it again, and Park is not offered, as no session is left
-  // to keep a wait running.
+  // running, the nudge (nudgeLines); else that nobody holds it, Park and Release standing off, Release
+  // reading "Not held" (w127d). Its session gone, Release stands out, and takes it out of the queue
+  // rather than queue it again, and Park is off, as no session is left to keep a wait running.
   function holderItem(v, data) {
     const x = v.holder;
-    if (!x) return { id: 'holder', html: `<div class="q-empty" data-id="holder">Nobody holds the ${h(envName())} lock.</div>` };
+    if (!x) {
+      const why = h(`Nobody holds the ${envName()} lock`);
+      return { id: 'holder', html: `<div class="q-row q-holding q-unheld" data-id="holder"><div class="q-main"><div class="q-line q-dim">Nobody holds the ${h(envName())} lock.</div></div>` +
+        `<span class="q-acts"><button class="tbtn" data-q="park-holder" aria-disabled="true" title="${why}">Park</button>` +
+        `<button class="tbtn q-release" data-q="release" aria-disabled="true" title="${why}">Not held</button></span></div>` };
+    }
     const busy = st.busy.has(x.key) || st.asking.has(x.key), lit = st.lit && st.lit.key === x.key, gone = goneHolder(x);
     const until = x.hold === 'expired' ? `ran out ${time(x.expires, 'ago', 'Ran out')}` : x.hold === 'pending' ? `passes on ${time(x.expires, 'ago', 'Passes on')} unless its session takes it up`
       : `runs out ${time(x.expires, 'ago', 'Runs out')} unless its session extends it`;
@@ -264,8 +269,8 @@
       `<div class="q-main"><div class="q-line">${keyButton(x.key, x.title)}<span class="q-state" data-hold="${h(x.hold)}">${h(x.idle ? HOLDS_IDLE : HOLDS[x.hold] || x.hold)}</span></div>` +
       `<div class="q-meta">${meta}</div>${sessionLine(x)}${nudgeLines(x)}</div>` +
       `<span class="q-acts">${busy ? '<span class="ld-spin"></span>' : ''}` +
-      (gone ? '' : `<button class="tbtn" data-q="park-holder" data-key="${h(x.key)}"${busy ? ' aria-disabled="true"' : ''} ` +
-        `title="${h(`Take the lock from ${x.key} and park it: the lock goes to the first waiter, and ${x.key} waits apart from the line, with no turn until you resume it (5 s to undo)`)}">Park</button>`) +
+      `<button class="tbtn" data-q="park-holder" data-key="${h(x.key)}"${busy || gone ? ' aria-disabled="true"' : ''} ` +
+        `title="${h(gone ? 'Its session is gone: Release instead' : `Take the lock from ${x.key} and park it: the lock goes to the first waiter, and ${x.key} waits apart from the line, with no turn until you resume it (5 s to undo)`)}">Park</button>` +
       `<button class="tbtn q-release${gone ? ' q-obvious' : ''}" data-q="release" data-key="${h(x.key)}"${busy ? ' aria-disabled="true"' : ''} ` +
       `title="${h(gone ? `Take the lock from ${x.key}: it goes to the first waiter, and ${x.key}, whose session is gone, leaves the queue`
         : `Take the lock from ${x.key}: it goes to the first waiter, and ${x.key}'s session is told to stop using ${envName()} and to wait again`)}">Release…</button></span></div>` };

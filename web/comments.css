@@ -145,3 +145,7 @@
 /* a reply drafted to a thread, under its answer (Z6-06): your words, then when it goes */
 .cm-rep { color: var(--g-cf); }
 .cm-rep > .pa-q { flex: none; margin-left: auto; }
+
+/* a row's action its state rules out keeps its place, off, its tooltip saying why (w127e) */
+.cm-pane .tp-btn:disabled, .cm-pane .tp-btn:disabled:hover { border-color: var(--g-35); background: transparent; color: var(--text-disabled); cursor: default; }
+.cm-pane .tp-btn.tp-quiet:disabled { border-color: transparent; }

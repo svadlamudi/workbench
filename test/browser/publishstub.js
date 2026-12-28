@@ -2,7 +2,7 @@
 // publishstub.js: the server publish.html's app talks to (window.fetch): the review space
 // review-proj-12 of PROJ-12 (PRs api#308 and web#44 by alex) open and shown. REVIEW is its review:
 // two drafts on api, one on web, one outdated on api. GET /api/reviews/github plans api's second draft
-// as folded; GET /api/reviews/outdated suggests line 5 for the outdated one; POST
+// as folded (a page's GH_PLAN(), when it sets one, answers instead); GET /api/reviews/outdated suggests line 5 for the outdated one; POST
 // /api/reviews/comments/move moves it; POST /api/reviews/github posts and answers ok (held while
 // GH_HOLD is a promise, refused for a PR in GH_FAIL), the drafts posted marked resolved on GitHub; GET
 // /api/reviews/rereview answers RE. GET /api/profile answers test/fixtures/profile.json; an unknown
@@ -57,7 +57,7 @@
     'POST /api/askspaces/remove': () => window.REMOVE_PLAN || { path: SPACE, killed: [], sessions: [] },
     'POST /api/askspaces': b => ({ ...MARK, path: SPACE, new: false, results: b.urls.map(u => ({ name: u.split('/')[4] + '-' + u.split('/').pop(), outcome: 'updated' })) }),
     'GET /api/reviews': () => REVIEW,
-    'GET /api/reviews/github': () => ({ workspace: SPACE, key: 'PROJ-12', prs: [
+    'GET /api/reviews/github': () => (window.GH_PLAN ? window.GH_PLAN() : { workspace: SPACE, key: 'PROJ-12', prs: [
       { url: API, repo: 'acme/api', number: 308, head: 'a'.repeat(40), own: false, inline: ['d1'], folded: ['d2'] },
       { url: WEB, repo: 'acme/web', number: 44, head: 'b'.repeat(40), own: false, inline: ['d3'], folded: [] }] }),
     'GET /api/reviews/outdated': () => ({ workspace: SPACE, moves: [{ id: 'o1', file: 'api-308/pkg/x.go', was: 42, line: 5, text: 'if r.Reason {' }] }),

@@ -148,8 +148,8 @@
         // inside the chip, by the fewest steps: its least width its words', the way back its arrow, the
         // chip tight, the tool icons folded into ⋯ (named at the top of its menu), the workspace's name
         // gone. The state's mark never gives way (the K1 ruling: the header's one attention signal).
-        // Each label is read as its workspace shows it: with no agent working (idle, done, parked: no
-        // Pause), and the labels an agent at work shows with it working (Pause in the header).
+        // Each label is read as its workspace shows it: with no agent working (idle, done, parked:
+        // Pause off), and the labels an agent at work shows with it working (Pause on).
         const dot = () => { const ci = $1('#wshead .wh-right > .sc .ci'); return !!ci && ci.getClientRects().length > 0; };
         const folded = () => !!$1('#wshead .wh-right.wh-fold'), nameGone = () => !!$1('#wsheadLine1.wh-noname');
         const segIn = () => { const k = look(), s = k.sc.getBoundingClientRect(), g = k.seg.getBoundingClientRect(), l = $1('#wsheadLine1').getBoundingClientRect();
@@ -163,7 +163,7 @@
           $1('#wshead [data-wh="more"]').click();
           await until(() => !!document.querySelector('.cb-menu .cb-mi'), 3000, 'the ⋯ menu open');
           const rows = [], menu = document.querySelector('.cb-menu');
-          for (const el of menu.children) { if (!el.matches('.cb-mi')) break; rows.push(el.textContent.replace(/\s+/g, ' ').trim()); }
+          for (const el of menu.children) { if (!el.matches('.cb-mi')) break; const d = el.querySelector('.cb-mdesc'); rows.push(el.textContent.replace(d ? d.textContent : '', '').replace(/\s+/g, ' ').trim()); }
           document.dispatchEvent(new KeyboardEvent('keydown', { key: 'Escape', bubbles: true }));
           await until(() => !document.querySelector('.cb-menu .cb-mi'), 3000, 'the ⋯ menu closed');
           return rows;
@@ -172,7 +172,8 @@
           if (CREW.working === on) return;
           CREW.working = on;
           await CB.dash.refresh();
-          await until(() => !!$1('#wshead [data-wh="pause"]') === on, 5000, `the agent ${on ? 'working, Pause' : 'idle, no Pause'} in the header`);
+          // Pause keeps its place either way (w127b): on while it works, off while idle
+          await until(() => !!$1('#wshead [data-wh="pause"]') && $1('#wshead [data-wh="pause"]').disabled === !on, 5000, `the agent ${on ? 'working, Pause on' : 'idle, Pause off'} in the header`);
         };
         const sweep = async () => {
           const bad = [];
@@ -232,8 +233,9 @@
           check(`${where}, a no-ticket workspace, "${label}", the room back: the title again, no tooltip on the line`, [nameGone(), $1('#wsheadLine1').hasAttribute('title')], [false, false]);
         }
         // the fold is reached at a phone's width, its menu read (the checks above are not vacuous)
+        // (Pause keeps its place in a ticket's header, on or off, since w127b: Merge and Unpark… fold too)
         if (NARROW === 380) check('at 380, the labels whose header folds its icons into ⋯ (its menu read each time)', foldsRead,
-          ['Clean up…', 'Reply…', 'Merge web#58 into main', 'Start', 'Reply…', 'Reply…']);
+          ['Merge', 'Merge web#58 into main', 'Clean up…', 'Unpark…', 'Reply…', 'Merge web#58 into main', 'Start', 'Reply…', 'Reply…']);
         // a title whose first word has no room in its least width: no word end to cut at, so it gives
         // way whole, its words the line's tooltip ("<", the chip and ⋯)
         Object.assign(CB.inventory.get(P.a12), { key: 'nt-internationalisation', title: 'Internationalisation of every export' });

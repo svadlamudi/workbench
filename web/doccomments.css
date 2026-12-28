@@ -79,3 +79,5 @@ button.dc-strip-fold:hover { color: var(--text); }
 .dc-rv .tbtn { flex: none; height: var(--h-row, 22px); white-space: nowrap; }
 @container plan (max-width: 400px) { .dc-rv-long { display: none; } }
 @container af (max-width: 400px) { .dc-rv-long { display: none; } }
+/* with no comment on the documents the chip keeps its place, off, reading 0 (w127e) */
+.dc-chip:disabled, .dc-chip:disabled:hover { background: none; box-shadow: inset 0 0 0 1px var(--border); color: var(--text-disabled); opacity: 1; cursor: default; }

@@ -422,6 +422,16 @@ test('targetOf, canStart, topicsOf, contextOf, replyTo and the composer', () => 
   assert.strictEqual(u.sessionOf({ session: '' }, sessions), null);
   assert.deepStrictEqual([u.canStart({ key: 'PROJ-13', status: 'research' }, sessions), u.canStart({ key: 'PROJ-12' }, sessions), u.canStart({ key: 'PROJ-13', status: 'merged' }, sessions)], [true, false, false]);
   assert.deepStrictEqual(u.topicsOf({ kind: 'gate', detail: 'the plan · the cursor' }), ['the plan', 'the cursor']);
+  // startWhy is why Start stands off (w127d2): none for a ticket not on the board, '' when it can start
+  for (const [name, ticket, want] of [
+    ['not on the board: no Start to offer', null, null],
+    ['no key: no Start to offer', { status: 'research' }, null],
+    ['researching, nothing running: it starts', { key: 'PROJ-13', status: 'research' }, ''],
+    ['its session running', { key: 'PROJ-12', status: 'implementing' }, 'A session of this ticket is already running'],
+    ['merged', { key: 'PROJ-13', status: 'merged' }, 'The ticket is done'],
+    ['done, with its session running', { key: 'PROJ-12', status: 'done' }, 'The ticket is done'],
+  ]) assert.strictEqual(u.startWhy(ticket, sessions), want, name);
+  assert.strictEqual(u.START_RUNNING, 'A session of this ticket is already running');
   assert.strictEqual(u.contextOf({ ref: 'R-04', askedBy: 'QA agent', detail: 'run 10' }), 'R-04 · QA agent · run 10');
   assert.strictEqual(u.agentWords(null), 'its agent');
   assert.match(u.replyTo({ key: '' }, null, ''), /^Reply to its agent/);

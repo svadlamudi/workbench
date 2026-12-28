@@ -88,6 +88,11 @@ a.tp-row:hover .tp-t, button.tp-row:hover .tp-t { color: var(--g-ff); }
 .tp .tp-btn:hover { background: var(--g-35); border-color: var(--g-5a); color: var(--g-ff); }
 .tp .tp-btn.tp-quiet { border-color: transparent; background: none; color: var(--g-9e); padding: 0 4px; }
 .tp .tp-btn.tp-quiet:hover { color: var(--g-e0); }
+/* a pane's button off for now keeps its slot, its reason in its tooltip (w127d) */
+.tp .tp-btn:disabled, .tp .tp-btn:disabled:hover { border-color: var(--g-35); background: transparent; color: var(--g-7e); cursor: default; }
+.tp .tp-btn.tp-quiet:disabled, .tp .tp-btn.tp-quiet:disabled:hover { border-color: transparent; }
+.tp button.tp-row:disabled, .tp button.tp-row:disabled:hover { cursor: default; background: none; }
+.tp button.tp-row:disabled .tp-t, .tp button.tp-row:disabled:hover .tp-t { color: var(--g-7e); }
 .tp-seg { display: flex; gap: 2px; height: 5px; margin: 2px 0 2px; }
 .tp-segi { flex: 1; min-width: 0; border-radius: 2px; background: var(--g-3a); cursor: pointer; }
 .tp-segi[data-st="ok"] { background: var(--done); }

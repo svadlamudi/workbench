@@ -327,7 +327,8 @@
         [pop().dataset.card, pop().querySelector('.rpv-key').textContent, $all('.hovcard .rpv-segs i').length > 0, !!pop().querySelector('.rpv-step').textContent, !!pop().querySelector('.rpv-sub').textContent, cardChip(), $all('.hovcard .rpv-live, .hovcard .rpv-answer, .hovcard .rpv-stage, .hovcard .step-pill, .hovcard .av, .hovcard .rpv-acty, .hovcard .rpv-meta').length, !pop().querySelector('.rpv-hint')],
         ['compact', 'ACME-12', true, true, true, ['you', true, true], 0, true]);
       check('the card\'s chip is the header\'s: same state, word and action', [pop().querySelector('.sc').dataset.chip, pop().querySelector('.sc .cw').textContent, (pop().querySelector('.sc .cseg') || { textContent: '' }).textContent], (c => [c.state, c.word, c.action ? c.action.label : ''])(CB.crew.cardChip(P.a12)));
-      check('the card of the workspace that already shows has no Open and no Open beside: its chip\'s action and Clean up only', [CB.ws.current() === P.a12, $all('.hovcard .rpv-acts button').map(b => b.textContent || b.title)], [true, ['Clean up…']]);
+      check('the card of the workspace that already shows: its chip\'s action, Open beside in its place, off, saying why, and Clean up (w127b)', [CB.ws.current() === P.a12, $all('.hovcard .rpv-acts button').map(b => [b.textContent || b.title, b.disabled, b.disabled ? b.title : ''])],
+        [true, [['Open beside', true, 'It is the workspace on screen'], ['Clean up…', false, '']]]);
       check('W117b K5: the hover card\'s title, too long for it, is cut where a word ends',
         await WORDCUT.fill(pop(), pop().querySelector('.rpv-sub'), 'Remind customers of overdue invoices by email before the statement closes for the month'), { wclip: true, mid: [], cut: true });
       CB.prefs.set('ui.hoverCard', 'detailed');
@@ -666,7 +667,7 @@
       rail().querySelector('[data-rail="unfold"]').click();
       await until(() => !$1('#wsnav').classList.contains('folded') && $all('#wsnav .wn-row').length >= 3);
       check('the Tree cuts no badge either', [badgesSeen() >= 1, cutBadges()], [true, []]);
-      check('» unfolds the rail into the Tree, its chips the Map\'s, Parked among them (W57-3)', [shown($1('#wsnav .wn-pane')), $all('#wsnav .wn-chip').map(c => c.dataset.chip)], [true, ['you', 'agents', 'parked']]);
+      check('» unfolds the rail into the Tree, its chips the Map\'s, Parked among them (W57-3)', [shown($1('#wsnav .wn-pane')), $all('#wsnav .wn-chip:not(:disabled)').map(c => c.dataset.chip)], [true, ['you', 'agents', 'parked']]);
       // the Tree's rows are the live ones: a row that leaves fades as a ghost (.mo-ghost) while motion is on
       const rows = () => $all('#wsnav .wn-row:not(.mo-ghost)').map(r => name(r.dataset.path));
       { // r13fable-1: chips past the pane's width wrap inside it, never drawn outside nor scrolled sideways
@@ -845,7 +846,7 @@
         const areaOf = p => $1(`#overview .mv-tile[data-path="${CSS.escape(p)}"]`).closest('.mv-area').dataset.area;
         // web is a plain project folder: Home counts it nowhere (homeutil.placesOf), so no chip does (N-15)
         check('an area\'s count is its chip\'s: Parked the one parked by hand, Quiet the one resting on its own; one as old but blocked on others stays in its group under Blocked, and the finished project in its group under no chip (M1, N-15)',
-          [$all('#overview .ov-chip').map(c => c.textContent), area(CB.mapView.PARKED).querySelector('.mv-n').textContent, area(CB.mapView.QUIET).querySelector('.mv-n').textContent, areaOf(P.a14), areaOf(P.nt), areaOf(P.a12), areaOf(P.web)],
+          [$all('#overview .ov-chip:not(:disabled)').map(c => c.textContent), area(CB.mapView.PARKED).querySelector('.mv-n').textContent, area(CB.mapView.QUIET).querySelector('.mv-n').textContent, areaOf(P.a14), areaOf(P.nt), areaOf(P.a12), areaOf(P.web)],
           [['Blocked1', 'Parked1', 'Quiet1'], '1', '1', CB.mapView.PARKED, CB.mapView.QUIET, ...[P.a12, P.web].map(p => CB.ws.groups.list().find(g => g.paths.includes(p)).id)]);
         $1('#overview .ov-chip[data-filter="parked"]').click();
         await until(() => $all('#overview .mv-tile').length === 1);
@@ -857,8 +858,8 @@
         await until(() => !!$1('#wsnav .wn-sec[data-sec="~quiet"]'));
         const treeRows = () => $all('#wsnav .wn-row').map(r => name(r.dataset.path));
         check('the Tree: Parked and Quiet folds of one each; the blocked and the finished ones are rows; its chips are the Map\'s and Home\'s, adding up to All but the project Home counts nowhere (M1, W57-3, N-15)',
-          [$all('#wsnav .wn-sec.parked .wn-sname').map(n => n.textContent), treeRows().filter(r => r === 'ACME-12' || r === 'web').sort(), $all('#wsnav .wn-chip').filter(c => c.dataset.chip !== 'reviews').map(c => c.textContent),
-            $all('#wsnav .wn-chip').filter(c => c.dataset.chip !== 'reviews').reduce((n, c) => n + +c.querySelector('span').textContent, 0) + 1 === treeAll()],
+          [$all('#wsnav .wn-sec.parked .wn-sname').map(n => n.textContent), treeRows().filter(r => r === 'ACME-12' || r === 'web').sort(), $all('#wsnav .wn-chip:not(:disabled)').filter(c => c.dataset.chip !== 'reviews').map(c => c.textContent),
+            $all('#wsnav .wn-chip:not(:disabled)').filter(c => c.dataset.chip !== 'reviews').reduce((n, c) => n + +c.querySelector('span').textContent, 0) + 1 === treeAll()],
           [['Parked 1', 'Quiet 1'], ['ACME-12', 'web'], ['Blocked1', 'Parked1', 'Quiet1'], true]);
         $1('#wsnav .wn-chip[data-chip="quiet"]').click();
         await until(() => CB.wsTree.chip() === 'quiet' && treeRows().includes('nt-tidy-docs'));
@@ -1383,14 +1384,17 @@
         const shownRc = rc ? labelsOf(P.a12).includes('Remote Control…') : true;
         if (rc) rc.classList.toggle('hidden', rcWas);
         const other = labelsOf(P.a12);
+        // read while web is on screen: Walkthrough… below switches to ACME-12
+        const offOf = l => (m => m && [m.disabled, m.desc])(CB.shell.menus.items('item', P.a12).find(m => m && m.label === l));
+        const otherOff = ['Break up changes…', 'Stacks…'].map(offOf);
         const walkWas = CB.walk, walked = [];
         CB.walk = { ...(walkWas || {}), open: () => walked.push(CB.ws.current()) };
         const walk = CB.shell.menus.items('item', P.a12).find(m => m && m.label === 'Walkthrough…');
         if (walk) await walk.run();
         await until(() => walked.length > 0, 3000);
         CB.walk = walkWas;
-        check('another workspace\'s menu offers no Break Up or Stacks of the one shown, Remote Control… only while it is there, and Walkthrough… opens that workspace first (Z4-02)',
-          [['Break up changes…', 'Stacks…'].filter(l => other.includes(l)), hiddenRc, shownRc, walked], [[], false, !!rc, [P.a12]]);
+        check('another workspace\'s menu keeps Break Up and Stacks off, "Only for the workspace on screen" (w127b), Remote Control… only while it is there, and Walkthrough… opens that workspace first (Z4-02)',
+          [otherOff, hiddenRc, shownRc, walked], [[[ 'Only for the workspace on screen', 'Only for the workspace on screen'], ['Only for the workspace on screen', 'Only for the workspace on screen']], false, !!rc, [P.a12]]);
 
         // a group's rail label has the group's menu; Delete Group takes an Undo
         const gid = CB.ws.groups.list()[0].id, gname = CB.ws.groups.list()[0].name, before = JSON.stringify(CB.ws.groups.list());

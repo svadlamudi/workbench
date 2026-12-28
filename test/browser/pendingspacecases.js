@@ -24,7 +24,8 @@
   const setFolded = async on => { if (folded() !== on) CB.wsTree.toggle(); await until(() => folded() === on, 3000, on ? 'the rail' : 'the Tree'); await settle(); };
   // look is an entry as drawn: its words, whether its spinner turns (data-spins too), the failure mark
   const tileLook = t => t && [t.getAttribute('aria-label'), t.querySelector('.av-ini').textContent, !!t.querySelector('.ld-spin') && t.hasAttribute('data-spins'), !!t.querySelector('.av-badge.av-stop')];
-  const rowLook = r => r && [r.querySelector('.wn-name').textContent, r.querySelector('.wn-step').textContent, !!r.querySelector('.ld-spin') && r.hasAttribute('data-spins'), !!r.querySelector('.st[data-st="fail"]'), !!r.querySelector('.wn-mretry'), !!r.querySelector('.wn-close')];
+  const rowLook = r => r && [r.querySelector('.wn-name').textContent, r.querySelector('.wn-step').textContent, !!r.querySelector('.ld-spin') && r.hasAttribute('data-spins'), !!r.querySelector('.st[data-st="fail"]'), !!r.querySelector('.wn-mretry'), (x => (!x ? false : x.disabled ? 'off' : true))(r.querySelector('.wn-close'))];
+  // the ✕ of a space still being made keeps its place, off: 'off' (w127b)
   const guard = async root => (await BUSYGUARD.check(root)).out;
 
   const create = (id, k, extra = {}) => ACT.add({ id, key: k, text: `Making ${k}'s workspace`, can: { stop: true }, job: { name: 'space.create' }, ...extra });
@@ -106,8 +107,8 @@
           ACT.end('r2', 'stopped', { text: 'Stopped' });
           await until(() => row('r2') && !row('r2').querySelector('.ld-spin'), 3000, 'the task stopped');
           const rows = [...document.querySelectorAll('#wsnav .wn-making .wn-mrow')].map(r => r.dataset.job);
-          check('the Tree: a row each above the workspaces, newest first; running: its spinner turning, "Being made", no Retry and no ✕',
-            [rows, rowLook(row('r1')), $1('#wsnav .wn-making').compareDocumentPosition($1('#wsnav .wn-body')) & Node.DOCUMENT_POSITION_FOLLOWING ? 'above' : 'below'], [['r2', 'r1'], ['KEY-7', 'Being made', true, false, false, false], 'above']);
+          check('the Tree: a row each above the workspaces, newest first; running: its spinner turning, "Being made", no Retry, its ✕ off',
+            [rows, rowLook(row('r1')), $1('#wsnav .wn-making').compareDocumentPosition($1('#wsnav .wn-body')) & Node.DOCUMENT_POSITION_FOLLOWING ? 'above' : 'below'], [['r2', 'r1'], ['KEY-7', 'Being made', true, false, false, 'off'], 'above']);
           check('a stopped task start: its title, "Stopped", no Retry (its record offers none), its ✕', rowLook(row('r2')), ['Tidy up', 'Stopped', false, false, false, true]);
           check('the busy guard holds for the Tree with a row at work', await guard($1('#wsnav .wn-making')), []);
           mouse(row('r1'));
@@ -121,7 +122,7 @@
             [rowLook(row('r1')), row('r1').title], [['KEY-7', 'Not made', false, true, true, true], 'Not made: the ticket CLI failed']);
           mouse(row('r1').querySelector('.wn-mretry'));
           await until(() => row('r1') && !!row('r1').querySelector('.ld-spin'), 3000, 'running again');
-          check('Retry reruns it in place: the job retried, its row turning again, no dialog opened', [ACT.calls.filter(c => c[0] === 'retry'), rowLook(row('r1')), opened.splice(0)], [[['retry', 'r1']], ['KEY-7', 'Being made', true, false, false, false], []]);
+          check('Retry reruns it in place: the job retried, its row turning again, no dialog opened', [ACT.calls.filter(c => c[0] === 'retry'), rowLook(row('r1')), opened.splice(0)], [[['retry', 'r1']], ['KEY-7', 'Being made', true, false, false, 'off'], []]);
           mouse(row('r2').querySelector('.wn-close'));
           await until(() => !row('r2'), 3000, 'the stopped row gone');
           check('its ✕ forgets the record, and the row goes', [ACT.calls.filter(c => c[0] === 'forget'), !!row('r2'), opened.splice(0)], [[['forget', ['r2']]], false, []]);

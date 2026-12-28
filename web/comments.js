@@ -83,7 +83,8 @@
     if (!c || c.status !== 'outdated' || c.round || !reviewerAt(ws()) || !CB.reviewFlow) return '';
     const m = moves.get(c.id), line = m && m.line > 0 ? m.line : 0;
     return `<div class="cm-move" data-id="${escHtml(c.id)}"><span class="cm-move-note">${escHtml(reviewstageutil.outdatedNote(c.start))}</span>`
-      + (line ? `<button class="btn" data-act="move" data-line="${line}" title="Anchors the draft on line ${line} of the new code">Move to new line ${line}</button>` : '')
+      + (line ? `<button class="btn" data-act="move" data-line="${line}" title="Anchors the draft on line ${line} of the new code">Move to new line ${line}</button>`
+        : `<button class="btn" data-act="move" disabled title="${m ? 'No matching line on the new code: Rewrite it' : 'Looking for its line on the new code…'}">Move to new line</button>`)
       + `<button class="btn" data-act="rewrite" title="${line ? `Moves it to line ${line} and opens it to rewrite` : 'Opens it to rewrite'}">Rewrite</button>`
       + '<button class="btn" data-act="drop" title="Deletes the draft; nothing posts">Drop</button></div>';
   };
@@ -158,8 +159,8 @@
     const answers = parent ? `<div class="cm-out cm-re">${P.ic('comment', 12)}<span class="pa-q">${escHtml(`In reply to: ${P.leadLine(parent.body).text}`)}</span></div>` : '';
     const proof = list(r.evidence).map(x => `<div class="cm-evd">${P.ic('file', 12)}<span>${escHtml(x)}</span></div>`).join('') + (r.verified ? `<div class="cm-evd">${P.ic('check', 12)}<span>checked by the agent</span></div>` : '');
     const box = life.tab !== 'drafts' && (life.st === 'you' || replying === c.id) ? P.replyBox({ placeholder: life.st === 'skip' ? 'Ask again…' : 'Reply…', editing: replying === c.id }) : '';
-    const acts = U.rowActs(c, life).map(a => P.btn(a.label, { key: a.key, quiet: a.quiet, data: { cm: a.id } })).join('')
-      + (draft && !c.kind ? P.btn('Ask the agent', { quiet: true, data: { cm: 'ask' }, tip: 'Puts this comment in the Agent pane\'s composer as a question; nothing sends until you do' }) : '');
+    const acts = U.rowActs(c, life).map(a => P.btn(a.label, { key: a.key, quiet: a.quiet, data: { cm: a.id }, ...(a.why ? { disabled: true, tip: a.why } : {}) })).join('')
+      + (c.kind ? '' : P.btn('Ask the agent', { quiet: true, data: { cm: 'ask' }, ...(draft ? { tip: 'Puts this comment in the Agent pane\'s composer as a question; nothing sends until you do' } : { disabled: true, tip: 'Only a draft can be asked about: the agent has this one' }) }));
     const rest = `${draft ? metaHTML(c, reviewer) : ''}${answers}${out}${proof}${replies}${box}${acts ? `<div class="tp-btns">${acts}</div>` : ''}`;
     return shape === 'compact' ? rest : `${P.codeLine(lineOf(c), code.trim())}${wordsHTML(c.body)}${rest}`;
   }
@@ -742,7 +743,7 @@
       const c = find(el.dataset.id);
       if (!c) return [];
       selected = c.id;
-      return U.rowMenu(c, m.life(c)).map(x => (x === '-' ? '-' : { label: x.label, kbd: x.key || undefined, action: () => act(x.id, c.id) }));
+      return U.rowMenu(c, m.life(c)).map(x => (x === '-' ? '-' : x.why ? { label: x.label, kbd: x.key || undefined, disabled: true, desc: x.why, title: x.why } : { label: x.label, kbd: x.key || undefined, action: () => act(x.id, c.id) }));
     }
     const d = el.closest('.pa-rf'), id = d ? d.dataset.fold : '', n = +String(id).slice(1) || 0;
     const items = [{ label: d && d.open ? 'Fold' : 'Open', action: () => { d.open = !d.open; } }];
@@ -892,9 +893,11 @@
     const path = ws();
     if (!path || typeof showMenu !== 'function') return false;
     const n = U.counts(commentsOf(path)), reviewer = reviewerAt(path), item = (label, action, title) => ({ html: `<span class="mcheck"></span><span>${escHtml(label)}</span>`, title, action });
+    const offItem = (label, why) => ({ html: `<span class="mcheck"></span><span>${escHtml(label)}</span><span class="msub">${escHtml(why)}</span>`, title: why, disabled: true });
     showMenu(at, [item('Refresh', () => load(path).catch(err => CB.notify.fail({ text: `Cannot read the comments: ${err.message || err}` })), 'Read the comments again'),
-      ...(reviewer || !n.total ? [] : [item(R.roundOpener(R.nextRound(stateOf(path)).n, goingIn(path).all), () => CB.changes.submitDialog(path), `The round's verdict, scope (${plural(repoCount() || 1, 'repo')} and kinds) and summary, before it goes`)]),
-      ...(n.in ? [item('Copy drafts as text', copyForChat, 'Copies the drafts going, one line each')] : []), 'sep', ...layout]);
+      ...(reviewer ? [] : [n.total ? item(R.roundOpener(R.nextRound(stateOf(path)).n, sendIn(path).all), () => CB.changes.submitDialog(path), `The round's verdict, scope (${plural(repoCount() || 1, 'repo')} and kinds) and summary, before it goes`)
+        : offItem(`Send round ${R.nextRound(stateOf(path)).n}…`, 'No comments to send yet')]),
+      n.in ? item('Copy drafts as text', copyForChat, 'Copies the drafts going, one line each') : offItem('Copy drafts as text', 'No drafts going'), 'sep', ...layout]);
     return true;
   });
 

@@ -145,7 +145,8 @@
 .rpv-ci[data-ci="run"] { color: var(--g-bd); }
 .rpv-acts { display: flex; align-items: center; gap: 6px; padding-top: 9px; border-top: 1px solid var(--g-33); }
 .rpv-btn { display: inline-flex; align-items: center; gap: 6px; height: var(--h-row-lg, 26px); padding: 0 10px; border: 1px solid var(--g-3a); border-radius: 6px; background: var(--g-2a); color: var(--g-e0); font-size: var(--fs-sm, 12px); white-space: nowrap; cursor: pointer; }
-.rpv-btn:hover { background: var(--g-33); }
+.rpv-btn:hover:not(:disabled) { background: var(--g-33); }
+.rpv-btn:disabled { opacity: .45; cursor: default; }
 .rpv-btn svg.ic { color: var(--g-9e); }
 .rpv-ico { display: inline-grid; place-items: center; width: 26px; height: 26px; flex: none; border: 1px solid transparent; border-radius: 6px; background: none; color: var(--g-9e); cursor: pointer; }
 .rpv-ico:hover, .rpv-ico:focus-visible { border-color: var(--g-3a); background: var(--g-2a); color: var(--g-e0); }
@@ -475,7 +476,8 @@ button.wsj-fk:disabled { opacity: .5; cursor: default; }
 .ws-gbadge { flex: none; min-width: 16px; height: 16px; padding: 0 4px; border-radius: 8px; background: var(--you); color: var(--you-ink); font: 700 10px/16px var(--ui-font, Inter, sans-serif); text-align: center; }
 .ws-gneed { color: var(--you-text); font-size: var(--fs-2xs, 11px); font-weight: 400; }
 .ws-parked { flex: none; height: var(--h-row, 22px); padding: 0 8px; margin: auto 2px; background: none; border: 0; color: var(--text-dim); font-size: var(--fs-xs, 11.5px); cursor: pointer; }
-.ws-parked:hover { color: var(--text-strong); }
+.ws-parked:hover:not(:disabled) { color: var(--text-strong); }
+.ws-parked:disabled { color: var(--text-disabled); cursor: default; }
 .ws-add-caret { display: inline-flex; margin-left: 2px; color: var(--text-dimmer); }
 
 /* ---- Mission Control map */

@@ -126,8 +126,12 @@
     const segs = p.stage.segs.map(s => `<i${s.done ? ' data-done' : ''}${s.cur ? ' data-cur' : ''}></i>`).join('');
     const lane = p.stage.segs.length && it.kind !== 'project' && !it.parked ? `<span class="rpv-lane" title="${esc(p.stage.segs.map(s => s.label).join(' › '))}"><span class="rpv-segs">${segs}</span><b class="rpv-step">${esc(p.stage.label === 'Done' && it.kind !== 'review' ? 'Shipped' : p.stage.label)}</b></span>` : '';
     const goes = chip.action && chip.action.kind === 'primary', here = isShown(it.path);
-    const open = goes || here ? '' : `<button class="rpv-btn" data-rpv="open" title="Switch to ${esc(name)}">Open</button>`;
-    const beside = besideOf(it) ? `<button class="rpv-btn" data-rpv="beside" title="Shows its agent's terminal beside the editor, staying where you are">${icon('panel-right-open', 'columns')}Open beside</button>` : '';
+    // Open and Open beside keep their places, off with why, on the card of the workspace on screen or
+    // of one with no live agent terminal (w127b); a chip that goes there itself says Open already
+    const open = goes ? '' : here ? '<button class="rpv-btn" data-rpv="open" disabled title="It is the workspace on screen">Showing</button>'
+      : `<button class="rpv-btn" data-rpv="open" title="Switch to ${esc(name)}">Open</button>`;
+    const besideWhy = besideOff(it);
+    const beside = besideWhy === null ? '' : `<button class="rpv-btn" data-rpv="beside"${besideWhy ? ` disabled title="${esc(besideWhy)}"` : ' title="Shows its agent\'s terminal beside the editor, staying where you are"'}>${icon('panel-right-open', 'columns')}Open beside</button>`;
     const when = detailed && p.when ? icon('clock') + esc(p.when) : '', clean = cleanOf(it.path);
     return `<div class="rpv" data-path="${esc(it.path)}" data-card="${mode}">`
       + `<div class="rpv-head" data-rpv="go" role="button" tabindex="0" title="Opens ${esc(name)} where you are needed"><div class="rpv-names">`
@@ -157,6 +161,7 @@
       const sc = e.target.closest('.sc'), b = e.target.closest('[data-rpv]'), row = e.target.closest('.ssr');
       if (!sc && !b && !row) return;
       e.stopPropagation();
+      if (b && b.disabled) return;
       if (row) { hide(); CB.crew.openSession(item.path, row.dataset.sess); return; }
       if (sc) { go(item, true); return; }
       if (b.dataset.rpv === 'open' || b.dataset.rpv === 'go') { go(item, false); return; }
@@ -316,6 +321,13 @@
     return ((it.sess && it.sess.rows) || []).find(r => live.has(r.name)) || null;
   }
   const canBeside = path => !!besideOf(CB.inventory.get(path));
+  // besideOff is why Open beside cannot show a workspace's agent terminal now: '' when it can; null
+  // where it never could (no guest terminal, a view shown in the place of the editor)
+  function besideOff(it) {
+    if (!it || !CB.term || !CB.term.guest || (CB.shell.tabs && CB.shell.tabs.current())) return null;
+    if (isShown(it.path)) return 'It is the workspace on screen';
+    return besideOf(it) ? '' : 'No live agent terminal to show beside';
+  }
 
   // layoutNow is what the right slot shows before Open beside takes it: its pane, whether it is
   // maximized, and where the keyboard is. closeBeside puts exactly that back.
@@ -409,5 +421,5 @@
   // The workspace beside becomes the one shown: its terminal is in its own pane now.
   CB.on('workspace', () => { if (besidePath && isShown(besidePath)) closeBeside(); });
 
-  CB.railPreview = { html, element, cleanOf, BROOM, show, hide, shown, attach, openBeside, closeBeside, canBeside, beside: () => besidePath, peek, unpeek, peeking, waited, mode: cardMode };
+  CB.railPreview = { html, element, cleanOf, BROOM, show, hide, shown, attach, openBeside, closeBeside, canBeside, besideOff: path => besideOff(CB.inventory.get(path)), beside: () => besidePath, peek, unpeek, peeking, waited, mode: cardMode };
 })();

@@ -336,7 +336,7 @@ test('spineColor is steady per epic, muted, and never a state colour; none for N
 });
 
 test('treeChips: one filter row, a chip per state that has workspaces, Reviews among them, no All and no second total', () => {
-  const ids = cs => cs.map(c => `${c.id}:${c.n}${c.on ? '*' : ''}`);
+  const ids = cs => cs.filter(c => !c.off).map(c => `${c.id}:${c.n}${c.on ? '*' : ''}`);
   assert.deepStrictEqual(ids(u.treeChips({ all: 10, you: 5, stopped: 2, agents: 0, blocked: 0, idle: 3 }, 'all')), ['you:5', 'stopped:2', 'idle:3'], 'Stopped has its own chip whenever a workspace is stopped');
   assert.deepStrictEqual(ids(u.treeChips({ all: 10, you: 5, agents: 2, blocked: 1, idle: 2 }, 'you', { reviews: 3 })), ['you:5*', 'agents:2', 'blocked:1', 'idle:2', 'reviews:3']);
   assert.deepStrictEqual(ids(u.treeChips({ you: 0, agents: 0 }, 'agents')), ['agents:0*'], 'the chip picked stays when its last workspace leaves');
@@ -346,6 +346,21 @@ test('treeChips: one filter row, a chip per state that has workspaces, Reviews a
   const withLoose = u.treeChips({ you: 7, idle: 1 }, 'all', { loose: 1 });
   assert.deepStrictEqual([ids(withLoose), /1 of them an ask of no workspace/.test(withLoose[0].tip)], [['you:8', 'idle:1'], true], 'You counts the asks of no workspace, as Home does (N-15)');
   assert.deepStrictEqual(ids(u.treeChips({ idle: 1 }, 'all', { loose: 2 })), ['you:2', 'idle:1'], 'a loose ask alone shows You');
+});
+
+test('treeChips: a chip with none stands at 0, off, saying why, but the one picked; Reviews too (w127d2)', () => {
+  const offs = cs => cs.map(c => `${c.id}:${c.n}${c.off ? ' off: ' + c.off : ''}`);
+  for (const [name, chips, want] of [
+    ['every bucket stands, the empty ones off', u.treeChips({ you: 2, idle: 1 }, 'all'), ['you:2', 'stopped:0 off: No workspace is stopped right now', 'agents:0 off: No workspace is working right now',
+      'blocked:0 off: No workspace is blocked right now', 'idle:1', 'done:0 off: No workspace is done right now', 'parked:0 off: No workspace is parked right now',
+      'quiet:0 off: No workspace is quiet right now', 'reviews:0 off: No review spaces']],
+    ['You with none says no workspace waits on you; the one picked stays on at none', u.treeChips({ idle: 1 }, 'parked', { withReviews: false }), ['you:0 off: No workspace waits on you right now',
+      'stopped:0 off: No workspace is stopped right now', 'agents:0 off: No workspace is working right now', 'blocked:0 off: No workspace is blocked right now', 'idle:1',
+      'done:0 off: No workspace is done right now', 'parked:0', 'quiet:0 off: No workspace is quiet right now']],
+    ['Reviews on at none is not off', u.treeChips({ you: 1 }, 'all', { scope: 'reviews' }).slice(-1), ['reviews:0']],
+  ]) assert.deepStrictEqual(offs(chips), want, name);
+  const off = u.treeChips({ you: 1 }, 'all').find(c => c.id === 'done');
+  assert.strictEqual(off.tip, off.off, 'an off chip\'s tip is why');
 });
 
 // ---- the map (mapview.js): areas sized from the tiles that fit, tiles as real state
@@ -435,17 +450,17 @@ test('given the canvas width, the biggest area fills the room the others leave, 
 
 test('the Map\'s chips are one a bucket, so they add up to All: Parked its own, a stopped agent with an ask not You too (N-U2)', () => {
   const buckets = ['you', 'you', 'stopped', 'stopped', 'working', 'waiting', 'idle', 'parked', 'parked', 'parked'];
-  const chips = u.mapChips(buckets, 'all');
+  const chips = u.mapChips(buckets, 'all').filter(c => !c.off);
   assert.deepStrictEqual(chips.map(c => [c.id, c.n]), [['you', 2], ['stopped', 2], ['agents', 1], ['blocked', 1], ['idle', 1], ['parked', 3]]);
   assert.strictEqual(chips.reduce((n, c) => n + c.n, 0), buckets.length, 'they sum to All');
   assert.ok(!chips.some(c => c.id === 'all'), 'and there is no All chip: the All tab counts them (N-U3)');
   assert.ok(chips.every(c => !c.on), 'none on');
-  assert.deepStrictEqual(u.mapChips(['idle'], 'parked').map(c => [c.id, c.n, c.on]), [['idle', 1, false], ['parked', 0, true]], 'a bucket with none has no chip, but the one on stays at none');
+  assert.deepStrictEqual(u.mapChips(['idle'], 'parked').filter(c => !c.off).map(c => [c.id, c.n, c.on]), [['idle', 1, false], ['parked', 0, true]], 'a bucket with none stands off, but the one on stays at none');
   assert.deepStrictEqual(buckets.filter(b => u.keepsMap('parked', b)), ['parked', 'parked', 'parked'], 'a chip keeps its bucket alone');
   assert.strictEqual(buckets.filter(b => u.keepsMap('idle', b)).length, 1, 'Idle keeps no parked one');
   assert.strictEqual(buckets.filter(b => u.keepsMap('all', b)).length, buckets.length, 'none on keeps every one');
   assert.strictEqual(u.mapChipOf('unknown'), 'idle', 'a bucket it does not know is Idle');
-  const rest = u.mapChips(['parked', 'quiet', 'quiet', 'idle'], 'all');
+  const rest = u.mapChips(['parked', 'quiet', 'quiet', 'idle'], 'all').filter(c => !c.off);
   assert.deepStrictEqual(rest.map(c => [c.id, c.n]), [['idle', 1], ['parked', 1], ['quiet', 2]], 'Parked and Quiet a chip each');
   assert.strictEqual(rest.reduce((n, c) => n + c.n, 0), 4, 'still adding up to All');
   assert.deepStrictEqual(u.chipCounts(['you', 'done', 'parked', 'quiet', 'quiet']), { you: 1, done: 1, parked: 1, quiet: 2 }, 'Done a chip of its own');

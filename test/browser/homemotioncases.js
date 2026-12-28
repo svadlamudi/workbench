@@ -56,19 +56,19 @@
       const shownWas = segWords();
       CB.boot.done = false;
       CB.home.render();
-      const waiting = [home('.hm').hasAttribute('data-loading'), getComputedStyle(home('.hm-segs')).visibility];
+      const waiting = [home('.hm').hasAttribute('data-loading'), (homes('.hm-seg').every(b => b.disabled && b.querySelector('.hm-seg-n').textContent === '–') ? 'unsaid' : 'said')];
       // W63-3: every /api GET held, the board answers first and the projects not yet: Home still
       // waits, saying neither 'No workspaces yet' nor a Fleet of 0
       const allItems = CB.inventory.all;
       CB.inventory.all = () => [];
       CB.home.render();
-      const held = [home('.hm').hasAttribute('data-loading'), home('.hm').dataset.empty || '', /No workspaces yet/.test(home('.hm').textContent), getComputedStyle(home('.hm-segs')).visibility];
+      const held = [home('.hm').hasAttribute('data-loading'), home('.hm').dataset.empty || '', /No workspaces yet/.test(home('.hm').textContent), (homes('.hm-seg').every(b => b.disabled && b.querySelector('.hm-seg-n').textContent === '–') ? 'unsaid' : 'said')];
       CB.inventory.all = allItems;
-      check('W63-3: the board read before the projects, boot not done: Home waits, no empty Fleet, no zeros shown', held, [true, '', false, 'hidden']);
+      check('W63-3: the board read before the projects, boot not done: Home waits, no empty Fleet, no zeros shown (its segments stand off, no number said: w127d2)', held, [true, '', false, 'unsaid']);
       CB.boot.done = true;
       CB.emit('booted');
       await until(() => !home('.hm').hasAttribute('data-loading'));
-      check('r15fable-4: before boot is done Home waits with its numbers unsaid; after it, they are the same numbers', [...waiting, home('.hm').hasAttribute('data-loading'), segWords()], [true, 'hidden', false, shownWas]);
+      check('r15fable-4: before boot is done Home waits with its numbers unsaid; after it, they are the same numbers', [...waiting, home('.hm').hasAttribute('data-loading'), segWords()], [true, 'unsaid', false, shownWas]);
 
       // W67-4: the board read and boot done, but another read that changes a count or a row not yet
       // answered: Home waits for each, and says its numbers once all have; one that never answers
@@ -81,7 +81,7 @@
         const was = o[f];
         CB.boot.done = false; CB.home.render();
         o[f] = () => false; CB.boot.done = true; CB.home.render();
-        const waits = home('.hm').hasAttribute('data-loading') && getComputedStyle(home('.hm-segs')).visibility === 'hidden';
+        const waits = home('.hm').hasAttribute('data-loading') && (homes('.hm-seg').every(b => b.disabled && b.querySelector('.hm-seg-n').textContent === '–') ? 'unsaid' : 'said') === 'unsaid';
         o[f] = was || (() => true); if (!obj) CB.reviewFlow = flow;
         CB.emit(f === 'askKnown' ? 'askspaces' : f === 'settled' ? 'review-flow' : f === 'known' ? 'asks-known' : 'inbox', {});
         const shows = await until(() => !home('.hm').hasAttribute('data-loading'), 2000);
