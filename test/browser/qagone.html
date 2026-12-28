@@ -1,0 +1,30 @@
+<!doctype html>
+<html lang="en"><head><meta charset="utf-8"><title>Workbench: a QA capture gone from disk, in a browser</title>
+<!-- w129h: a QA gallery with a capture its comments are on but its folder no longer has (run.mjs runs
+     it in headless Chrome): web/index.html as the app ships it, on overviewstub.js's workspaces and
+     planqastub.js's captures, with qagonestub.js's comment on acme-12_after_deleted.png. A gone capture
+     threw "goneWords is not defined" and the gallery drew nothing. qagonecases.js writes its findings
+     as JSON into #out. -->
+<base href="../../web/">
+<script src="../test/browser/overviewstub.js"></script>
+<script>window.PQ_REVIEW = true; // planqastub.js answers the review of ACME-12's space</script>
+<script src="../test/browser/planqastub.js"></script>
+<script src="../test/browser/qagonestub.js"></script>
+<script src="../test/browser/notifyfake.js"></script>
+<script src="../test/browser/activityfake.js"></script>
+<script>
+// INDEX is web/index.html as the app ships it, its web fonts left out: the page reaches no network.
+window.INDEX = (() => {
+  const x = new XMLHttpRequest();
+  x.open('GET', 'index.html', false);
+  x.send();
+  return x.responseText.replace(/<link[^>]*fonts\.(googleapis|gstatic)\.com[^>]*>\n?/g, '');
+})();
+const part = tag => INDEX.slice(INDEX.indexOf(`<${tag}>`) + tag.length + 2, INDEX.indexOf(`</${tag}>`));
+document.write(part('head'));
+</script>
+</head><body>
+<script>document.write(part('body'));</script>
+<pre id="out">pending</pre>
+<script src="../test/browser/qagonecases.js"></script>
+</body></html>

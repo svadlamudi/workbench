@@ -597,6 +597,10 @@
 
   const ridsHTML = cites => (list(cites).length ? `<span class="pa-rid">${esc(cites.map(c => c.id).join(' '))}</span>` : '');
   const KIND_WORD = { video: 'Video', animation: 'GIF' };
+  // goneWords says where a capture gone from disk was: "Gone from /tmp" (U.goneFrom). The redesign
+  // dropped it while its rows and the annotated copy's label still said it, and a gallery with one gone
+  // capture threw and drew nothing (w129h).
+  const goneWords = a => U.goneFrom(a.path);
 
   // rowOf is a capture's line: its thumb, its state's name, then its kind, phase and the criteria
   // citing it; pairHTML a state's line, its before beside its after.
