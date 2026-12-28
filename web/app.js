@@ -289,7 +289,9 @@ function projectGone(err) {
 // show again with that project's tabs. A switch back to a project still being let go (its question
 // open: a projects reload or a job's Open can ask for it behind the dialog) waits for the answer
 // first, so the files it disposes are never the ones the switch shows again.
-async function switchProject(pid, { restore = true, skipActive = false } = {}) {
+// boot marks the boot's own switch, in its cb:project: it loads the project under a view the user
+// picked while the boot still waited (on Monaco), and leaves that view shown (workspaces.js)
+async function switchProject(pid, { restore = true, skipActive = false, boot = false } = {}) {
   const gen = ++switchGen, prev = S.pid;
   switchingTo = pid;
   saveSession();
@@ -329,7 +331,7 @@ async function switchProject(pid, { restore = true, skipActive = false } = {}) {
     updateStatusBar(); updateCrumbs();
     // another workspace's editor is readable at its first paint: no fade (perf-r19 fix 7)
     waitSwitch(p ? pid : '');
-    emit('project', { pid, prev });
+    emit('project', { pid, prev, boot });
     if (gen !== switchGen) return;
     if (!p) $('#tree').innerHTML = '<div class="tree-msg">No project yet. Use the project menu above to add a folder.</div>';
     else {
@@ -3860,7 +3862,7 @@ async function boot() {
   if (!S.projects.some(p => p.id === pid)) pid = S.projects[0] ? S.projects[0].id : null;
   // A reload's own address: the layout puts the caret, selection and scroll back where they were
   const own = apputil.ownLink(link, pid && CB.groups ? CB.groups.savedSpot(pid) : null);
-  await switchProject(pid, { restore: true, skipActive: !own && !!(link && (link.path || link.tour)) });
+  await switchProject(pid, { restore: true, skipActive: !own && !!(link && (link.path || link.tour)), boot: true });
   booted();
   if (tour && S.pid === pid) await loadTour(tour.raw, tour.step, false, { show: false });
   if (link && !own && S.pid === pid) await openDeepLink(link); // unless a workspace tab was picked meanwhile

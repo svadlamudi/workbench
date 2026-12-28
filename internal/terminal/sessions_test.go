@@ -1007,6 +1007,160 @@ func TestSessionsAPI_ResumeClaudeStandIn(t *testing.T) {
 	}
 }
 
+// ResumeConversation's Resume: its prompt goes to claude whole as its argument, after "--" when it
+// starts with a dash, and to a ticket_command stand-in as {prompt}; a role and an existing workspace
+// given are the session's tags. (No case's name holds a placeholder: the stand-in's record lies under
+// the test's temporary folder, named after it, which FillTicketCommand would fill.)
+func TestResumeConversationResume(t *testing.T) {
+	id := testkit.TestSessionID
+	for _, tc := range []struct {
+		name      string
+		standIn   bool
+		resume    func(ws string) Resume
+		want      func(ws string) string // what the stand-in recorded
+		role, wsp func(ws string) string // the session's tags; nil leaves them unchecked
+	}{
+		{"no prompt: the stand-in's prompt empty", true,
+			func(string) Resume { return Resume{ID: id, Ticket: "PROJ-8"} },
+			func(string) string { return "PROJ-8\n" + id + "\n\n" }, nil, nil},
+		{"carry on: the stand-in gets the prompt whole", true,
+			func(string) Resume { return Resume{ID: id, Ticket: "PROJ-8", Prompt: CarryOnPrompt} },
+			func(string) string { return "PROJ-8\n" + id + "\n" + CarryOnPrompt + "\n" }, nil, nil},
+		{"a prompt starting with a dash goes after --", false,
+			func(string) Resume { return Resume{ID: id, Ticket: "PROJ-8", Prompt: "- check the list"} },
+			func(string) string {
+				return "--resume\n" + id + "\n-n\nPROJ-8-1\n--permission-mode\nauto\n--settings\n" + InProcessTeammates + "\n--\n- check the list\nenv truecolor 1\n"
+			}, nil, nil},
+		{"role adhoc with a ticket", true,
+			func(string) Resume { return Resume{ID: id, Ticket: "PROJ-8", Role: AdhocRole} },
+			func(string) string { return "PROJ-8\n" + id + "\n\n" },
+			func(string) string { return AdhocRole }, nil},
+		{"an existing workspace is the session's", true,
+			func(ws string) Resume { return Resume{ID: id, Ticket: "PROJ-8", Workspace: ws} },
+			func(string) string { return "PROJ-8\n" + id + "\n\n" },
+			func(string) string { return TicketRole }, func(ws string) string { return ws }},
+		{"a workspace that is gone gives way to the one the resume finds", true,
+			func(ws string) Resume { return Resume{ID: id, Ticket: "PROJ-8", Workspace: filepath.Join(ws, "gone")} },
+			func(string) string { return "PROJ-8\n" + id + "\n\n" },
+			nil, func(string) string { return "" }},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			spaces, projects, ws := testkit.RealTempDir(t), t.TempDir(), testkit.RealTempDir(t)
+			cfg := &configpkg.Config{SpacesDir: spaces, ClaudeProjectsDir: projects}
+			var record string
+			if tc.standIn {
+				cfg.TicketCommand, record = testkit.FakeClaude(t, "")
+			}
+			tm, _ := NewTestTerminals(t, cfg)
+			if !tc.standIn {
+				tm.Claude, record = testkit.ClaudeStandIn(t, "")
+			}
+			testkit.WriteTranscript(t, projects, id)
+			c := tc.resume(ws)
+			c.Cwd = spaces
+			tm.Mu.Lock()
+			res, code, err := tm.ResumeConversation(c, 80, 24)
+			tm.Mu.Unlock()
+			if err != nil || res.Name != "PROJ-8-1" {
+				t.Fatalf("resume: %+v %d %v", res, code, err)
+			}
+			want := []string{tc.want(ws)}
+			if !testkit.Eventually(5*time.Second, func() bool { return slices.Equal(testkit.Runs(record), want) }) {
+				t.Errorf("the stand-in got %q, want %q", testkit.Runs(record), want)
+			}
+			s, err := tm.Session("PROJ-8-1")
+			if err != nil {
+				t.Fatal(err)
+			}
+			if tc.role != nil && s.Role != tc.role(ws) {
+				t.Errorf("role %q, want %q", s.Role, tc.role(ws))
+			}
+			if tc.wsp != nil && tc.wsp(ws) != "" && s.Workspace != tc.wsp(ws) {
+				t.Errorf("workspace %q, want %q", s.Workspace, tc.wsp(ws))
+			}
+			if tc.wsp != nil && tc.wsp(ws) == "" && s.Workspace != spaces {
+				t.Errorf("workspace %q, want the cwd %q", s.Workspace, spaces)
+			}
+		})
+	}
+}
+
+// Two resumes of one conversation at once, through the server's two *Terminals (each with its own
+// Mu): one starts the session, the other finds it running, never two sessions. The first is held
+// right after its look at the sessions while the second starts; without the server's resume lock
+// held there, the second looks too, before either has started one.
+func TestResumeConversationOneAtATimeOnAServer(t *testing.T) {
+	cmd, _ := testkit.FakeClaude(t, "")
+	spaces, projects := testkit.RealTempDir(t), t.TempDir()
+	tm, _ := NewTestTerminals(t, &configpkg.Config{TicketCommand: cmd, SpacesDir: spaces, ClaudeProjectsDir: projects})
+	other := &Terminals{S: tm.S, Tmux: tm.Tmux, Shell: tm.Shell, Host: tm.Host, Claude: tm.Claude, Codex: tm.Codex, SrcDir: tm.SrcDir}
+	testkit.WriteTranscript(t, projects, testkit.TestSessionID)
+	c := Resume{ID: testkit.TestSessionID, Cwd: spaces, Ticket: "PROJ-8"}
+	resume := func(on *Terminals) error {
+		on.Mu.Lock()
+		defer on.Mu.Unlock()
+		_, _, err := on.ResumeConversation(c, 80, 24)
+		return err
+	}
+	var calls sync.Mutex
+	n, listed, second := 0, make(chan struct{}), make(chan error, 1)
+	resumeListed = func() {
+		calls.Lock()
+		n++
+		first := n == 1
+		calls.Unlock()
+		if !first {
+			close(listed)
+			return
+		}
+		go func() { second <- resume(other) }()
+		if l := resumeLock(tm.S); l.TryLock() { // the lock not held: wait for the second to look too
+			l.Unlock()
+			<-listed
+		}
+	}
+	t.Cleanup(func() { resumeListed = nil })
+	err1 := resume(tm)
+	err2 := <-second
+	var on *OnConversation
+	if err1 != nil || !errors.As(err2, &on) || on.Name != "PROJ-8-1" {
+		t.Errorf("the first: %v; the second: %v, want it on PROJ-8-1", err1, err2)
+	}
+	list, err := tm.Sessions()
+	if err != nil || len(list) != 1 {
+		t.Errorf("sessions %+v, %v; want PROJ-8-1 alone", list, err)
+	}
+}
+
+// The route settles the restart's row of the conversation it resumes, or finds running: how "route",
+// as the session it runs in.
+func TestSessionsAPI_ResumeClaudeSettlesRestart(t *testing.T) {
+	cmd, _ := testkit.FakeClaude(t, "")
+	spaces, projects := testkit.RealTempDir(t), t.TempDir()
+	tm, mux := NewTestTerminals(t, &configpkg.Config{TicketCommand: cmd, SpacesDir: spaces, ClaudeProjectsDir: projects})
+	const other = "905e1297-e8ea-4c89-a4cf-9f5d821e262f"
+	r := RestartWith(t, tm.S, RestartRecord{Boot: 1, Sessions: []RestartSession{{ID: testkit.TestSessionID, Name: "PROJ-8-1"}, {ID: other, Name: "PROJ-9-1"}}})
+	testkit.WriteTranscript(t, projects, testkit.TestSessionID)
+	testkit.WriteTranscript(t, projects, other)
+	if rec := testkit.Call(t, mux, "POST", "/api/sessions/resume-claude", map[string]any{"id": testkit.TestSessionID, "cwd": spaces, "ticket": "PROJ-8"}); rec.Code != http.StatusOK {
+		t.Fatalf("resume-claude: %d %s", rec.Code, rec.Body)
+	}
+	rows := r.Record().Sessions
+	if rows[0].How != "route" || rows[0].ResumedAs != "PROJ-8-1" || rows[0].Resumed == "" || rows[1].Resumed != "" {
+		t.Errorf("rows %+v", rows)
+	}
+	if err := tm.Tmux.NewSession(NewSessionCmd{Name: "PROJ-9-4", Dir: spaces, Cols: 80, Rows: 24, Argv: []string{"/bin/sh", "-c", "exec sleep 300"},
+		Tags: SessionTags(spaces, "PROJ-9", keys.SessionClaude, TicketRole, other, nil)}); err != nil {
+		t.Fatal(err)
+	}
+	if rec := testkit.Call(t, mux, "POST", "/api/sessions/resume-claude", map[string]any{"id": other, "cwd": spaces, "ticket": "PROJ-9"}); rec.Code != http.StatusConflict {
+		t.Fatalf("resume-claude of a live one: %d %s", rec.Code, rec.Body)
+	}
+	if row := r.Record().Sessions[1]; row.How != "route" || row.ResumedAs != "PROJ-9-4" {
+		t.Errorf("the live one's row %+v", row)
+	}
+}
+
 // The dashboard keeps a claude session's conversation id current; other sessions keep theirs.
 func TestSetClaudeSession(t *testing.T) {
 	tm, _ := NewTestTerminals(t, &configpkg.Config{})

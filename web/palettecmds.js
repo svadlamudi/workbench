@@ -22,6 +22,18 @@
   // beside is the workspace's own place: its editor, not the Dashboard over it
   const beside = ctx => !ctx.dashboard && ctx.place !== 'board';
 
+  // ---- the sessions a restart ended (restart.js): their dialog again, while any can still resume
+
+  register({
+    id: 'restart.resume', title: 'Resume stopped sessions', verb: 'Open', section: 'Commands', icon: 'refresh',
+    subtitle: () => {
+      const n = CB.restart ? CB.restart.left() : 0, r = CB.restart && CB.restart.record();
+      return `The ${n === 1 ? 'agent session' : `${n} agent sessions`} the restart at ${r && typeof restartutil !== 'undefined' ? restartutil.clock(r.at) : ''} ended`;
+    },
+    keywords: ['resume', 'restart', 'reboot', 'stopped', 'sessions', 'carry on'],
+    when: () => !!CB.restart && CB.restart.left() > 0, run: () => CB.restart.open(),
+  });
+
   // ---- the Dashboard and its views
 
   register({

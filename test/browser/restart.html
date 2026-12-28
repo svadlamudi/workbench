@@ -1,0 +1,40 @@
+<!doctype html>
+<html lang="en"><head><meta charset="utf-8"><title>Workbench: resume the agent sessions a restart ended (the restart dialog), in a browser</title>
+<!-- The browser test of the restart dialog (restart.js; run.mjs runs it in headless Chrome): web/index.html
+     as the app ships it, on overviewstub.js's and homestub.js's server with restartstub.js's restart
+     record of the world ?world= names. restartcases.js runs the page again in frames, a world, a
+     window size and what it does (?mode=) each, and writes their findings as JSON into #out; a frame
+     of restarttabs.html (?tab=) is a tab its cases drive, sharing the top page's RSHARED. -->
+<base href="../../web/">
+<script src="../test/browser/overviewstub.js"></script>
+<script src="../test/browser/homestub.js"></script>
+<script src="../test/browser/restartstub.js"></script>
+<script src="../test/browser/notifyfake.js"></script>
+<script>
+// a frame of restarttabs.html: a tab of the same Workbench as its sibling, on one activity store
+if (window.parent !== window && window.parent.RSHARED) { const sh = window.parent.RSHARED; if (sh.FAKE) window.FAKE = sh.FAKE; else sh.FAKE = window.FAKE; }
+</script>
+<script src="../test/browser/activityfake.js"></script>
+<script>
+// INDEX is web/index.html as the app ships it, its web fonts left out: the page reaches no network.
+window.INDEX = (() => {
+  const x = new XMLHttpRequest();
+  x.open('GET', 'index.html', false);
+  x.send();
+  return x.responseText.replace(/<link[^>]*fonts\.(googleapis|gstatic)\.com[^>]*>\n?/g, '');
+})();
+const part = tag => INDEX.slice(INDEX.indexOf(`<${tag}>`) + tag.length + 2, INDEX.indexOf(`</${tag}>`));
+// the top page only frames the runs: with the app of its own it would be one more tab of the same
+// Workbench, whose dashboard answers netsched shares with the frames (its restart in theirs)
+window.APP = window.parent !== window || !!location.hash;
+if (APP) document.write(part('head'));
+</script>
+</head><body>
+<script>if (APP) document.write(part('body'));</script>
+<pre id="out">pending</pre>
+<script src="../test/browser/upon.js"></script>
+<script src="../test/browser/modalanatomy.js"></script>
+<script src="../test/browser/wordcut.js"></script>
+<script src="../test/browser/busyguard.js"></script>
+<script src="../test/browser/restartcases.js"></script>
+</body></html>

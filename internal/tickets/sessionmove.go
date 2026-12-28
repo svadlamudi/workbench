@@ -171,7 +171,7 @@ func (o *TicketOps) move(ctx context.Context, id, key, workspace string, cols, r
 			return res, c, err
 		}
 	} else {
-		r, code, err := o.Term.ResumeConversation(id, "", key, cols, rows)
+		r, code, err := o.Term.ResumeConversation(terminal.Resume{ID: id, Ticket: key}, cols, rows)
 		o.Term.Mu.Unlock()
 		if err != nil {
 			c, err := resumeFailure(code, err, "")

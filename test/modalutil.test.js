@@ -1,4 +1,4 @@
-// Tests for web/modalutil.js, the rules of the one modal system: the four widths and the two-column step up, what a key means
+// Tests for web/modalutil.js, the rules of the one modal system: the five widths and the two-column step up, what a key means
 // in a dialog, the footer rule, the keys shown in the buttons, the icon a question gets from its
 // action's verb, the context line and where Tab goes. test/browser/confirmcases.js and the dialogs'
 // own pages test the dialogs themselves. Run with: node --test test/
@@ -11,10 +11,10 @@ const u = require('../web/modalutil.js');
 const web = f => fs.readFileSync(path.join(__dirname, '..', 'web', f), 'utf8');
 const key = (k, o = {}) => ({ key: k, ...o });
 
-test('there are four widths, M the one a dialog gets unasked', () => {
-  assert.deepStrictEqual(u.SIZES, { s: 380, m: 480, l: 640, xl: 880 });
-  assert.deepStrictEqual(['s', 'm', 'l', 'xl', 'xxl', undefined].map(u.sizeOf), ['s', 'm', 'l', 'xl', 'm', 'm']);
-  assert.deepStrictEqual(['l', 'xl'].map(u.widthOf), [640, 880]);
+test('there are five widths, M the one a dialog gets unasked', () => {
+  assert.deepStrictEqual(u.SIZES, { s: 380, m: 480, l: 640, xl: 880, xxl: 1040 });
+  assert.deepStrictEqual(['s', 'm', 'l', 'xl', 'xxl', 'xxxl', undefined].map(u.sizeOf), ['s', 'm', 'l', 'xl', 'xxl', 'm', 'm']);
+  assert.deepStrictEqual(['l', 'xl', 'xxl'].map(u.widthOf), [640, 880, 1040]);
 });
 
 test('a list splits in two past 6 rows, a list of blocks from 4, a list read in order never', () => {
@@ -27,11 +27,12 @@ test('a list splits in two past 6 rows, a list of blocks from 4, a list read in 
   for (const [n, opts, want] of cases) assert.strictEqual(u.splits(n, opts), want, `${n} ${JSON.stringify(opts)}`);
 });
 
-test('a dialog steps up to XL when its list splits, and never back down', () => {
+test('a dialog steps up to XL when its list splits, and never back down (an XXL one stays XXL)', () => {
   const cases = [
     // [tier it has, rows, opts, tier it takes]
     ['m', 12, {}, 'xl'], ['m', 6, {}, 'm'], ['l', 7, {}, 'xl'], ['l', 3, { block: true }, 'l'], ['l', 4, { block: true }, 'xl'],
     ['s', 2, {}, 's'], ['xl', 2, {}, 'xl'], ['xl', 0, {}, 'xl'], ['m', 12, { order: true }, 'm'], ['xl', 12, { order: true }, 'xl'], ['l', 8, { grid: true }, 'xl'],
+    ['xxl', 12, {}, 'xxl'], ['xxl', 4, { block: true }, 'xxl'],
   ];
   for (const [at, n, opts, want] of cases) assert.strictEqual(u.fitOf(at, n, opts), want, `${at} ${n} ${JSON.stringify(opts)}`);
 });
@@ -50,7 +51,7 @@ test('two columns: the first takes the extra row; ← → go across a line, ↑ 
 test('the stylesheet holds the same widths as tokens, each capped at the window less 48px, less 16px under 640px', () => {
   const css = web('modal.css');
   for (const [name, px] of Object.entries(u.SIZES)) assert.match(css, new RegExp(`--wm-${name}: ${px}px;`));
-  for (const name of ['s', 'l', 'xl']) assert.match(css, new RegExp(`\\.wm-${name} \\{ width: min\\(var\\(--wm-${name}\\), var\\(--wm-room\\)\\); \\}`));
+  for (const name of ['s', 'l', 'xl', 'xxl']) assert.match(css, new RegExp(`\\.wm-${name} \\{ width: min\\(var\\(--wm-${name}\\), var\\(--wm-room\\)\\); \\}`));
   assert.match(css, /--wm-room: calc\(100vw - 48px\);/);
   assert.match(css, /@media \(max-width: 639\.98px\) \{ :root \{ --wm-room: calc\(100vw - 16px\); \} \}/);
 });

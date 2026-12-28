@@ -709,14 +709,23 @@ func (o *TicketTool) launchClaude(key string, pane *board.TmuxPane, panes []boar
 			cmds[0] = slices.Insert(cmds[0], 1, "-k")
 		}
 		_, err := o.Term.Tmux.Run(cmds...)
-		return name, err
+		return name, o.resumed(resume, id, name, err)
 	}
 	if !fsx.IsDir(dir) {
 		dir = o.S.Cfg.EffectiveTicketCwd()
 	}
 	err := o.Term.Tmux.NewSession(terminal.NewSessionCmd{Name: name, Dir: dir, Cols: cols, Rows: rows, Env: terminal.AgentEnv, Argv: argv,
 		Tags: terminal.SessionTags(filepath.Join(o.S.Cfg.EffectiveSpacesDir(), key), key, keys.SessionClaude, terminal.TicketRole, id, launch), KeepDead: true})
-	return name, err
+	return name, o.resumed(resume, id, name, err)
+}
+
+// resumed settles the restart's row of conversation id once a resume of it runs in session name (Home's
+// and the header's Resume take this path), and answers err as it is.
+func (o *TicketTool) resumed(resume bool, id, name string, err error) error {
+	if r := terminal.RestartOf(o.S); resume && err == nil && r != nil {
+		r.Resumed(id, name, "route")
+	}
+	return err
 }
 
 // submitArgv is the pane command running claude with args, through the terminals' claude command.

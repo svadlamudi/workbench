@@ -162,6 +162,9 @@
 .rb-card .bc-key.rb-dup { display: none; }
 .rb-card .bc-foot { flex-wrap: nowrap; }
 .rb-card .bc-id { flex: 1 1 auto; }
+/* in a narrow card (a merged one, its buttons icons) the key gives way, its tooltip whole, so the age
+   stays whole beside the buttons, never under them, whatever day it names (w128p, Z5-06) */
+.rb-card .bc-id > .bc-key { flex: 0 1 auto; min-width: 0; overflow: hidden; text-overflow: ellipsis; }
 .rb-card .bc-marks { flex: none; flex-wrap: nowrap; gap: 4px; opacity: 0; pointer-events: none; transition: opacity var(--motion-fast) var(--motion-ease); }
 @container rbcard (width < 340px) { .rb-card .rb-act .bd-label { display: none; } .rb-card .rb-act.tbtn.sm { width: var(--h-ctl, 24px); padding: 0; justify-content: center; } }
 .rb-card:hover .bc-marks, .rb-card:focus-within .bc-marks, .rb-card:focus .bc-marks, .rb-card .bc-marks:has(:disabled) { opacity: 1; pointer-events: auto; }

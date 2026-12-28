@@ -3,7 +3,7 @@
    context fill, four buttons, and colours that each mean one thing (orange: your action; red:
    destroys or failed; blue: working; green: done; yellow: blocked; white: selected, checked, focused). */
 :root {
-  --wm-s: 380px; --wm-m: 480px; --wm-l: 640px; --wm-xl: 880px;
+  --wm-s: 380px; --wm-m: 480px; --wm-l: 640px; --wm-xl: 880px; --wm-xxl: 1040px;
   /* the room a dialog may take: the window less 24px a side, under 640px of window less 8px a side */
   --wm-room: calc(100vw - 48px);
   --wm-sheet: var(--g-26); --wm-edge: var(--g-35); --wm-foot: var(--g-23); --wm-foot-line: var(--g-30);
@@ -24,7 +24,7 @@
 
 @media (max-width: 639.98px) { :root { --wm-room: calc(100vw - 16px); } }
 
-/* ---- the sheet: centred, one of four widths, on the scrim */
+/* ---- the sheet: centred, one of five widths, on the scrim */
 body > .modal-back:has(~ .modal.wm), body > .modal.wm ~ .modal-back { background: var(--wm-scrim); }
 :root .modal.wm.wm {
   left: 0; right: 0; top: 0; bottom: 8vh; margin: auto; transform: none; height: fit-content;
@@ -36,6 +36,7 @@ body > .modal-back:has(~ .modal.wm), body > .modal.wm ~ .modal-back { background
 :root .modal.wm.wm.wm-s { width: min(var(--wm-s), var(--wm-room)); }
 :root .modal.wm.wm.wm-l { width: min(var(--wm-l), var(--wm-room)); }
 :root .modal.wm.wm.wm-xl { width: min(var(--wm-xl), var(--wm-room)); }
+:root .modal.wm.wm.wm-xxl { width: min(var(--wm-xxl), var(--wm-room)); }
 
 :root .modal.wm.wm > .form {
   display: grid; grid-template-columns: minmax(0, 1fr); gap: var(--wm-gap); align-content: start;

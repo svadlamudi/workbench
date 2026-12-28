@@ -111,7 +111,7 @@
       [...abc.querySelectorAll('.rb-pr .dash-chip')].map(words), buttons(abc), [...abc.querySelectorAll('.bc-marks .tbtn')].map(b => b.disabled)], [
       'Page the export', 'Team Red · alice', ['worker#9', 'api#175', 'web#12'], ['approved', 'requested', 'pushed since'], ['Run reviewer', 'Open review workspace'], [true, false]]);
     // a merge is a moment (paneutil.when): the card's line says the moment, its chip the age
-    check('a merged card says when it merged', [words(card('PROJ-200').querySelector('.rb-age')).replace(/^merged ((Sun|Mon|Tue|Wed|Thu|Fri|Sat) \d\d:\d\d|\d+h ago)$/, 'merged <when>'), words(card('PROJ-200').querySelector('.rb-merged'))], ['merged <when>', '1d']);
+    check('a merged card says when it merged', [words(card('PROJ-200').querySelector('.rb-age')).replace(/^merged ((Sun|Mon|Tue|Wed|Thu|Fri|Sat) \d\d:\d\d|\d+h ago)$/, 'merged <when>'), words(card('PROJ-200').querySelector('.rb-merged'))], ['merged <when>', `${Math.floor((Date.now() - Date.parse(WED)) / 86400000)}d`]);
     check('the card a review space holds offers Run reviewer and Open', buttons(card('ABC-14')), ['Run reviewer', 'Open']);
     {
       // w127e: what a card's state rules out keeps its place, off, saying why; a click on it does nothing
@@ -737,6 +737,17 @@
       return acts.some(b => b.left < age.right && b.right > age.left && b.top < age.bottom && b.bottom > age.top) ? c.dataset.id : null;
     }).filter(Boolean);
     check('Z5-06: a card\'s Open review workspace and Run reviewer cover none of its key and age', covered, []);
+    // w128p: Z5-06 held only on the days whose names are narrow: PROJ-200 merged on a Wednesday, the
+    // widest, so it cannot pass by the calendar; a key gives way (an ellipsis, its tooltip whole), the
+    // age stays whole, both inside the card's key and age, beside its buttons
+    {
+      const c = card('PROJ-200'), id = c.querySelector('.bc-id'), key = c.querySelector('.bc-key'), age = c.querySelector('.rb-age'), first = box(c.querySelector('.bc-marks'));
+      c.focus({ preventScroll: true });
+      check('w128p: PROJ-200 merged on a Wednesday, the widest day name', /^merged Wed \d\d:\d\d$/.test(words(age)), true);
+      check('w128p: on the narrow merged card its key and age lie inside their box, before its buttons; the age whole, the key\'s tooltip whole',
+        [box(key).right <= box(id).right + 0.5, box(age).right <= box(id).right + 0.5, box(id).right <= first.left + 0.5, age.scrollWidth <= age.clientWidth, key.title],
+        [true, true, true, true, 'PROJ-200: Cache the totals']);
+    }
     // Z5-08: a PR's ref takes a 24px click, and the merged mark and a red age read at 4.5:1
     const parse = c => {
       const srgb = String(c).match(/color\(srgb ([^)]+)\)/);

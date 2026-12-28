@@ -1,0 +1,42 @@
+<!doctype html>
+<html lang="en"><head><meta charset="utf-8"><title>Workbench: a view picked while the boot waits on Monaco, in a browser</title>
+<!-- boot.html on a first visit (no tab stored) to a Workbench of one project, Monaco's main module
+     held until the case releases it (bootpickstub.js): the boot loads the projects and waits on
+     CB.monaco. Each load of BOOT_PICKS picks a view meanwhile, or none, then releases Monaco; the
+     boot's switchProject loads the project and must leave a view picked meanwhile shown, and show the
+     project's workspace when none was. bootpickcases.js keeps each load's finding in sessionStorage
+     and writes them all as JSON into #out on the last. -->
+<base href="../../web/">
+<script>
+// BOOT_PICKS are the loads: [name, what is picked while the boot waits on Monaco: '' for nothing, or
+// how ('anvil': the rail's Home entry; a top tab's id: CB.shell.tabs.show)]
+window.BOOT_PICKS = [
+  ['nothing picked', ''],
+  ['Home picked on the anvil', 'anvil'],
+  ['the Board picked', 'board'],
+];
+window.BOOT_PICK_AT = JSON.parse(sessionStorage.getItem('bootpick.at') || '0');
+</script>
+<script src="../test/browser/bootstub.js"></script>
+<script src="../test/browser/bootpickstub.js"></script>
+<script src="../test/browser/notifyfake.js"></script>
+<script src="../test/browser/activityfake.js"></script>
+<script>
+// INDEX is web/index.html as the app ships it, its web fonts left out, and Monaco's main module held
+// (bootpickstub.js holdMonaco, run right after the AMD loader)
+window.INDEX = (() => {
+  const x = new XMLHttpRequest();
+  x.open('GET', 'index.html', false);
+  x.send();
+  const loader = /(<script src="vendor\/monaco-[^"]+\/vs\/loader\.js"><\/script>)/;
+  if (!loader.test(x.responseText)) throw new Error('bootpick.html: no Monaco loader in index.html');
+  return x.responseText.replace(/<link[^>]*fonts\.(googleapis|gstatic)\.com[^>]*>\n?/g, '').replace(loader, '$1<script>holdMonaco();<\/script>');
+})();
+const part = tag => INDEX.slice(INDEX.indexOf(`<${tag}>`) + tag.length + 2, INDEX.indexOf(`</${tag}>`));
+document.write(part('head'));
+</script>
+</head><body>
+<script>document.write(part('body'));</script>
+<pre id="out">pending</pre>
+<script src="../test/browser/bootpickcases.js"></script>
+</body></html>

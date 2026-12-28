@@ -67,6 +67,9 @@
 .hm-keys .kd + .kd { margin-left: -1px; }
 .hm-filter { flex: none; display: inline-flex; align-items: center; gap: 4px; height: var(--h-pill, 20px); padding: 0 8px; border: 1px solid var(--g-3a); border-radius: 10px; background: var(--g-26); color: var(--g-d6); font: inherit; font-size: var(--fs-xs, 11px); cursor: pointer; }
 .hm-filter:hover { color: var(--g-ff); border-color: var(--g-55); }
+/* "Resume stopped…": reopens the dialog of the sessions a restart ended (restart.js), as the mockup's .rs-newb */
+.hm-again { flex: none; display: inline-flex; align-items: center; height: 22px; padding: 0 9px; border: 1px solid var(--g-3a); border-radius: 6px; background: var(--g-26); color: var(--g-e6); font: inherit; font-size: var(--fs-sm, 12px); font-weight: 600; white-space: nowrap; cursor: pointer; }
+.hm-again:hover { color: var(--g-ff); border-color: var(--g-55); }
 .hm-tostats { margin-left: auto; }
 .hm-legend { margin-left: auto; flex: none; display: inline-flex; align-items: center; gap: 10px; font-size: var(--fs-xs, 11px); color: var(--text-dim); }
 .hm-legend span { display: inline-flex; align-items: center; gap: 4px; }

@@ -28,6 +28,7 @@ import (
 	"github.com/svadlamudi/workbench/internal/httpx"
 	"github.com/svadlamudi/workbench/internal/keys"
 	"github.com/svadlamudi/workbench/internal/ledger"
+	serverpkg "github.com/svadlamudi/workbench/internal/server"
 	spacespkg "github.com/svadlamudi/workbench/internal/spaces"
 	"github.com/svadlamudi/workbench/internal/textx"
 )
@@ -1112,7 +1113,8 @@ func (tm *Terminals) conversationDirOf(id string) (string, error) {
 // named <base>-<n>: base the ticket, else the workspace's stem. It answers {name, workspace}; 409
 // {name, error} when a live session is on that conversation already, 409 {error:"no-conversation"}
 // when claude never wrote it and 409 {error:"no-directory", dir} when its directory is gone. With a
-// ticket_command, that stand-in runs instead of claude, with an empty {prompt}.
+// ticket_command, that stand-in runs instead of claude, with an empty {prompt}. Started, or found
+// running already, it settles the restart's row of the conversation (how "route").
 func (tm *Terminals) handleResumeClaude(w http.ResponseWriter, r *http.Request) {
 	v, err := httpx.RequestValues(r)
 	if err != nil {
@@ -1129,17 +1131,28 @@ func (tm *Terminals) handleResumeClaude(w http.ResponseWriter, r *http.Request) 
 		ticket = key
 	}
 	cols, rows := TermSize(v.Get("cols"), v.Get("rows"))
+	id := v.Get("id")
 	tm.Mu.Lock()
 	defer tm.Mu.Unlock()
-	res, code, err := tm.ResumeConversation(v.Get("id"), v.Get("cwd"), ticket, cols, rows)
+	res, code, err := tm.ResumeConversation(Resume{ID: id, Cwd: v.Get("cwd"), Ticket: ticket}, cols, rows)
 	var on *OnConversation
 	switch {
 	case errors.As(err, &on):
+		tm.restartResumed(id, on.Name)
 		writeJSONStatus(w, http.StatusConflict, map[string]string{"name": on.Name, "error": on.Error()})
 	case err != nil:
 		writeResumeError(w, code, err)
 	default:
+		tm.restartResumed(id, res.Name)
 		httpx.WriteJSON(w, res)
+	}
+}
+
+// restartResumed settles the restart's row of conversation id, running in session name now, as the
+// route resumed it (or found it running).
+func (tm *Terminals) restartResumed(id, name string) {
+	if r := RestartOf(tm.S); r != nil {
+		r.Resumed(id, name, "route")
 	}
 }
 
@@ -1158,10 +1171,42 @@ func (e *OnConversation) Error() string {
 	return "session " + e.Name + " is on that conversation already"
 }
 
-// ResumeConversation starts claude --resume id in a new session, as POST /api/sessions/resume-claude
-// describes it. code is the HTTP status of a failure: an *OnConversation or a *ResumeRefusal is a
-// 409. The caller holds tm.mu.
-func (tm *Terminals) ResumeConversation(id, cwd, ticket string, cols, rows int) (resumed, int, error) {
+// CarryOnPrompt is what a session the restart cut off in the middle of a turn is told as it resumes,
+// when the user asks it to carry on.
+const CarryOnPrompt = "This Mac restarted and ended your session in the middle of a turn. Carry on from where you stopped. The tool call that was running may not have finished: check what it left behind before you run it again."
+
+// Resume is a conversation to resume in a new session: its id, the directory it ran in (the one its
+// transcript is filed under wins), its ticket, the session's role ("" is TicketRole with a ticket,
+// else AdhocRole), its workspace (used when it is an existing directory, else the one resumeWorkspace
+// finds) and a prompt to start on ("" sends none).
+type Resume struct {
+	ID        string
+	Cwd       string
+	Ticket    string
+	Role      string
+	Workspace string
+	Prompt    string
+}
+
+// resumeLocks hold one resume at a time on a server, from its look at the sessions to its new one:
+// the server's two *Terminals each have their own Mu, so two of them could both find no session on a
+// conversation and both start one.
+var resumeLocks serverpkg.PerServer // *server -> *sync.Mutex
+
+func resumeLock(s *serverpkg.Server) *sync.Mutex {
+	l, _ := resumeLocks.LoadOrStore(s, &sync.Mutex{})
+	return l.(*sync.Mutex)
+}
+
+// resumeListed is called once a resume has looked at the sessions; tests use it to start a second
+// one there.
+var resumeListed func()
+
+// ResumeConversation starts claude --resume c.ID in a new session, as POST /api/sessions/resume-claude
+// describes it, on c.Prompt when there is one. code is the HTTP status of a failure: an
+// *OnConversation or a *ResumeRefusal is a 409. The caller holds tm.mu.
+func (tm *Terminals) ResumeConversation(c Resume, cols, rows int) (resumed, int, error) {
+	id, cwd, ticket := c.ID, c.Cwd, c.Ticket
 	if !UUIDRe.MatchString(id) {
 		return resumed{}, http.StatusBadRequest, fmt.Errorf("not a claude session id: %q", id)
 	}
@@ -1181,28 +1226,42 @@ func (tm *Terminals) ResumeConversation(id, cwd, ticket string, cols, rows int) 
 	if err != nil {
 		return resumed{}, http.StatusBadRequest, err
 	}
+	lock := resumeLock(tm.S)
+	lock.Lock()
+	defer lock.Unlock()
 	list, err := tm.Sessions()
 	if err != nil {
 		return resumed{}, http.StatusInternalServerError, err
+	}
+	if resumeListed != nil {
+		resumeListed()
 	}
 	for _, s := range list {
 		if s.ClaudeSession == id && !s.Dead {
 			return resumed{}, http.StatusConflict, &OnConversation{Name: s.Name}
 		}
 	}
-	workspace := tm.resumeWorkspace(cwd, ticket)
+	workspace := c.Workspace
+	if workspace == "" || !fsx.IsDir(workspace) {
+		workspace = tm.resumeWorkspace(cwd, ticket)
+	}
 	base, role, display := ticket, TicketRole, ticket
 	if ticket == "" {
 		base, _ = tm.SessionBase(workspace)
 		role, display = AdhocRole, id[:8]
 	}
+	role = cmp.Or(c.Role, role)
 	name, err := tm.ClaudeName(base, sessionNamesIn(list))
 	if err != nil {
 		return resumed{}, http.StatusInternalServerError, err
 	}
-	argv := WithArgs(tm.Claude, slices.Concat([]string{"--resume", id, "-n", name}, ModeArgs(tm.SessionMode(id)), []string{"--settings", InProcessTeammates})...)
+	args := slices.Concat([]string{"--resume", id, "-n", name}, ModeArgs(tm.SessionMode(id)), []string{"--settings", InProcessTeammates})
+	if c.Prompt != "" {
+		args = append(args, PromptArgs(c.Prompt)...)
+	}
+	argv := WithArgs(tm.Claude, args...)
 	if len(tm.S.Cfg.TicketCommand) > 0 {
-		argv = FillTicketCommand(tm.S.Cfg.TicketCommand, display, id, "")
+		argv = FillTicketCommand(tm.S.Cfg.TicketCommand, display, id, c.Prompt)
 	}
 	err = tm.Tmux.NewSession(NewSessionCmd{Name: name, Dir: dir, Cols: cols, Rows: rows, Env: AgentEnv, Argv: argv,
 		Tags: SessionTags(workspace, ticket, keys.SessionClaude, role, id, argv), KeepDead: true})

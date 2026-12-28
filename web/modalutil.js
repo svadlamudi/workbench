@@ -1,11 +1,11 @@
 'use strict';
-// modalutil.js: the rules of the one modal system (modal.js, modal.css) that need no page: the four
+// modalutil.js: the rules of the one modal system (modal.js, modal.css) that need no page: the five
 // widths and when a list dialog steps up to XL in two columns, what a key means in a dialog, the footer rule (ghost Cancel, at most one secondary, one
 // action at the far right, at most one coloured), the keys shown inside the buttons, the icon a
 // question gets from the word on its action, the one-line context and where Tab goes next.
 
 const modalutil = (() => {
-  const SIZES = { s: 380, m: 480, l: 640, xl: 880 };
+  const SIZES = { s: 380, m: 480, l: 640, xl: 880, xxl: 1040 };
   const sizeOf = name => (Object.prototype.hasOwnProperty.call(SIZES, name) ? name : 'm');
   const widthOf = name => SIZES[sizeOf(name)];
 
@@ -15,9 +15,10 @@ const modalutil = (() => {
   const SPLIT = 6, BLOCKS = 4;
   const splits = (n, { block = false, order = false } = {}) => !order && (block ? n >= BLOCKS : n > SPLIT);
 
-  // fitOf is the width a dialog at tier at takes for its list of n rows: XL when the list splits, else
+  // fitOf is the width a dialog at tier at takes for its list of n rows: XL when the list splits and
+  // it is narrower, else
   // the one it has. It never steps back down while open.
-  const fitOf = (at, n, opts) => (splits(n, opts) ? 'xl' : sizeOf(at));
+  const fitOf = (at, n, opts) => (splits(n, opts) && widthOf(at) < SIZES.xl ? 'xl' : sizeOf(at));
 
   // linesOf is how many lines n rows take in two columns: the first column takes the extra row.
   const linesOf = n => Math.ceil(n / 2);

@@ -75,6 +75,7 @@ func main() {
 	serverpkg.ProbeTools(cfg, cfg.CLIEnvironment(os.Getenv), serverpkg.ProbeWait)
 	goroot, modcache := goEnv()
 	activity.File = filepath.Join(configpkg.DataDir(), "activity.json")
+	terminal.RestartFile = filepath.Join(configpkg.DataDir(), "restart.json")
 	s := &serverpkg.Server{Cfg: cfg, Projects: map[string]*serverpkg.Project{}, ReadRoots: []string{goroot, modcache}}
 	info, _ := debug.ReadBuildInfo()
 	if s.Build, err = serverpkg.BuildID(web.FS, info); err != nil {

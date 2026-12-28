@@ -1179,6 +1179,9 @@
     addTab(path);
     setStackOf(path, home ? home.group : '');
     current = path;
+    // the boot's own switch after the dashboard was picked meanwhile (the anvil, a top view, while the
+    // boot waited on Monaco): the project loads under it, and the view picked stays
+    if (d.boot && cover(shown)) { persist(); render(); syncWait(); announce(); return; }
     setShown(path);
   });
 

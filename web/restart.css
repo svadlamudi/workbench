@@ -1,0 +1,99 @@
+/* restart.css: the dialog that resumes the agent sessions a restart ended (restart.js), on the modal
+   system's tokens (modal.css). Neutral but for the meanings it carries: the state dot of a row (blue
+   cut off, orange waiting on you, a ring idle), yellow for one that cannot resume, orange Resume. */
+
+/* the bar under the header: the counts, All, None and the carry tick; it stays under the header, its
+   top where the header ends, so that nothing scrolls between them. Its height is its lines': a
+   min-height of its own would stand in for its content as the least the form's grid row gives it,
+   and a body that overflows (a narrow window) left the row at that, the second line over the list */
+:root .modal.rs .rs-bar {
+  position: sticky; top: var(--rs-hd-h, 62px); z-index: 3; display: flex; align-items: center; flex-wrap: wrap; gap: 4px 14px;
+  margin: calc(-1 * var(--wm-gap)) calc(-1 * var(--wm-gut)) 0; padding: var(--wm-gap) var(--wm-gut) 8px; background: var(--wm-sheet); box-shadow: 0 1px 0 var(--wm-hair);
+  color: var(--wm-dim); font-size: var(--fs-sm, 12px);
+}
+.rs .rs-bar b { color: var(--wm-ink-hi); font-weight: 600; font-variant-numeric: tabular-nums; }
+.rs .rs-bar .sp { flex: 1; }
+.rs .rs-lk { height: 22px; padding: 0 7px; margin: 0 -3px; border: 0; border-radius: var(--wm-r-btn); background: none; color: var(--wm-ink); font: inherit; font-weight: 500; cursor: pointer; }
+.rs .rs-lk:hover:not(:disabled) { background: color-mix(in srgb, var(--overlay) 7%, transparent); color: var(--wm-ink-hi); }
+.rs .rs-lk:disabled { opacity: .4; cursor: default; }
+:root .modal.wm.rs .form label.rs-carry { display: inline-flex; align-items: center; gap: 8px; margin: 0; color: var(--wm-ink-row); font-size: var(--fs-sm, 12px); font-weight: 400; cursor: default; }
+:root .modal.wm.rs .form label.rs-carry:has(input:disabled) { color: var(--wm-dim); }
+:root .modal.wm.rs .form input[type="checkbox"] { margin: 0; }
+
+/* the list beside the preview of the selected session */
+.rs .rs-split { display: grid; grid-template-columns: 430px minmax(0, 1fr); gap: 16px; align-items: start; }
+.rs .rs-list { display: grid; grid-template-columns: minmax(0, 1fr); min-width: 0; outline: none; }
+.rs .rs-g { display: grid; grid-template-columns: minmax(0, 1fr); }
+.rs .rs-gh { display: flex; align-items: center; gap: 10px; min-height: 30px; margin: 8px -8px 2px; padding: 0 8px; border-radius: var(--wm-r-btn); color: var(--wm-ink-row); font-size: var(--fs-sm, 12px); font-weight: 600; cursor: default; }
+.rs .rs-g:first-child > .rs-gh { margin-top: 0; }
+.rs .rs-gh .rs-gn, .rs .rs-gh .n { flex: none; white-space: nowrap; }
+.rs .rs-gh .n { color: var(--wm-dim); font-weight: 500; font-variant-numeric: tabular-nums; }
+.rs .rs-gh .d { flex: 1 1 auto; min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; color: var(--wm-faint); font-weight: 400; }
+:root .modal.wm.rs .form input.rs-part { background: var(--wm-on); box-shadow: none; }
+:root .modal.wm.rs .form input.rs-part::after { content: ""; width: 8px; height: 2px; border-radius: 1px; background: var(--wm-on-ink); }
+.rs .rs-li { display: grid; grid-template-columns: 14px 8px minmax(0, 1fr) 70px 50px; column-gap: 10px; align-items: center; min-height: 30px; margin: 0 -8px; padding: 0 8px; border-radius: var(--wm-r-btn); color: var(--wm-ink-row); font-size: var(--fs-base, 13px); cursor: default; }
+.rs .rs-li:hover { background: color-mix(in srgb, var(--overlay) 3%, transparent); }
+.rs .rs-li[aria-selected="true"] { background: color-mix(in srgb, var(--overlay) 7%, transparent); box-shadow: inset 0 0 0 1px var(--wm-hair2); }
+.rs .rs-list:focus-visible .rs-li[aria-selected="true"] { box-shadow: inset 0 0 0 1px color-mix(in srgb, var(--overlay) 45%, transparent); }
+/* the keyboard's cursor, on a head or a row, while the list has the keyboard */
+.rs .rs-list:focus-visible :is(.rs-li, .rs-gh).rs-cur { box-shadow: inset 0 0 0 1px var(--focus-ring, color-mix(in srgb, var(--overlay) 45%, transparent)); }
+.rs .rs-ws { display: flex; gap: 7px; min-width: 0; white-space: nowrap; }
+.rs .rs-key { flex: none; max-width: 100%; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; color: var(--wm-ink-hi); font-weight: 600; }
+.rs .rs-ttl { flex: 1 1 auto; min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; color: var(--wm-dim); }
+.rs .rs-stage { overflow: hidden; white-space: nowrap; color: var(--wm-ink); font-size: var(--fs-sm, 12px); }
+.rs .rs-ago { display: flex; align-items: center; justify-content: flex-end; gap: 5px; color: var(--wm-dim); font-size: var(--fs-sm, 12px); font-variant-numeric: tabular-nums; white-space: nowrap; }
+.rs .rs-ago .ld-spin { flex: none; width: 10px; height: 10px; margin: 0; }
+/* a row the batch job could not resume: "Failed" in the failure red, the one colour it adds */
+.rs .rs-ago[data-part="failed"] { color: var(--fail); }
+.rs .rs-li .rs-ago:is([data-part="running"], [data-part="done"]) { color: var(--wm-ink); }
+.rs .rs-li[aria-checked="false"]:not([aria-disabled="true"]) :is(.rs-key, .rs-stage) { color: var(--wm-faint); }
+.rs .rs-li.cant .rs-key { color: var(--wm-ink); }
+.rs .rs-li.cant .rs-stage { grid-column: 4 / 6; text-align: right; color: var(--wm-dim); }
+.rs .st[data-st="work"] { animation: none; }
+.rs .rs-why { display: inline-flex; align-items: center; color: var(--wm-block); }
+.rs .rs-why svg { flex: none; width: 13px; height: 13px; }
+
+/* the preview: the selected session's last exchange, where it runs and what Resume does to it */
+.rs .rs-prev { position: sticky; top: var(--rs-prev-top, 108px); display: grid; gap: 12px; min-width: 0; padding: 14px 16px 16px; border-radius: var(--wm-r-block); background: var(--wm-soft); }
+.rs .rs-prev:empty { display: none; }
+:root .modal.wm.rs .rs-prev h3 { display: flex; align-items: baseline; gap: 8px; min-width: 0; margin: 0; white-space: nowrap; color: var(--wm-ink-hi); font-size: var(--fs-lg, 14px); font-weight: 600; }
+.rs .rs-prev h3 .rs-key { font-size: inherit; }
+.rs .rs-prev h3 .rs-ttl { font-size: var(--fs-base, 13px); font-weight: 400; }
+.rs .rs-ladder { display: flex; flex-wrap: wrap; gap: 2px 7px; color: var(--wm-faint); font-size: var(--fs-sm, 12px); }
+.rs .rs-ladder b { color: var(--wm-ink-hi); font-weight: 600; }
+.rs .rs-ladder .ok { color: var(--wm-ink); }
+.rs .rs-ladder i { font-style: normal; color: var(--wm-hair2); }
+.rs .rs-p-fail { display: flex; align-items: baseline; gap: 8px; color: var(--wm-ink-hi); font-weight: 500; }
+.rs .rs-p-fail .rs-x { flex: none; color: var(--fail); }
+.rs .rs-p-state { display: flex; align-items: center; gap: 8px; color: var(--wm-ink-row); font-weight: 500; }
+.rs .rs-say { display: grid; gap: 3px; min-width: 0; }
+.rs .rs-say .h { display: flex; gap: 8px; color: var(--wm-label); font-size: var(--fs-2xs, 11px); font-weight: 500; }
+.rs .rs-say .h span { color: var(--wm-faint); font-weight: 400; }
+.rs .rs-say p { margin: 0; color: var(--wm-ink-row); line-height: 1.45; overflow-wrap: anywhere; }
+.rs .rs-say p.none { color: var(--wm-faint); }
+.rs .rs-say code, .rs .rs-meta code { font-family: var(--wm-mono); font-size: var(--fs-sm, 12px); color: var(--wm-ink); }
+.rs .rs-p-act { display: flex; align-items: center; gap: 10px; }
+:root .modal.wm.rs .btn.rs-sm { height: 24px; padding: 0 9px; font-size: var(--fs-sm, 12px); }
+.rs .rs-none { color: var(--wm-faint); font-size: var(--fs-sm, 12px); }
+.rs .rs-meta { display: grid; grid-template-columns: max-content minmax(0, 1fr); gap: 5px 12px; padding-top: 12px; border-top: 1px solid var(--wm-hair); color: var(--wm-dim); font-size: var(--fs-sm, 12px); }
+.rs .rs-meta code { min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.rs .rs-meta span + span { min-width: 0; color: var(--wm-ink); }
+
+/* the foot's note says what the buttons do, whole, with no alert mark: nothing is wrong */
+.rs .wm-fnote { white-space: normal; }
+.rs .wm-fnote > span { overflow: visible; }
+.rs .wm-fnote svg { display: none; }
+
+/* a narrow window: one column; the preview folds out under the selected row (restart.js moves it
+   there), and the bar wraps, the carry tick on a line of its own */
+@media (max-width: 899.98px) {
+  .rs .rs-split { grid-template-columns: minmax(0, 1fr); }
+  .rs .rs-prev { position: static; margin: 4px 0 8px; }
+  .rs .rs-bar .sp { flex-basis: 100%; height: 0; }
+}
+/* under 640 the stage column goes: the preview's stage path says it */
+@media (max-width: 639.98px) {
+  .rs .rs-li { grid-template-columns: 14px 8px minmax(0, 1fr) 70px; }
+  .rs .rs-li .rs-stage:not(.rs-short) { display: none; }
+  .rs .rs-li.cant .rs-stage { grid-column: 4 / 5; }
+}

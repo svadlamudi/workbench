@@ -122,8 +122,13 @@ func (tm *Terminals) ForgetPicks(ids ...string) {
 }
 
 // KillSession kills tmux session name and forgets the pick of the conversation it was on; one
-// already gone is ErrNoSession, and forgets nothing it cannot read.
+// already gone is ErrNoSession, and forgets nothing it cannot read. The restart tracker forgets the
+// session first: one killed on purpose is never one a restart stopped, and killing the last one ends
+// the tmux server too, which the tracker would otherwise take for a shutdown under way.
 func (tm *Terminals) KillSession(name string) error {
+	if r := RestartOf(tm.S); r != nil {
+		r.Forget(name)
+	}
 	s, serr := tm.Session(name)
 	_, err := tm.Tmux.Run([]string{"kill-session", "-t", TargetSession(name)})
 	if serr == nil && (err == nil || errors.Is(err, ErrNoSession)) {

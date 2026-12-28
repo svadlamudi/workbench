@@ -1,0 +1,39 @@
+<!doctype html>
+<html lang="en"><head><meta charset="utf-8"><title>Workbench: the restart dialog in a narrow window, in a browser</title>
+<!-- The restart dialog (restart.js) in a narrow window (PLAN 4.6): web/index.html as the app ships it,
+     on the stubs of restart.html. restartnarrowcases.js runs the page in a frame 820 wide, and in one
+     1000 wide that the top page narrows to 820 and widens again; run.mjs runs it again in its 412 and
+     380 frames (narrow.js), where the page is the app. Findings go into #out as JSON. -->
+<base href="../../web/">
+<script src="../test/browser/overviewstub.js"></script>
+<script src="../test/browser/homestub.js"></script>
+<script src="../test/browser/restartstub.js"></script>
+<script src="../test/browser/notifyfake.js"></script>
+<script>
+// a frame of restarttabs.html: a tab of the same Workbench as its sibling, on one activity store
+if (window.parent !== window && window.parent.RSHARED) { const sh = window.parent.RSHARED; if (sh.FAKE) window.FAKE = sh.FAKE; else sh.FAKE = window.FAKE; }
+</script>
+<script src="../test/browser/activityfake.js"></script>
+<script>
+// INDEX is web/index.html as the app ships it, its web fonts left out: the page reaches no network.
+window.INDEX = (() => {
+  const x = new XMLHttpRequest();
+  x.open('GET', 'index.html', false);
+  x.send();
+  return x.responseText.replace(/<link[^>]*fonts\.(googleapis|gstatic)\.com[^>]*>\n?/g, '');
+})();
+const part = tag => INDEX.slice(INDEX.indexOf(`<${tag}>`) + tag.length + 2, INDEX.indexOf(`</${tag}>`));
+// the top page only frames the runs: with the app of its own it would be one more tab of the same
+// Workbench, whose dashboard answers netsched shares with the frames (its restart in theirs)
+window.APP = window.parent !== window || !!location.hash || window.innerWidth <= 440;
+if (APP) document.write(part('head'));
+</script>
+</head><body>
+<script>if (APP) document.write(part('body'));</script>
+<pre id="out">pending</pre>
+<script src="../test/browser/upon.js"></script>
+<script src="../test/browser/modalanatomy.js"></script>
+<script src="../test/browser/wordcut.js"></script>
+<script src="../test/browser/narrow.js"></script>
+<script src="../test/browser/restartnarrowcases.js"></script>
+</body></html>

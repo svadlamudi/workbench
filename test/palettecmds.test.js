@@ -361,3 +361,23 @@ test('a Workspaces scope change says what now shows, with Undo; picking the one 
     delete CB.notify;
   }
 });
+
+test('Resume stopped sessions opens the restart\'s dialog again, from anywhere, while any of its sessions can resume (PLAN 4.7)', () => {
+  globalThis.restartutil = require('../web/restartutil.js');
+  const at = new Date(2026, 11, 27, 9, 12, 4).toISOString();
+  let left = 0;
+  assert.ok(!applies('restart.resume', BOARD) && !applies('restart.resume', EDITOR), 'no CB.restart: not there');
+  CB.restart = { left: () => left, record: () => ({ at }), open: call('restart.open') };
+  try {
+    assert.ok(!applies('restart.resume', BOARD) && !applies('restart.resume', EDITOR), 'nothing left to resume: gone');
+    left = 3;
+    assert.ok(applies('restart.resume', BOARD) && applies('restart.resume', EDITOR));
+    const row = pal.row('restart.resume', BOARD);
+    assert.deepStrictEqual([row.title, row.subtitle, row.section, row.effect], ['Resume stopped sessions', 'The 3 agent sessions the restart at 09:12 ended', 'Commands', 'read']);
+    left = 1;
+    assert.strictEqual(pal.row('restart.resume', EDITOR).subtitle, 'The agent session the restart at 09:12 ended');
+    calls.length = 0;
+    pal.commands().find(c => c.id === 'restart.resume').run(EDITOR);
+    assert.deepStrictEqual(calls, [['restart.open']]);
+  } finally { delete CB.restart; }
+});

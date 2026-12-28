@@ -1,0 +1,13 @@
+<!doctype html>
+<html lang="en"><head><meta charset="utf-8"><title>Workbench: the restart dialog in two tabs of one Workbench, in a browser</title>
+<!-- The restart dialog (restart.js) in tabs of one Workbench (PLAN 4.8): each frame here is a tab,
+     restart.html?tab= running the app as it ships on restartstub.js's world. The frames share this
+     page's RSHARED: one restart record, one call log and one activity store (the first frame's
+     notifyfake.js), as tabs of one server do. restarttabscases.js drives them and writes its findings
+     as JSON into #out. -->
+<script>document.documentElement.dataset.profile = 'fixture'; window.RSHARED = {};</script>
+<style>iframe { position: fixed; left: 0; top: 0; width: 1100px; height: 760px; border: 0; }</style>
+</head><body>
+<pre id="out">pending</pre>
+<script src="restarttabscases.js"></script>
+</body></html>

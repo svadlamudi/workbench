@@ -219,10 +219,20 @@
   // the last segment's line says what it holds: parked, quiet, or both
   const REST_NO_ASK = { Parked: ['is parked', 'are parked'], Quiet: ['is quiet', 'are quiet'] };
 
+  // againHTML is "Resume stopped…" (PLAN 4.7, design/resume-after-restart): while sessions a restart
+  // ended can still resume, it opens their dialog (CB.restart) again
+  function againHTML() {
+    const n = CB.restart ? CB.restart.left() : 0, r = n && CB.restart.record();
+    if (!n || !r) return '';
+    const tip = `Opens the list of the ${n === 1 ? 'session' : `${n} sessions`} the restart at ${restartutil.clock(r.at)} ended`;
+    return `<button class="hm-again hit" data-act="resume-stopped" title="${esc(tip)}">Resume stopped…</button>`;
+  }
+
   function needsHTML(m) {
     const n = m.needs, f = ui.filter, segOf = id => m.segments.find(s => s.id === id) || {};
     const sub = [n.stopped ? `${n.stopped} stopped agent${n.stopped === 1 ? '' : 's'}` : '', n.asks ? 'ranked by what is blocked' : ''].filter(Boolean).join(' · ');
     const head = `<div class="hm-head"><h2>Needs you</h2><b class="hm-n" data-count="asks" title="${esc(needing().tip)}: the same number as the Home badge">${needing().n}</b><span class="hm-dim hm-headsub wclip">${esc(sub)}</span>`
+      + againHTML()
       + (f ? `<button class="hm-filter hit" data-act="unfilter" title="Show every state again">Only ${esc(segOf(f).label || H.STATE_WORDS[f])} ${CB.icon('x', 12)}</button>` : '')
       + `<span class="hm-keys" aria-hidden="true"><span class="kd">j</span><span class="kd">k</span> move <span class="kd">↵</span> go <span class="kd">⌘↵</span> send</span></div>`;
     const status = ui.status ? `<div class="hm-sent" data-status="${esc(ui.status.status)}">${esc(statusWords(ui.status))}</div>` : '';
@@ -763,6 +773,7 @@
     if (act === 'envs') { CB.shell.tabs.show('envs', 'home'); return; }
     if (act === 'stats') { CB.shell.tabs.show('stats', 'home'); return; }
     if (act === 'unfilter') { setFilter(ui.filter); return; }
+    if (act === 'resume-stopped') { if (CB.restart) CB.restart.open(); return; }
     if (act === 'pr') { openPR(b.closest('[data-url]').dataset.url); return; }
     if (act === 'dismiss') { const a = CB.asks.obsolete().find(x => x.id === b.closest('[data-obs]').dataset.obs); if (a) CB.asks.dismiss(a); return; }
     const chip = t.closest('.hm-chip[data-path], .hm-line[data-path]');
@@ -864,6 +875,9 @@
   });
   CB.on('dash', d => { if (d && d.visible && !host && CB.shell.tabs.current() === 'home') CB.shell.tabs.show('home', 'dash'); });
   for (const ev of ['inventory', 'asks', 'inbox', 'booted', 'askspaces', 'review-flow', 'asks-known']) CB.on(ev, recheck);
+  // a payload draws Home again only when it changed how many of a restart's sessions can resume
+  let restartLeft = 0;
+  CB.on('dashboard', () => { const n = CB.restart ? CB.restart.left() : 0; if (n === restartLeft) return; restartLeft = n; recheck(); });
   window.addEventListener('keydown', onKey, true);
 
   if (CB.palette && CB.palette.register) {

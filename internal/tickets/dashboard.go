@@ -91,6 +91,7 @@ type DashPayload struct {
 	SessionBoard map[string]terminal.SessionMark `json:"sessionBoard"` // the sessions of no ticket parked or dismissed, by id; null where the server keeps none
 	CleaningUp   []string                        `json:"cleaningUp"`   // the tickets a run of the Board's Clean up has yet to finish, sorted; empty without a ticket tool
 	Held         []string                        `json:"held"`         // the tickets paused by you (a <KEY>.hold file), sorted
+	Restart      *RestartView                    `json:"restart"`      // the sessions a restart of the Mac stopped (restartview.go); null for none
 	Timing       *dashTiming                     `json:"-"`            // how long each part of the build took: the Server-Timing header
 }
 
@@ -248,12 +249,13 @@ type dashboard struct {
 	transcripts transcript.Transcripts
 	ledger      ledgerpkg.Ledger
 	hosts       terminal.HostCache
-	tmuxErr     string // the last tmux error logged
-	retagErr    string // the last retag error logged
+	restart     restartView // the payload's restart and what it keeps between builds
+	tmuxErr     string      // the last tmux error logged
+	retagErr    string      // the last retag error logged
 }
 
 func NewDashboard(s *serverpkg.Server) *dashboard {
-	d := &dashboard{srv: s, panes: terminal.ListTmuxPanes, screen: captureTmuxPane, hostTable: terminal.PsHostTable}
+	d := &dashboard{srv: s, panes: terminal.ListTmuxPanes, screen: captureTmuxPane, hostTable: terminal.PsHostTable, restart: newRestartView(s)}
 	d.started = d.registry.StartTimes
 	return d
 }
@@ -389,6 +391,7 @@ func (d *dashboard) Build(ctx context.Context, now time.Time, days int) *DashPay
 	timing.mark("devenv", time.Now())
 	out.Tickets, out.DoneOlder = b.tickets(tickets, out.Sessions, out.DevEnv, days)
 	markTicketSpaces(out.Spaces, tickets)
+	out.Restart = d.restart.of(b, out.Tickets)
 	timing.mark("tickets", time.Now())
 	if out.DevEnv != nil && out.DevEnv.Lock != nil {
 		out.DevEnv.Lock.Session = devEnvHolderOf(holderSessions(out.Sessions, out.Tickets, out.DevEnv.Lock.Ticket), out.DevEnv.Lock.Ticket)

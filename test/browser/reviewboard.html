@@ -59,10 +59,13 @@ function read(rel) {
   return x.responseText;
 }
 const ago = min => new Date(Date.now() - min * 60000).toISOString();
+// WED is a time it reads as "Wed HH:MM" whatever today is (paneutil.when names the day from 24h to 7
+// days back): Wed is the widest day name, so a merged card's age is at its widest (w128p, Z5-06)
+const WED = (() => { const d = new Date(Date.now() - 25 * 3600000); while (d.getDay() !== 3) d.setTime(d.getTime() - 86400000); return d.toISOString(); })();
 const REVIEW_SPACE = '/home/you/code/spaces/review-abc-14';
 window.LIST = { ...JSON.parse(read('../../testdata/reviews/list.json')), merged: [{
   url: 'https://github.com/acme/web/pull/30', repo: 'acme/web', number: 30, title: 'PROJ-200: Cache the totals', author: 'erin', created: ago(9000), updated: ago(1440),
-  additions: 14, deletions: 2, files: 2, key: 'PROJ-200', ticket: { summary: 'Cache the totals' }, team: { id: 'team-red', name: 'Team Red' }, mine: false, section: 'merged', merged: ago(1440),
+  additions: 14, deletions: 2, files: 2, key: 'PROJ-200', ticket: { summary: 'Cache the totals' }, team: { id: 'team-red', name: 'Team Red' }, mine: false, section: 'merged', merged: WED,
 }] };
 window.MARKS = [{ kind: 'review', key: 'ABC-14', path: REVIEW_SPACE, prs: [{ url: 'https://github.com/acme/api/pull/180' }], trees: [] }];
 Object.assign(window, { READS: 0, FRESH: 0, SPACE_READS: 0, POSTS: [], OPENED: [], MARKED: [], FOLLOWED: [], RUNS: [], MENUS: [], COPIES: [], EXTRA: [], EXTRA_ASKS: [], REVIEW_DIALOGS: [], STARTED: [],

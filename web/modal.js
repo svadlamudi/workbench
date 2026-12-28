@@ -3,18 +3,20 @@
 // Every dialog of the page has one anatomy: a header (an icon tile, red-tinted when the dialog
 // destroys, the title, one line of context and ✕), an optional context block, a one-column body and a
 // footer (ghost Cancel with esc, at most one secondary, one action at the far right with ⌘↵, and on the
-// left one quiet line that says why the action is off). It opens centred at one of four widths
-// (S 380, M 480, L 640, XL 880) on the scrim.
+// left one quiet line that says why the action is off). It opens centred at one of five widths
+// (S 380, M 480, L 640, XL 880, XXL 1040: the restart's list and preview side by side) on the scrim.
 //
 // CB.modal.adopt(el, spec) gives a dialog built the page's old way (.modal > .form with an h2 first
 // and .row-btns last) that anatomy and its keys, and keeps it through the dialog's own repaints:
-//   size      's' | 'm' | 'l' | 'xl' (m)
+//   size      's' | 'm' | 'l' | 'xl' | 'xxl' (m)
 //   icon      the header tile's icon (icons.js); danger tints it red and starts the keyboard on Cancel
 //   sub       the context line: a string, or a function of the dialog read again at every repaint;
 //             without one, the dialog's own line under its title (.dc-title), which then shows there only
 //   action    the action's selector (else .ok, else the last .primary or .danger of the footer, a
 //             .danger one making the dialog a destructive one); secondary, cancel likewise ('.btn.cancel')
 //   done      true for a dialog that applies at once: its closing button is a secondary with esc
+//   actionKey the key shown inside the action: false for none, a string for the dialog's own (the
+//             restart's ↵, which it takes itself); ⌘↵ by default, which takes the action either way
 //   reason    () => why the action is off, shown on the footer's left line while it is
 //   note      the footer's left line otherwise ('Changes apply at once'): a string, or a function of
 //             the dialog read again at every repaint
@@ -35,7 +37,7 @@
 // block per repo), "grid" (ticks laid in a row already, the repos to include: they stay so, the
 // dialog's width giving them more to a line) or "order" (read in order: progress rows, a merge order).
 // Each time the dialog is drawn, CB.modal.fit(dialog, list, {block, grid, order}) reads the list's rows
-// (modalutil.splits): past 6 rows (block: from 4) the dialog goes to XL and a list of rows or blocks
+// (modalutil.splits): past 6 rows (block: from 4) the dialog goes to XL (an XXL one stays) and a list of rows or blocks
 // into two columns (.wm-cols), down the first and on into the second; ← and → move across a line, ↑
 // and ↓ in reading order. The dialog never steps back down while open; a list read in order stays one
 // column, and so does one of 6 or fewer.
@@ -196,7 +198,7 @@
       };
       mark(cancel, spec.done ? 'done' : 'cancel', u.keyLabel('cancel'));
       mark(secondary, 'secondary', spec.secondaryKey ? u.keyLabel('secondary') : '');
-      mark(action, action && action.classList.contains('danger') ? 'danger' : 'action', spec.actionKey === false ? '' : u.keyLabel('action'));
+      mark(action, action && action.classList.contains('danger') ? 'danger' : 'action', spec.actionKey === false ? '' : typeof spec.actionKey === 'string' ? spec.actionKey : u.keyLabel('action'));
       m.classList.toggle('wm-red', destroys());
       for (const b of ft.querySelectorAll('button')) if (!b.dataset.wm) b.dataset.wm = 'secondary';
       const off = action && (action.disabled || action.classList.contains('hidden'));
@@ -242,7 +244,9 @@
         e.stopPropagation();
       } else if (what === 'next' || what === 'prev') {
         if (e.defaultPrevented) return;
-        const stops = [...m.querySelectorAll(FOCUSABLE)].filter(el => el.getClientRects().length && !el.closest('[inert]'));
+        // the stops Tab walks: ✕ and a list's own ticks (tabindex -1) are none of them, so the wrap
+        // goes from the last to the first real stop, as keep's do
+        const stops = [...m.querySelectorAll(FOCUSABLE)].filter(el => el.tabIndex >= 0 && el.getClientRects().length && !el.closest('[inert]'));
         const at = stops.indexOf(document.activeElement), first = at === 0, last = at === stops.length - 1;
         if (!stops.length || at < 0 || (what === 'next' && last) || (what === 'prev' && first)) {
           const to = stops[u.trapNext(at, stops.length, what === 'prev')];

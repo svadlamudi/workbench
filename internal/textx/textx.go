@@ -180,6 +180,24 @@ func TextSnippet(s string) string {
 	return string([]rune(s)[:SnippetLen]) + "…"
 }
 
+// WordSnippet trims s and cuts it to at most n runes, its "…" counted, after the last whole word
+// that fits: a word is cut only when the first one alone is longer than that. A snippet TextSnippet
+// cut (n runes and its "…") is cut back to a whole word the same way.
+func WordSnippet(s string, n int) string {
+	s = strings.TrimSpace(s)
+	r := []rune(s)
+	if len(r) <= n {
+		return s
+	}
+	head := string(r[:n])
+	if i := strings.LastIndexAny(head, " \n\t"); i > 0 {
+		if cut := strings.TrimRight(head[:i], " \n\t,;:"); cut != "" {
+			return cut + "…"
+		}
+	}
+	return string(r[:n-1]) + "…"
+}
+
 // TextBody trims s and keeps it whole up to BodyLen runes; a longer one is cut after its last whole
 // line or word that fits, never mid-word.
 func TextBody(s string) string {
