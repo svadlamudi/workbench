@@ -117,6 +117,20 @@
     }
   }
 
+  // fitTips gives what Home's width folds in a row its words back as its tooltip (w130a), after each
+  // draw and as the width changes: a name its room cuts (wordclip: "payments-…") the whole name, and
+  // only a cut name has one; a verb folded to its icon (home.css) the verb whole before where it goes.
+  // It writes through the title property, which tips.js stands in for while the pointer is on one.
+  const tipTo = (el, want) => { if (el.title !== want) el.title = want; if (!want && el.getAttribute('title') === '') el.removeAttribute('title'); };
+  function fitTips(root) {
+    for (const row of root.querySelectorAll('.hm-row')) {
+      if (!row.getClientRects().length) continue;
+      const n = row.querySelector('.hm-name'), v = row.querySelector('.hm-verb'), word = v && v.querySelector('.hm-verb-w');
+      if (n && window.wordclip && wordclip.shown) { const whole = n.textContent; tipTo(n, whole && wordclip.shown(n) !== whole ? whole : ''); }
+      if (word) tipTo(v, !word.getClientRects().length ? `${v.dataset.verb} · ${v.dataset.go}` : word.textContent === v.dataset.verb ? v.dataset.go : `${v.dataset.verb} ${v.dataset.go}`);
+    }
+  }
+
   // barePip is a row's pip for a PR its sentence names already: the two marks, the ref in its tip.
   const barePip = p => `<span class="hm-pip hm-pip-bare" data-checks="${p.checks}" data-review="${p.review}" title="${esc(p.tip)}" aria-label="${esc(p.ref)}"><i class="hm-pip-c"></i><i class="hm-pip-r"></i></span>`;
   // pipMin is the room a row keeps for its pips (--pipmin) whatever its sentence: each one's two marks (26 px
@@ -140,7 +154,7 @@
       + `<span class="hm-say"><span class="hm-text wclip" title="${esc(r.tip)}">${esc(r.text)}</span>${more}`
       + `<span class="hm-pips">${r.pips.slice(0, 3).map(p => (p.ref && r.text.includes(p.ref) ? barePip(p) : pipHTML(p))).join('')}${r.pips.length > 3 ? `<span class="hm-pip hm-pip-more" title="${esc(r.pips.slice(3).map(p => p.ref).join(', '))}">+${r.pips.length - 3}</span>` : ''}</span></span>`
       + waitHTML(r.wait)
-      + `<button class="hm-verb" data-act="go" data-verb="${esc(r.verb)}" tabindex="-1" title="${esc(r.verb === verbShort(r.verb) ? r.tip : `${r.verb} ${r.tip}`)}" aria-label="${esc(r.verb)}">${esc(verbShort(r.verb))}</button></div>`
+      + `<button class="hm-verb" data-act="go" data-verb="${esc(r.verb)}" data-go="${esc(r.tip)}" tabindex="-1" title="${esc(r.verb === verbShort(r.verb) ? r.tip : `${r.verb} ${r.tip}`)}" aria-label="${esc(r.verb)}">${CB.icon(H.verbIcon(r.verb), 13)}<span class="hm-verb-w">${esc(verbShort(r.verb))}</span></button></div>`
       + (open ? detailHTML(r, g) : '');
   }
 
@@ -234,7 +248,7 @@
     const head = `<div class="hm-head"><h2>Needs you</h2><b class="hm-n" data-count="asks" title="${esc(needing().tip)}: the same number as the Home badge">${needing().n}</b><span class="hm-dim hm-headsub wclip">${esc(sub)}</span>`
       + againHTML()
       + (f ? `<button class="hm-filter hit" data-act="unfilter" title="Show every state again">Only ${esc(segOf(f).label || H.STATE_WORDS[f])} ${CB.icon('x', 12)}</button>` : '')
-      + `<span class="hm-keys" aria-hidden="true"><span class="kd">j</span><span class="kd">k</span> move <span class="kd">↵</span> go <span class="kd">⌘↵</span> send</span></div>`;
+      + `<span class="hm-keys" aria-hidden="true"><span class="hm-key"><span class="kd">j</span><span class="kd">k</span> move</span><span class="hm-key"><span class="kd">↵</span> go</span><span class="hm-key"><span class="kd">⌘↵</span> send</span></span></div>`;
     const status = ui.status ? `<div class="hm-sent" data-status="${esc(ui.status.status)}">${esc(statusWords(ui.status))}</div>` : '';
     const lit = f ? segOf(f).n || 0 : 0, words = (f === 'parked' && REST_NO_ASK[segOf(f).label]) || NO_ASK[f];
     const empty = f ? `${lit} workspace${lit === 1 ? '' : 's'} ${words[lit === 1 ? 0 : 1]}. Nothing for you there.` : 'Nothing needs you right now.';
@@ -445,7 +459,7 @@
     // frame's layout and before its paint, so no frame shows the old tier (M8).
     sized = typeof ResizeObserver === 'undefined' ? null : new ResizeObserver(() => {
       if (!host || !root.isConnected) return;
-      if (widthOf(root) === root.dataset.w && readerOf(root) === root.hasAttribute('data-reader')) { fitPips(root); return; }
+      if (widthOf(root) === root.dataset.w && readerOf(root) === root.hasAttribute('data-reader')) { fitPips(root); fitTips(root); return; }
       relaid = true;
       clearTimeout(frame);
       render();
@@ -554,6 +568,7 @@
     trend.hidden = !m.trend;
     for (const el of root.querySelectorAll('.hm-panel [data-count]')) count(el, +el.textContent, calm);
     fitPips(root);
+    fitTips(root);
     const sel = needs.querySelector('.hm-row[aria-selected="true"]:not(.mo-ghost)');
     if (sel && hadFocus && !host.querySelector('.hm-reply-in')) sel.focus({ preventScroll: true });
     first = false;

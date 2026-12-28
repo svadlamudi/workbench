@@ -1,6 +1,6 @@
 'use strict';
 // restartnarrowcases.js: the restart dialog (restart.js) under 900px wide (PLAN 4.6), run in
-// restartnarrow.html on the app as it ships. The top page runs it in a frame 820 x 900, and in one
+// restartnarrow.html on the app as it ships. The top page runs it in a frame 820 x 900, one 360 x 900 (w130b), and one
 // 1000 x 900 that it narrows to 820 and 560 and widens again on the frame's word; run.mjs's 412 and 380
 // frames (narrow.js) run it in the page itself. In each the dialog opens by itself on world typical:
 //   one column, the dialog the window less 48 (less 16 under 640), the one preview folded out under
@@ -14,7 +14,7 @@
 // Nothing is posted. It writes {cases, error} into #out.
 (() => {
   const OUT = { cases: [] };
-  const RUNS = [[820, 'fold'], [1000, 'resize']];
+  const RUNS = [[820, 'fold'], [360, 'fold'], [1000, 'resize']];
   const ARGS = new URLSearchParams(location.search), MODE = ARGS.get('mode') || 'fold';
   const inFrame = !!location.hash, outer = window.parent === window && !location.hash && !window.NARROW;
   const check = (label, got, want) => OUT.cases.push({ label, ok: JSON.stringify(got) === JSON.stringify(want), got, want });

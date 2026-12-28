@@ -4,7 +4,8 @@
    (Home 1300 and 1800px wide; home.js widthOf counts the same room). They are container queries on
    .hm, so a resize shows the new layout in its first frame, before home.js hears of it (M8). */
 #tabview > section.tabview[data-tab="home"] { height: 100%; }
-.hm { display: flex; flex-direction: column; gap: 14px; padding: 14px 18px 24px; height: 100%; box-sizing: border-box; overflow: auto; color: var(--text); font-size: var(--fs-md, 13px); container: hm / inline-size; }
+/* a phone's width (its parent under 440px) keeps 8px at Home's sides, not 18 (w130a) */
+.hm { display: flex; flex-direction: column; gap: 14px; padding: 14px clamp(8px, (100% - 440px) * 1000, 18px) 24px; height: 100%; box-sizing: border-box; overflow: auto; color: var(--text); font-size: var(--fs-md, 13px); container: hm / inline-size; }
 .hm:focus { outline: none; }
 .hm b { color: var(--text-strong); font-weight: 600; }
 .hm-dim { color: var(--text-dim); }
@@ -58,12 +59,17 @@
 .hm[data-empty="true"] .hm-col .hm-ladder { display: none; }
 .hm-panel { min-width: 0; background: var(--g-1b); border: 1px solid var(--g-26); border-radius: 10px; padding: 12px 14px 14px; }
 .hm-panel[hidden] { display: none; }
-.hm-head { display: flex; align-items: baseline; gap: 9px; margin-bottom: 10px; min-width: 0; white-space: nowrap; }
+/* A head's words keep their line; with no room left on it the keys hint goes to a line of its own
+   under them, at the right, its pairs ("jk move", "↵ go", "⌘↵ send") wrapping where that line is
+   narrower still, so a head never runs past its panel (w130a: at 380 Home scrolled sideways by it). */
+.hm-head { display: flex; flex-wrap: wrap; align-items: baseline; gap: 4px 9px; margin-bottom: 10px; min-width: 0; white-space: nowrap; }
 .hm-head h2 { margin: 0; font: 600 var(--fs-xl, 15px)/1.2 'Space Grotesk', Inter, sans-serif; color: var(--g-f0); }
 .hm-n { font: 700 var(--fs-xl, 15px)/1.2 'Space Grotesk', Inter, sans-serif; font-variant-numeric: tabular-nums; color: var(--you-text); }
 .hm-fleet .hm-n, .hm-ladder .hm-n, .hm-trend .hm-n, .hm-tasks .hm-n { color: var(--g-d6); }
 .hm-headsub { font-size: var(--fs-sm, 12px); min-width: 0; overflow: hidden; text-overflow: ellipsis; }
-.hm-keys { margin-left: auto; flex: none; display: inline-flex; align-items: center; gap: 4px; font-size: var(--fs-xs, 11px); color: var(--text-dimmer); }
+/* Needs you's subtitle keeps the title's line, cut, and the keys hint is what goes under them (w130a) */
+.hm-needs .hm-head > .hm-headsub { flex: 1 1 0; }
+.hm-keys { margin-left: auto; flex: 0 1 auto; min-width: 0; display: inline-flex; flex-wrap: wrap; justify-content: flex-end; align-items: center; gap: 2px 9px; font-size: var(--fs-xs, 11px); color: var(--text-dimmer); }
 .hm-keys .kd + .kd { margin-left: -1px; }
 .hm-filter { flex: none; display: inline-flex; align-items: center; gap: 4px; height: var(--h-pill, 20px); padding: 0 8px; border: 1px solid var(--g-3a); border-radius: 10px; background: var(--g-26); color: var(--g-d6); font: inherit; font-size: var(--fs-xs, 11px); cursor: pointer; }
 .hm-filter:hover { color: var(--g-ff); border-color: var(--g-55); }
@@ -137,6 +143,8 @@
 .hm-wait[data-tone="none"] { background: none; }
 .hm-age { font-size: var(--fs-sm, 12px); color: var(--text-dim); text-align: right; font-variant-numeric: tabular-nums; white-space: nowrap; }
 .hm-verb { height: var(--h-ctl, 24px); padding: 0 10px; min-width: 0; max-width: 100%; overflow: hidden; text-overflow: ellipsis; border: 1px solid var(--g-3a); border-radius: 6px; background: var(--g-26); color: var(--g-e6); font: 600 var(--fs-sm, 12px) Inter, sans-serif; cursor: pointer; white-space: nowrap; }
+.hm-row > .hm-verb { display: inline-flex; align-items: center; justify-content: center; gap: 4px; }
+.hm-row > .hm-verb > svg { display: none; flex: none; }
 .hm-verb:hover, .hm-row:hover .hm-verb, .hm-row[aria-selected="true"] .hm-verb { border-color: var(--you); color: var(--you-text); }
 
 /* the open row */
@@ -433,6 +441,7 @@
   .hm .hm-wrap { flex-wrap: wrap; }
 }
 @container hm (width < 440px) {
+  .hm .hm-grid { grid-template-columns: minmax(0, 1fr); } /* its panels one under another: no 12 columns' gaps (220px) wider than Home */
   .hm .hm-row { grid-template-columns: 18px 10px minmax(40px, max-content) 0 1fr auto auto; column-gap: 6px; }
   .hm .hm-row > .hm-wait { width: clamp(0px, (100% - 12px) * 1000, min(40px, 100%)); justify-self: end; }
   .hm .hm-row > .hm-verb { min-width: max-content; }
@@ -440,4 +449,27 @@
   .hm .hm-row > .hm-say { grid-column: 3 / -1; grid-row: 2; }
   .hm .hm-rung { grid-template-columns: minmax(0, 1fr); gap: 4px; }
   .hm .hm-stage .stepper { flex-wrap: wrap; row-gap: 2px; white-space: normal; max-width: 100%; }
+}
+/* Narrower still (the Tree open beside it at 412, a window under ~330): no verb's whole word has room
+   beside a name, so every row's verb folds to its icon (homeutil.VERB_ICONS), the verb whole in its
+   tooltip and aria-label, still the row's button (w130a). */
+@container hm (width < 240px) {
+  .hm .hm-row > .hm-verb > .hm-verb-w { display: none; }
+  .hm .hm-row > .hm-verb > svg { display: block; }
+  /* the row's gaps go into its caret's and dot's tracks, so the empty ones (the say's, the bar's when
+     it has no room) cost none, its age goes under the verb, and its sentence takes the row's whole
+     width under them, its indent the first to give way */
+  .hm .hm-row { grid-template-columns: 24px 16px minmax(40px, max-content) 0 1fr 0 auto; column-gap: 0; }
+  .hm .hm-row > .hm-verb { margin-left: 6px; }
+  .hm .hm-row > .hm-say { grid-column: 1 / -2; }
+  .hm .hm-row > .hm-age { grid-column: -2 / -1; grid-row: 2; }
+  .hm .hm-tile-h { flex-wrap: wrap; row-gap: 2px; }
+  /* the wait bar keeps 6px from the name it follows, and shows at 12px or not at all */
+  .hm .hm-row > .hm-wait { width: clamp(0px, (100% - 18px) * 1000, min(40px, 100% - 6px)); }
+  /* the open row's detail: its inset, its explainer's page margins and its tiles' columns give way, and
+     its buttons wrap rather than run past it */
+  .hm .hm-detail { padding-left: 8px; padding-right: 8px; }
+  .hm .hm-explainer.md-body { padding-left: 0; padding-right: 0; }
+  .hm .hm-tiles { grid-template-columns: minmax(0, 1fr); }
+  .hm .hm-acts > button { max-width: 100%; height: auto !important; min-height: var(--h-row-lg, 26px); white-space: normal; text-align: left; }
 }

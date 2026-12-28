@@ -24,6 +24,7 @@
   const LEASE_KEY = 'cb.net.leader', SHARE_MAX = 2 << 20;
   const counts = { interactive: 0, visible: 0, background: 0 };
   let switchedAt = -Infinity, quietTimer = 0; // a switch holds background reads back SWITCH_QUIET_MS (pump)
+  const askedSince = new Set(); // the poll paths read for the workspace shown since its switch (firstRead)
   const queue = [], parked = [], flights = new Map();
   const answers = new Map();   // url -> another tab's answer {status, type, body, at}
   const waiting = new Map();   // url -> [fn(answer)]: reads waiting for another tab's answer
@@ -57,7 +58,12 @@
     const abs = new URL(url, location.origin).href;
     const method = String((init && init.method) || 'GET').toUpperCase();
     const key = U.joinKey(method, abs, !!(init && init.body != null));
-    const cls = U.classify({ method, path, now: now(), lastInput, hidden: hidden(), sched: init && init.sched });
+    const t = now(), sched = init && init.sched, quiet = t - switchedAt < U.SWITCH_QUIET_MS;
+    let cls = U.classify({ method, path, now: t, lastInput, hidden: hidden(), sched });
+    if (quiet && method === 'GET' && U.POLLS.includes(path) && U.forShown(abs, location.origin, shown)) {
+      cls = U.firstRead({ cls, sched, hidden: hidden(), quiet, path, url: abs, origin: location.origin, ws: shown, asked: askedSince });
+      askedSince.add(path);
+    }
     const signal = init && init.signal;
     if (signal && signal.aborted) return Promise.reject(signal.reason || new DOMException('aborted', 'AbortError'));
     const go = () => enqueue({ input, init, abs, path, key, cls, signal });
@@ -207,9 +213,10 @@
     const ws = ev.detail;
     if (!ws || !ws.path) return;
     const was = shown;
-    shown = { path: ws.path, pid: ws.pid || '' };
+    shown = { path: ws.path, pid: ws.pid || '', key: ws.key || '' };
     if (!was || was.path === shown.path) return;
     switchedAt = now();
+    askedSince.clear();
     armQuiet(U.SWITCH_QUIET_MS);
     park(was, shown);
   });

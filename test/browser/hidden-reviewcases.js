@@ -70,6 +70,31 @@
         await until(() => { dispatchEvent(new Event('resize')); return rvw.clientWidth === 1000 && !rvw.classList.contains('cb-rv-snug'); }, 5000, 'the review tab at 1000px again');
       }
 
+      // ---- w130c2: the bar's words change after its last fit (a diff computed while the tab opened
+      // turns the count's "…" into "1 difference, 0 reviewed"; here the file counter, as the changes
+      // grow to 1,002 files): renderBar fits the bar again itself, there and then, with no resize for
+      // fitLayout to see. Checked in the same task as renderBar, so no ResizeObserver or timer has
+      // fitted it meanwhile.
+      {
+        const rvw = q('.cb-review'), was = S.changes;
+        // fitted: a rendering update has run the tab's ResizeObserver (after the frame's callbacks), so its
+        // fit of the width set has come: a check made before it would see the bar unfitted
+        const fitted = () => new Promise(r => requestAnimationFrame(() => setTimeout(r, 0)));
+        rvw.style.width = Math.ceil(bar.scrollWidth - bar.querySelector('.spacer').getBoundingClientRect().width + 4) + 'px';
+        await fitted();
+        check('w130c2: just wide enough for the wide bar, fitted: wide, nothing cut', [rvw.classList.contains('cb-rv-snug'), bar.scrollWidth <= bar.clientWidth], [false, true]);
+        const before = words(bar);
+        S.changes = { ...was, files: [...was.files, ...Array.from({ length: 1000 }, (_, i) => ({ path: `${SPACE}/zz/f${i}.go`, rel: `zz/f${i}.go`, status: 'M' }))] };
+        CB.emit('round-files', { workspace: SPACE });
+        check('w130c2: the file counter widens a bar just fitting after its last fit: renderBar makes it snug at once, nothing cut',
+          [before.includes('of 2'), words(bar).includes('of 1,002'), rvw.classList.contains('cb-rv-snug'), bar.scrollWidth <= bar.clientWidth], [true, true, true, true]);
+        S.changes = was;
+        CB.emit('round-files', { workspace: SPACE });
+        await fitted();
+        rvw.style.width = '1000px';
+        await until(() => { dispatchEvent(new Event('resize')); return rvw.clientWidth === 1000 && !rvw.classList.contains('cb-rv-snug'); }, 5000, 'the review tab at 1000px once more');
+      }
+
       // ---- narrow (480px), the chip gives way to the ⋯, which holds it with its check, and only what is away
       {
         const rv = q('.cb-review');

@@ -85,6 +85,30 @@ test('tagOf, isFor and stale: a read is for the workspace its query names', () =
   assert.strictEqual(u.stale(u.tagOf('/api/changes?project=key-1', ORIGIN), null, B), false, 'no workspace before');
 });
 
+test('forShown and firstRead: in a switch\'s quiet, the first read of a poll for the workspace shown goes visible', () => {
+  const ws = { path: '/ws/KEY-9', pid: 'key-9', key: 'KEY-9' }, enc = encodeURIComponent(ws.path);
+  for (const [url, want] of [
+    ['/api/tickets/plans?key=KEY-9', true], ['/api/artifacts?key=KEY-9', true], ['/api/tickets/merge?key=KEY-9', true],
+    [`/api/sessions?workspace=${enc}`, true], [`/api/envs?workspace=${enc}`, true], [`/api/reviews?workspace=${enc}`, true],
+    ['/api/drafts?project=key-9', true], [`/api/prs/workspace?ws=${enc}`, true],
+    ['/api/tickets/plans?key=KEY-8', false], ['/api/drafts?project=key-8', false], ['/api/dashboard', false],
+  ]) assert.strictEqual(u.forShown(url, ORIGIN, ws), want, url);
+  assert.strictEqual(u.forShown('/api/tickets/plans?key=KEY-9', ORIGIN, { path: '/ws/x', pid: 'x', key: '' }), false, 'a workspace with no ticket');
+  assert.strictEqual(u.forShown('/api/drafts?project=key-9', ORIGIN, null), false, 'no workspace shown');
+  const first = { cls: 'background', quiet: true, path: '/api/tickets/plans', url: '/api/tickets/plans?key=KEY-9', origin: ORIGIN, ws, asked: new Set() };
+  for (const [name, over, want] of [
+    ['the first read in the quiet', {}, 'visible'],
+    ['a second one', { asked: new Set(['/api/tickets/plans']) }, 'background'],
+    ['after the quiet', { quiet: false }, 'background'],
+    ['asked for as background', { sched: 'background' }, 'background'],
+    ['of a hidden tab', { hidden: true }, 'background'],
+    ['of another workspace', { url: '/api/tickets/plans?key=KEY-8' }, 'background'],
+    ['no poll', { path: '/api/tickets/docs', url: '/api/tickets/docs?key=KEY-9' }, 'background'],
+    ['visible already', { cls: 'visible' }, 'visible'],
+    ['interactive', { cls: 'interactive' }, 'interactive'],
+  ]) assert.strictEqual(u.firstRead({ ...first, ...over }), want, name);
+});
+
 test('lease: a shown tab takes a free, lapsed or hidden tab\'s lease; a hidden one keeps its own or takes a free one', () => {
   const T = 10000, L = u.LEASE_MS;
   for (const [name, cur, me, shown, want, shownPeer = false] of [

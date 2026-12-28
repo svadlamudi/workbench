@@ -63,7 +63,10 @@
 /* the preview: the selected session's last exchange, where it runs and what Resume does to it */
 .rs .rs-prev { position: sticky; top: var(--rs-prev-top, 108px); display: grid; gap: 12px; min-width: 0; padding: 14px 16px 16px; border-radius: var(--wm-r-block); background: var(--wm-soft); }
 .rs .rs-prev:empty { display: none; }
-:root .modal.wm.rs .rs-prev h3 { display: flex; align-items: baseline; gap: 8px; min-width: 0; margin: 0; white-space: nowrap; color: var(--wm-ink-hi); font-size: var(--fs-lg, 14px); font-weight: 600; }
+:root .modal.wm.rs .rs-prev h3 { display: flex; flex-wrap: wrap; align-items: baseline; gap: 2px 8px; min-width: 0; margin: 0; color: var(--wm-ink-hi); font-size: var(--fs-lg, 14px); font-weight: 600; }
+/* the preview's head has the room to show a name whole: it wraps, a long one where a word ends (w130b:
+   "scratch-invoices-export-cursor-paging-migration" was cut at 412 in both the row and here) */
+.rs .rs-prev h3 :is(.rs-key, .rs-ttl) { flex: 0 1 auto; max-width: 100%; overflow: visible; text-overflow: clip; white-space: normal; overflow-wrap: anywhere; }
 .rs .rs-prev h3 .rs-key { font-size: inherit; }
 .rs .rs-prev h3 .rs-ttl { font-size: var(--fs-base, 13px); font-weight: 400; }
 .rs .rs-ladder { display: flex; flex-wrap: wrap; gap: 2px 7px; color: var(--wm-faint); font-size: var(--fs-sm, 12px); }

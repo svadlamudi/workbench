@@ -1692,7 +1692,8 @@
       r.classList.toggle('cb-rv-tiny', tight && over());
       if (snug === !!this.snug) return;
       this.snug = snug;
-      this.renderBar();
+      this.fitting = true;
+      try { this.renderBar(); } finally { this.fitting = false; }
     }
     // barMore is the narrow toolbar's ⋯ (Z7-27): what it has no room for, of the file counter and its
     // arrows, the viewer, Collapse, Undo Revert, the filter and the count, each as the bar's own button
@@ -2661,6 +2662,14 @@
     }
 
     renderBar() {
+      const words = this.barWords();
+      this.drawBar();
+      // words that grew or shrank the bar fit it again: its tab's size, which fitLayout watches, did not change
+      if (this.barWords() !== words && !this.fitting && this.root && this.root.clientWidth > 0) this.fitBar(this.root.clientWidth);
+    }
+    // barWords are the toolbar's words that size it: the file counter, the count and the mode
+    barWords() { return [this.el.files.textContent, this.el.count.textContent, this.el.modeText.innerHTML].join('\n'); }
+    drawBar() {
       const s = appState(), set = this.changeList(), at = set.findIndex(e => e.path === this.path), rd = this.round();
       // while a switch (or the boot) waits for the changes: no "No files" before they come (perf-r19)
       const w = !rd && s && !s.changes && CB.switchWait ? CB.switchWait() : null;

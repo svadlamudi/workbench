@@ -107,6 +107,24 @@ const netschedutil = (() => {
   // stale says whether a read tagged tag was for the workspace left (from) and not the one shown (to).
   const stale = (tag, from, to) => isFor(tag, from) && !isFor(tag, to);
 
+  // forShown says whether the read of url is for the workspace ws ({path, pid, key}): by its query's
+  // workspace or project (isFor), or its ticket's key (a ticket's plans, artifacts and merge).
+  function forShown(url, origin, ws) {
+    if (!ws) return false;
+    if (isFor(tagOf(url, origin), ws)) return true;
+    try { return !!ws.key && new URL(String(url), origin).searchParams.get('key') === ws.key; } catch { return false; }
+  }
+
+  // firstRead is the class a read asked in a switch's quiet goes as: the first read of a poll's path
+  // for the workspace the switch showed (asked: the paths read for it since the switch) is what its
+  // panes wait on, not a poll, so one classed background (no input lately) goes visible, which the
+  // quiet does not hold. A class asked for (sched), a hidden tab's, a later read of the path, and a
+  // read of another workspace or of none keep theirs.
+  function firstRead({ cls, sched = '', hidden = false, quiet, path, url, origin, ws, asked }) {
+    if (cls !== 'background' || CLASSES.includes(sched) || hidden || !quiet || !POLLS.includes(path) || asked.has(path)) return cls;
+    return forShown(url, origin, ws) ? 'visible' : cls;
+  }
+
   // lease decides the poll leader's lease: cur is the one stored ({id, until, shown} or null), me
   // this tab, shown whether its page shows. A shown tab takes a free or lapsed lease, or one a hidden
   // tab holds; a hidden tab keeps its own, or takes a free one (with every tab hidden one still polls,
@@ -134,7 +152,7 @@ const netschedutil = (() => {
   }
 
   return { MAX, SPARE, BG_MAX, SWITCH_QUIET_MS, SWITCH_HELD, CLASSES, INPUT_MS, PARK_MS, FRESH_MS, FOLLOW_MS, SEEN_MS, LEASE_MS, BEAT_MS, PEER_MS, POLLS, STREAMS,
-    JOIN_MS, STUCK_MS, apiPath, classify, canStart, pick, more, joins, joinKey, tagOf, isFor, stale, lease, follow };
+    JOIN_MS, STUCK_MS, apiPath, classify, canStart, pick, more, joins, joinKey, tagOf, isFor, stale, forShown, firstRead, lease, follow };
 })();
 
 if (typeof module !== 'undefined') module.exports = netschedutil;

@@ -499,6 +499,11 @@ const homeutil = (() => {
   // session is left to resume ("No agent session at Review"), Resume after signing in again. The
   // row, the fleet and the tooltip all read it, so they cannot disagree.
   const RESUME = 'Resume', START = 'Start session…';
+  // VERB_ICONS is the icon (icons.js) a row's verb folds to where its word has no room (w130a), the
+  // header chip's for the same act (chiputil.ACT_ICONS): an ask answered or replied to, a review, a fix,
+  // a merge, a permission, a session started or resumed. verbIcon is a verb's, or the row's "go".
+  const VERB_ICONS = { Answer: 'comment', Reply: 'comment', Review: 'eye', Fix: 'alert', Merge: 'merge', [ALLOW]: 'lock', [START]: 'play', [RESUME]: 'play' };
+  const verbIcon = verb => VERB_ICONS[str(verb)] || 'chevron-right';
   function stoppedWords(item) {
     const it = item || {}, step = obj(it.step), primary = str(step.primary && step.primary.id ? step.primary.id : step.primary);
     const stage = list(it.stage && it.stage.steps).find(s => s.cur), at = stage ? str(stage.label) : '';
@@ -722,7 +727,7 @@ const homeutil = (() => {
 
   return {
     morph, morphKey,
-    summary, outsideOf, placesOf, PLACES, restWords, STATES, STATE_WORDS, STATE_TONE, STATE_TIPS, GLYPHS, PARK_DAYS, WAIT_CAP, VERBS, ALLOW, TIERS, LANES, RUNGS, RESUME, START,
+    summary, outsideOf, placesOf, PLACES, restWords, STATES, STATE_WORDS, STATE_TONE, STATE_TIPS, GLYPHS, PARK_DAYS, WAIT_CAP, VERBS, ALLOW, TIERS, LANES, RUNGS, RESUME, START, VERB_ICONS, verbIcon,
     isOpen, isFailed, shownItem, stateOf, glance, counts, segments, ageWords, waitBar,
     contextOf, topicsOf, sessionOf, targetOf, canStart, startWhy, START_RUNNING, startOf, clip, stoppedVerb, firstStep, agentWords, replyTo, composerHTML,
     pipOf, prPips, askPips, prRef, verbOf, tierOf, dedupe, questionIn, sessionSentence, sentenceOf, nameOf, destOf, stoppedRow, stoppedWords, detailOf, plainText, fold, nextRows, SPARSE_DAYS, offFleet, inFleet, rows, flat,

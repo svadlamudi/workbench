@@ -84,10 +84,11 @@
   }
 
   // request calls a route, posting body as JSON when given: {ok, status, json, text}, also when the
-  // network fails; a 401 goes to the login page as api() does.
-  async function request(path, body) {
+  // network fails; a 401 goes to the login page as api() does. sched is the class a read asks
+  // netsched for ('visible', say), '' for its own guess.
+  async function request(path, body, sched = '') {
     try {
-      const res = await fetch('/api/' + path, body === undefined ? undefined : { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify(body) });
+      const res = await fetch('/api/' + path, body === undefined ? (sched ? { sched } : undefined) : { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify(body) });
       if (res.status === 401) { location.href = '/login.html' + location.hash; return { ok: false, status: 401, json: null, text: 'unauthorized' }; }
       const text = await res.text();
       let json = null;
@@ -106,11 +107,13 @@
   // past the answer it keeps a few seconds for every tab); the strip's button, the tab and the markers
   // follow. A workspace the server has none for (or a server without the PR routes, 404) has none;
   // an ask that failed otherwise (the server restarting, say) keeps what was listed, saying why
-  // (infoErr).
+  // (infoErr). A workspace's first read is what its PRs button and pane wait on, never a poll:
+  // visible, which a switch's quiet does not hold back (netsched; a switch made without a click or key
+  // held it two seconds).
   function loadInfo(sp, force = false) {
     if (sp.infoAsk) return sp.infoAsk;
     if (!force && sp.info && Date.now() - sp.infoAt < INFO_FRESH) return Promise.resolve(sp.info);
-    sp.infoAsk = request('prs/workspace?' + new URLSearchParams({ ws: sp.path, ...(force ? { fresh: '1' } : {}) })).then(r => {
+    sp.infoAsk = request('prs/workspace?' + new URLSearchParams({ ws: sp.path, ...(force ? { fresh: '1' } : {}) }), undefined, sp.info ? '' : 'visible').then(r => {
       sp.infoAsk = null;
       sp.infoAt = Date.now();
       const none = r.status === 400 || r.status === 404;
@@ -1728,13 +1731,14 @@
       follow();
     });
   });
-  // The board's ledger names the PRs of a ticket's space: a PR opened or recorded asks again
+  // The board's ledger names the PRs of a ticket's space: a PR opened or recorded asks again. A
+  // switch is neither: the workspace's own read (CB.on('workspace')) asks for it.
   let boardPRs = '';
   CB.on('dashboard', d => {
     const path = wsPath(), t = d && d.data && list(d.data.tickets).find(x => x && x.space && x.space.path === path);
     const sig = path + '\n' + (t ? dashutil.prURLsOf(t).join(' ') : '');
     if (sig === boardPRs) return;
-    const first = !boardPRs;
+    const first = !boardPRs || !boardPRs.startsWith(path + '\n');
     boardPRs = sig;
     if (!first && path) loadInfo(spaceOf(path), true);
   });

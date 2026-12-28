@@ -20,7 +20,8 @@
 //   other    typical's first four and a session of no ticket (home false), which Home has no row for
 //   none     no restart
 //   shared   PROJ-12 and the rows of SHARED (three of one ticket, two of one review space, each
-//            labelled), ALIKE (three whose titles read alike cut) and STALE (a turn stopped 5 days before)
+//            labelled), ALIKE (three whose titles read alike cut), STALE (a turn stopped 5 days before)
+//            and LONG (two workspaces of long names, one that can't resume)
 // A frame of restarttabs.html shares the world with its sibling: the top page's RSHARED holds RS and
 // the activity store's stand-in, the first frame's, so both frames are tabs of one Workbench.
 // Times are stamps (the payload's way), relative to when the page loaded: the Mac restarted 38
@@ -91,9 +92,16 @@
   // STALE is a session whose last turn stopped without a reply 5 days before the restart (w129a's
   // stoppedAt): the server reads it as idle, and nothing carries it on
   const STALE = S('PROJ-46', 'Retry the nightly ledger sync', 3, 'idle', 'last turn stopped without a reply', 7210, 'Rerun the sync and tell me what failed', 38, '', 'ledger', '46c0ffee', { stoppedAt: 7200 });
+  // LONG are two sessions of workspaces whose names run long (w130b): cut in a narrow row, their whole
+  // words in its tooltip, and whole in the preview's head; the second can't resume
+  const LONG = [
+    S('scratch-invoices-export-cursor-paging-migration', 'Page the invoices export by cursor', 2, 'wait', 'asked a question', 90, 'Which column should the cursor page on?', 80,
+      'created_at alone repeats, so I propose paging on (created_at, id)', 'billing-api', '5ca1ab1e'),
+    S('scratch-ledger-nightly-sync-retry-backoff-rework', 'Back off the nightly sync retries', 0, 'cant', '', 0, '', 4320, '', 'ledger', '1ed6e7b0', { cant: 'no-directory', start: false }),
+  ];
   const pick = keys => keys.map(k => ALL.find(s => s.key === k));
   const TYPICAL = pick(['PROJ-12', 'PROJ-18', 'PROJ-15', 'PROJ-9', 'nt-tidy-fixtures']);
-  const MADE = { typical: TYPICAL, long: ALL, cant: [...TYPICAL, ...CANT], answered: TYPICAL, oneLeft: TYPICAL, shared: [TYPICAL[0], ...SHARED, ...ALIKE, STALE], other: [...TYPICAL.slice(0, 4), OTHER], none: [] }[WORLD] || TYPICAL;
+  const MADE = { typical: TYPICAL, long: ALL, cant: [...TYPICAL, ...CANT], answered: TYPICAL, oneLeft: TYPICAL, shared: [TYPICAL[0], ...SHARED, ...ALIKE, STALE, ...LONG], other: [...TYPICAL.slice(0, 4), OTHER], none: [] }[WORLD] || TYPICAL;
 
   const made = () => {
     const rec = {
@@ -114,7 +122,7 @@
     madeOf: key => MADE.find(s => s.key === key) || null,
   };
   if (SH) SH.RS = RS;
-  RS.SHARED = [...SHARED, ...ALIKE, STALE];
+  RS.SHARED = [...SHARED, ...ALIKE, STALE, ...LONG];
   const view = () => (RS.rec && RS.rec.sessions.some(r => r.state === 'stopped') ? JSON.parse(JSON.stringify(RS.rec)) : null);
 
   // the dashboard behind the dialog: each session's ticket with its space, at its stage, and its

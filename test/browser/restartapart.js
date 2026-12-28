@@ -6,6 +6,8 @@
 //   the turn that stopped 5 days before the restart (stoppedAt): idle, its state line, list age and
 //   the agent's side in its own words, no carry on, the carry tick's count leaving it out
 //   the job's foot naming a shared key's row as it reads apart, starting and in the failure sentence
+//   (w130b) a row's name cut carries its whole words in its tooltip, a can't row's reason under them;
+//   one shown whole has none; the preview's head shows a long name whole, wrapped where a word ends
 // RSAPART(AT, m, {check, until}) runs them on the open dialog m; the job is the last of them.
 window.RSAPART = async (AT, m, { check, until }) => {
   const $1 = (s, r = document) => r.querySelector(s);
@@ -26,6 +28,8 @@ window.RSAPART = async (AT, m, { check, until }) => {
     [[!whole, !whole, !whole], whole ? ['', '', ''] : ['#1', '#3', '#2'], ['', '', '']]);
   check(`${AT}: rows that share a key: no word is cut inside`, WORDCUT.mid(m), []);
 
+  await longNames();
+
   $1('.rs-ttl', rowsOf('PROJ-46')[0]).click();
   await until(() => text($1('h3 .rs-key', prev())) === 'PROJ-46', 3000, 'PROJ-46 is previewed');
   const metaOf = label => { const all = $all('.rs-meta > *', prev()).map(text), i = all.indexOf(label); return i < 0 ? null : all[i + 1]; };
@@ -37,6 +41,25 @@ window.RSAPART = async (AT, m, { check, until }) => {
       'It waits for your next prompt', `Tell the ${cut} cut off mid-turn to carry on`]);
   check(`${AT}: w129b3: the stale row's list age is its turn's (stoppedAt), as its state line has it, and its preview says nothing of being cut off`,
     [text($1('.rs-ago', rowsOf('PROJ-46')[0])), /\bcut\b/i.test($all('.rs-say', prev()).map(text).join(' '))], ['5d', false]);
+
+  // (w130b) wordclip has fitted every row first: a row's name is cut when wordclip cut it or CSS did
+  async function longNames() {
+    const LONG = 'scratch-invoices-export-cursor-paging-migration', CANT = 'scratch-ledger-nightly-sync-retry-backoff-rework';
+    await until(() => wordclip.settled(m), 3000, 'the rows are fitted');
+    const cut = el => !!el.dataset.wclip || el.scrollWidth > el.clientWidth + 0.5, tip = el => el.getAttribute('title') || '';
+    const wrong = $all('.rs-li', m).flatMap(li => $all('.rs-key, .rs-ttl', li).map(el => [el, cut(el) ? [el.textContent, li.title].filter(Boolean).join('\n') : '']))
+      .filter(([el, want]) => tip(el) !== want).map(([el, want]) => `${el.textContent}: ${JSON.stringify(tip(el))} for ${JSON.stringify(want)}`);
+    const long = $1('.rs-key', rowsOf(LONG)[0]), cant = rowsOf(CANT)[0], wide = innerWidth >= 640 && innerWidth < 900;
+    check(`${AT}: w130b: a row's name cut carries its whole words in its tooltip, a can't row's reason under them; one shown whole has none: the long name ${wide ? 'whole' : 'cut'}`,
+      [wrong, cut(long), tip(long), tip($1('.rs-key', cant)).split('\n')[0], tip($1('.rs-key', cant)).split('\n')[1] === cant.title && /\S/.test(cant.title)],
+      [[], !wide, wide ? '' : LONG, wide ? '' : CANT, !wide]);
+    $1('.rs-ttl', rowsOf(LONG)[0]).click();
+    await until(() => text($1('h3 .rs-key', prev())) === LONG, 3000, 'the long name is previewed');
+    const h3 = $1('h3', prev()), key = $1('.rs-key', h3), box = el => el.getBoundingClientRect();
+    check(`${AT}: w130b: the preview's head shows the long name whole, wrapped where a word ends${innerWidth < 640 ? '' : ' or on one line'}, inside the preview`,
+      [key.textContent, key.scrollWidth <= key.clientWidth + 0.5, box(key).right <= box(h3).right + 0.5, box(h3).right <= box(prev()).right + 0.5, WORDCUT.mid(h3), getComputedStyle(key).textOverflow],
+      [LONG, true, true, true, [], 'clip']);
+  }
 
   const go = $1('.wm-ft .btn.ok', m);
   await until(() => !go.hasAttribute('data-guarded'), 3000, 'the guard ends');

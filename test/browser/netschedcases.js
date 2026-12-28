@@ -17,7 +17,7 @@
   const check = (label, got, want) => OUT.cases.push({ label, ok: JSON.stringify(got) === JSON.stringify(want), got, want });
   const write = () => { document.getElementById('out').textContent = JSON.stringify({ ...OUT, passed: `${OUT.cases.filter(c => c.ok).length} of ${OUT.cases.length}` }, null, 1); };
   const click = () => document.dispatchEvent(new PointerEvent('pointerdown', { bubbles: true }));
-  const switchTo = (path, pid) => document.dispatchEvent(new CustomEvent('cb:workspace', { detail: { path, pid } }));
+  const switchTo = (path, pid, key) => document.dispatchEvent(new CustomEvent('cb:workspace', { detail: { path, pid, ...(key ? { key } : {}) } }));
   const sentOf = url => NET.sent.filter(r => r.url === url);
   const quiet = () => sleep(1600); // past the last input: reads are no longer the user's
   const drain = async () => { while (NET.out().length) { NET.out().forEach(r => NET.answer(r)); await sleep(10); } };
@@ -78,6 +78,40 @@
     check('the switch recorder\'s waitMax leaves out what the quiet held on purpose, and heldMax tells it',
       [window.CB.net.waitMax(t0, t1) < 100, window.CB.net.heldMax(t0, t1) >= netschedutil.SWITCH_QUIET_MS - 100], [true, true]);
     await drain(); await dash; await drafts;
+  }
+
+  // firstReads (w130c2): a switch with no click or key just before it (a job's Open landing): the
+  // first read of each of the workspace's polls, which its panes wait on, goes as it is asked, not
+  // held by the switch's quiet: its ticket's plans, artifacts and merge (by its key), its sessions,
+  // envs and reviews (by its path) and its drafts (by its project). A second read of one within the
+  // quiet, and a read of the workspace left, still wait for the quiet to end. Each count is taken in
+  // the task that asked, before any timer or answer could send it.
+  async function firstReads() {
+    switchTo('/ws/KEY-8', 'key-8', 'KEY-8');
+    await sleep(netschedutil.SWITCH_QUIET_MS + 100);
+    await quiet();
+    const ws = encodeURIComponent('/ws/KEY-9'), left = '/api/sessions?workspace=' + encodeURIComponent('/ws/KEY-8');
+    const kinds = [['plans', '/api/tickets/plans?key=KEY-9'], ['artifacts', '/api/artifacts?key=KEY-9'], ['merge', '/api/tickets/merge?key=KEY-9'],
+      ['sessions', '/api/sessions?workspace=' + ws], ['envs', '/api/envs?workspace=' + ws], ['reviews', '/api/reviews?workspace=' + ws], ['drafts', '/api/drafts?project=key-9']];
+    const t0 = performance.now(), asks = [];
+    switchTo('/ws/KEY-9', 'key-9', 'KEY-9');
+    for (const [kind, url] of kinds) {
+      asks.push(fetch(url));
+      check(`w130c2: ${kind}: the workspace's first read after a switch with no input goes as it is asked, not held`, [sentOf(url).length, window.CB.net.waits(new URL(url, location.href).pathname)], [1, false]);
+      const out = NET.out().filter(r => r.url === url);
+      out.forEach(r => NET.answer(r));
+      if (out.length) await asks[asks.length - 1];
+    }
+    const again = kinds.map(([, url]) => { asks.push(fetch(url)); return [sentOf(url).length, window.CB.net.waits(new URL(url, location.href).pathname)]; });
+    check('w130c2: a second read of each within the quiet is a poll again: held, unsent', again, kinds.map(() => [1, true]));
+    asks.push(fetch(left));
+    check('w130c2: a read of the workspace left is no first read: held, unsent', sentOf(left).length, 0);
+    check('w130c2: all asked within the switch\'s quiet', performance.now() - t0 < netschedutil.SWITCH_QUIET_MS, true);
+    // every read answered as it goes once the quiet ends: not a drain after a sleep, which can come
+    // before the quiet's own timer (it can fire a little early, see early) and find nothing sent yet
+    let answered = 0;
+    asks.forEach(p => p.then(() => answered++, () => answered++));
+    await waitFor(() => { NET.out().forEach(r => NET.answer(r)); return answered === asks.length; }, 8000, 'every read asked sent and answered once the quiet ends');
   }
 
   // early: a timer can fire a little before performance.now says its time is up; a read the switch's
@@ -293,7 +327,7 @@
   const ran = { label: 'every phase ran to its end', ok: false, got: 'slots', want: 'all' };
   OUT.cases.push(ran);
   try {
-    for (const phase of [slots, longPoll, joins, parked, held, early, aborted, asked, tabs, lagging]) {
+    for (const phase of [slots, longPoll, joins, parked, held, firstReads, early, aborted, asked, tabs, lagging]) {
       OUT.phase = ran.got = phase.name;
       await phase();
       write();

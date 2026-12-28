@@ -519,3 +519,15 @@ test('stoppedWords: a stopped agent Resume cannot continue says why, with Start 
   assert.strictEqual(u.stoppedWords(at('', 'resume')).verb, 'Resume', 'one that can resume still says Resume');
   assert.ok(u.nowLine(gone, NOW).startsWith(u.stoppedRow(gone, NOW).text), 'the row and the fleet say the same words');
 });
+
+// w130a: where no word of a row's verb has room (Home under 240px: the Tree open beside it at 412, a
+// window under ~330) the verb folds to its icon, so every verb a row can carry has one of the set, and
+// one a row may come to carry later still folds to the row's "go".
+test('verbIcon: every verb a row carries folds to an icon of the set', () => {
+  const icons = require('../web/icons.js');
+  const verbs = [...u.VERBS, u.START, u.RESUME];
+  assert.deepStrictEqual(verbs.filter(v => !icons.has(u.verbIcon(v))), []);
+  assert.deepStrictEqual(verbs.filter(v => u.verbIcon(v) === u.verbIcon('Something new')), []);
+  assert.strictEqual(u.verbIcon('Something new'), 'chevron-right');
+  assert.ok(icons.has(u.verbIcon('')));
+});

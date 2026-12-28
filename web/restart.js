@@ -157,7 +157,7 @@
     if (x) x.title = 'Not now (Esc)';
     if (window.wordclip) wordclip.watch(m);
     d.mq = window.matchMedia(NARROW);
-    d.onMedia = () => { place(d); stick(d); apartCuts(d); };
+    d.onMedia = () => { place(d); stick(d); names(d); };
     d.mq.addEventListener('change', d.onMedia);
     d.onActivity = ev => { if (d.job && (!ev.detail || !ev.detail.changed || ev.detail.changed.includes(d.job))) paint(d); };
     document.addEventListener('cb:activity', d.onActivity);
@@ -165,8 +165,8 @@
     paint(d);
     place(d);
     d.list.focus({ preventScroll: true });
-    requestAnimationFrame(() => { stick(d); apartCuts(d); });
-    d.onResize = () => { stick(d); apartCuts(d); };
+    requestAnimationFrame(() => { stick(d); names(d); });
+    d.onResize = () => { stick(d); names(d); };
     window.addEventListener('resize', d.onResize);
     d.ages = setInterval(() => { if (!d.closed) paint(d); }, AGES_EVERY);
     return d;
@@ -183,6 +183,13 @@
     d.m.style.setProperty('--rs-top-h', `${hd.offsetHeight + bar.offsetHeight}px`);
     d.m.style.setProperty('--rs-ft-h', `${ft ? ft.offsetHeight : 0}px`);
     d.m.style.setProperty('--rs-prev-top', `${hd.offsetHeight + bar.offsetHeight + gap}px`);
+  }
+
+  // names fits the rows' names to the room they have: the numbers that tell a key's rows apart, then
+  // the tooltips of the names cut
+  function names(d) {
+    apartCuts(d);
+    cutNames(d);
   }
 
   // apartCuts shows a row's number beside its key where the titles of its key, each cut where a word
@@ -204,6 +211,20 @@
       for (const r of rows) if (r.no.hidden === alike) r.no.hidden = !alike;
     }
   }
+
+  // cutNames gives a row's name that is cut (wordclip.shown: "scratch-invoices-…") its whole words as
+  // its tooltip, a can't row's reason under them, as its row's own tooltip has it; a name shown whole
+  // has none
+  function cutNames(d) {
+    if (d.closed || !window.wordclip) return;
+    for (const el of d.list.querySelectorAll('.rs-li :is(.rs-key, .rs-ttl)')) {
+      const whole = el.textContent, why = el.closest('.rs-li').title;
+      const tip = wordclip.shown(el) === whole ? '' : why ? `${whole}\n${why}` : whole;
+      if ((el.getAttribute('title') || '') === tip) continue;
+      if (tip) el.setAttribute('title', tip); else el.removeAttribute('title');
+    }
+  }
+
   // place puts the one preview where it belongs: under the selected row in a narrow window, beside
   // the list in a wide one. It is moved, never drawn twice.
   function place(d) {
@@ -277,7 +298,7 @@
     if (d.prev.dataset.html !== html) { d.prev.dataset.html = html; d.prev.innerHTML = html; }
     d.handle.refresh();
     stick(d);
-    apartCuts(d);
+    names(d);
   }
 
   // buttons are the foot's two as the dialog stands: Not now · Resume N; while the job runs Hide ·
