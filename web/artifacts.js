@@ -106,6 +106,12 @@
 
   const keyHere = () => (CB.rp ? CB.rp.ticket() : '');
   const here = () => { const k = keyHere(); return k ? ticketOf(k) : null; };
+  // unread says a ticket's captures are not listed yet: the first read on its way, or failed (a server
+  // without the routes, off, has none). Not "none": the tab stays offered (its loading, or why it
+  // could not with Try again), where reading it as none drew the button off until the list came
+  // (w129c2). stripTitleOf is the strip button's title either way.
+  const unread = t => !!t && !t.listing && !t.off;
+  const stripTitleOf = t => (unread(t) ? U.unreadTitle(!!t.err) : U.toolOf(t && t.listing, t ? openHere(t) : 0).title);
   // slotHere is the slot the layout keeps the pane in (dock.js): the right one unless it was moved.
   const slotHere = () => (CB.dock && typeof CB.dock.slotOf === 'function' && CB.dock.slotOf(TAB)) || 'right';
   const shown = () => !!CB.rp && CB.rp.place() === 'editor' && (CB.panes && typeof CB.panes.visible === 'function' ? CB.panes.visible(slotHere()) && CB.panes.active(slotHere()) === TAB : CB.rp.visible() && CB.rp.active() === TAB);
@@ -251,7 +257,7 @@
   // button, titled with what the ticket has, once its listing has something.
   function follow() {
     const t = here();
-    strip.title = U.toolOf(t && t.listing, t ? openHere(t) : 0).title;
+    strip.title = stripTitleOf(t);
     if (CB.rp) CB.rp.refresh();
     if (shown()) render();
   }
@@ -2649,7 +2655,7 @@
       if (!t || !t.listing) return;
       const chip = src && src.querySelector('[data-dc-chip]'), html = dc.chip();
       if (chip && html) chip.outerHTML = html; else if (chip) chip.remove(); else if (src && html) (src.querySelector('.af-held + .af-show') || src.querySelector('.af-file') || src).insertAdjacentHTML('afterend', html);
-      strip.title = U.toolOf(t.listing, openHere(t)).title;
+      strip.title = stripTitleOf(t);
       if (viewOf(t) === 'report') reportFoot(t);
     },
     redraw: () => { const t = here(); if (t && t.listing && viewOf(t) === 'report' && pane.dataset.shell) drawReport(t); },
@@ -2668,7 +2674,7 @@
       startPoll();
     },
     hide: stopPoll,
-    offered: () => { const t = here(); return !!CB.rp && CB.rp.place() === 'editor' && !!t && U.toolOf(t.listing).on; },
+    offered: () => { const t = here(); return !!CB.rp && CB.rp.place() === 'editor' && !!t && (unread(t) || U.toolOf(t.listing).on); },
   };
 
   // Another workspace shows: the panel moves to its place first (app.js, on the same event), then the
@@ -2705,7 +2711,7 @@
     if (!t || !d || (d.workspace !== spaceOf(t.key) && !d.off)) return;
     if (shown() && t.listing && pane.dataset.shell) redraw(t);
     if (lb && lb.t === t) lb.refresh();
-    strip.title = U.toolOf(t.listing, openHere(t)).title;
+    strip.title = stripTitleOf(t);
   });
   addEventListener('focus', () => { const t = here(); if (t) load(t); });
   document.addEventListener('visibilitychange', () => { const t = here(); if (t && shown() && document.visibilityState === 'visible') load(t); });

@@ -31,7 +31,9 @@
 .rs .rs-gh .d { flex: 1 1 auto; min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; color: var(--wm-faint); font-weight: 400; }
 :root .modal.wm.rs .form input.rs-part { background: var(--wm-on); box-shadow: none; }
 :root .modal.wm.rs .form input.rs-part::after { content: ""; width: 8px; height: 2px; border-radius: 1px; background: var(--wm-on-ink); }
-.rs .rs-li { display: grid; grid-template-columns: 14px 8px minmax(0, 1fr) 70px 50px; column-gap: 10px; align-items: center; min-height: 30px; margin: 0 -8px; padding: 0 8px; border-radius: var(--wm-r-btn); color: var(--wm-ink-row); font-size: var(--fs-base, 13px); cursor: default; }
+/* the stage and age columns grow with the text size (--k), so a stage shows whole at every size (w129b:
+   at text 18 "Implement" was cut in a 70px column beside a title with room to give) */
+.rs .rs-li { display: grid; grid-template-columns: 14px 8px minmax(0, 1fr) calc(70px * var(--k, 1)) calc(50px * var(--k, 1)); column-gap: 10px; align-items: center; min-height: 30px; margin: 0 -8px; padding: 0 8px; border-radius: var(--wm-r-btn); color: var(--wm-ink-row); font-size: var(--fs-base, 13px); cursor: default; }
 .rs .rs-li:hover { background: color-mix(in srgb, var(--overlay) 3%, transparent); }
 .rs .rs-li[aria-selected="true"] { background: color-mix(in srgb, var(--overlay) 7%, transparent); box-shadow: inset 0 0 0 1px var(--wm-hair2); }
 .rs .rs-list:focus-visible .rs-li[aria-selected="true"] { box-shadow: inset 0 0 0 1px color-mix(in srgb, var(--overlay) 45%, transparent); }
@@ -39,6 +41,8 @@
 .rs .rs-list:focus-visible :is(.rs-li, .rs-gh).rs-cur { box-shadow: inset 0 0 0 1px var(--focus-ring, color-mix(in srgb, var(--overlay) 45%, transparent)); }
 .rs .rs-ws { display: flex; gap: 7px; min-width: 0; white-space: nowrap; }
 .rs .rs-key { flex: none; max-width: 100%; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; color: var(--wm-ink-hi); font-weight: 600; }
+/* a row's number among the rows of its key (#2 of PROJ-25-2): whole, beside the key */
+.rs .rs-no { flex: none; white-space: nowrap; color: var(--wm-dim); font-variant-numeric: tabular-nums; }
 .rs .rs-ttl { flex: 1 1 auto; min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; color: var(--wm-dim); }
 .rs .rs-stage { overflow: hidden; white-space: nowrap; color: var(--wm-ink); font-size: var(--fs-sm, 12px); }
 .rs .rs-ago { display: flex; align-items: center; justify-content: flex-end; gap: 5px; color: var(--wm-dim); font-size: var(--fs-sm, 12px); font-variant-numeric: tabular-nums; white-space: nowrap; }
@@ -48,7 +52,10 @@
 .rs .rs-li .rs-ago:is([data-part="running"], [data-part="done"]) { color: var(--wm-ink); }
 .rs .rs-li[aria-checked="false"]:not([aria-disabled="true"]) :is(.rs-key, .rs-stage) { color: var(--wm-faint); }
 .rs .rs-li.cant .rs-key { color: var(--wm-ink); }
-.rs .rs-li.cant .rs-stage { grid-column: 4 / 6; text-align: right; color: var(--wm-dim); }
+/* a can't row's reason takes the room it needs at the row's end, the title the rest (w128u3: in the
+   stage's 70px column "Directory gone" was cut inside a word at 412 beside a whole title) */
+.rs .rs-li.cant { grid-template-columns: 14px 8px minmax(0, 1fr) minmax(0, max-content); }
+.rs .rs-li.cant .rs-stage { text-align: right; color: var(--wm-dim); }
 .rs .st[data-st="work"] { animation: none; }
 .rs .rs-why { display: inline-flex; align-items: center; color: var(--wm-block); }
 .rs .rs-why svg { flex: none; width: 13px; height: 13px; }
@@ -83,6 +90,9 @@
 .rs .wm-fnote { white-space: normal; }
 .rs .wm-fnote > span { overflow: visible; }
 .rs .wm-fnote svg { display: none; }
+/* the header and bar stick over the body's top and the foot over its bottom: a scroll into view the browser
+   makes itself (Tab, find in page) stops clear of them (w128u3: at 412 it left the last row under the foot) */
+:root .modal.wm.rs > .form { scroll-padding: var(--rs-top-h, 0px) 0 var(--rs-ft-h, 0px); }
 
 /* a narrow window: one column; the preview folds out under the selected row (restart.js moves it
    there), and the bar wraps, the carry tick on a line of its own */
@@ -93,7 +103,6 @@
 }
 /* under 640 the stage column goes: the preview's stage path says it */
 @media (max-width: 639.98px) {
-  .rs .rs-li { grid-template-columns: 14px 8px minmax(0, 1fr) 70px; }
+  .rs .rs-li { grid-template-columns: 14px 8px minmax(0, 1fr) calc(70px * var(--k, 1)); }
   .rs .rs-li .rs-stage:not(.rs-short) { display: none; }
-  .rs .rs-li.cant .rs-stage { grid-column: 4 / 5; }
 }

@@ -1,0 +1,34 @@
+<!doctype html>
+<html lang="en"><head><meta charset="utf-8"><title>Workbench: the Home rows' verbs in a narrow window, in a browser</title>
+<!-- w129d: each row's verb on Home (Answer, Start session…, Resume) shows its word whole at every
+     width, the name and the wait bar giving way first (run.mjs runs it in headless Chrome, then in a
+     412 and a 380 wide frame: narrow.js; its cases frame it at 360 themselves): web/index.html as the
+     app ships it, on overviewstub.js's workspaces and homestub.js's asks. homeverbfitcases.js writes
+     its findings as JSON into #out. -->
+<base href="../../web/">
+<script src="../test/browser/overviewstub.js"></script>
+<script src="../test/browser/homestub.js"></script>
+<script>
+// a long name, as a real repo's is: the plain project web, whose row (the 300-character question) is
+// named by it, so a narrow row's name has more words than its room
+PROJECTS.find(p => p.id === 'web').name = 'payments-reconciliation-exporter';
+</script>
+<script src="../test/browser/notifyfake.js"></script>
+<script src="../test/browser/activityfake.js"></script>
+<script>
+// INDEX is web/index.html as the app ships it, its web fonts left out: the page reaches no network.
+window.INDEX = (() => {
+  const x = new XMLHttpRequest();
+  x.open('GET', 'index.html', false);
+  x.send();
+  return x.responseText.replace(/<link[^>]*fonts\.(googleapis|gstatic)\.com[^>]*>\n?/g, '');
+})();
+const part = tag => INDEX.slice(INDEX.indexOf(`<${tag}>`) + tag.length + 2, INDEX.indexOf(`</${tag}>`));
+document.write(part('head'));
+</script>
+</head><body>
+<script>document.write(part('body'));</script>
+<pre id="out">pending</pre>
+<script src="../test/browser/narrow.js"></script>
+<script src="../test/browser/homeverbfitcases.js"></script>
+</body></html>

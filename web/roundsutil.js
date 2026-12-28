@@ -92,6 +92,9 @@ const roundsutil = (() => {
   // offered says whether a review state gives the tab something to show: a round sent, or a comment.
   const offered = st => !!st && (list(st.rounds).length > 0 || list(st.comments).length > 0);
 
+  // unreadTitle is the strip button's title while a review space's review is not read yet: its first
+  // read on its way, or failed. Not "no rounds": the tab is offered then and says which (w129c2).
+  const unreadTitle = failed => `Rounds: ${failed ? 'not read' : 'reading…'} (${SHORTCUT})`;
   // stripTitle is the strip button's title: the rounds so far.
   const stripTitle = st => {
     const n = list(st && st.rounds).length;
@@ -574,7 +577,7 @@ const roundsutil = (() => {
     return `Drafting round ${next} · ${again > 0 ? `${drafts} + ${again} open from earlier rounds${left}` : out ? `${going} going${left}` : drafts}`;
   };
 
-  return { draftingText, seqText, recentCols, fitCount, fitCols, chipName, TAB, SHORTCUT, DELIVERED, kindOf, KIND_LABEL, stateOf, whereOf, commentRow, outcomeOf, roundCard, model, headText, offered, stripTitle, changesTotals, mergedText, isMixed, unsizedText, unsizedTip, changesText, changesTitle, STATUS_WORDS,
+  return { draftingText, seqText, recentCols, fitCount, fitCols, chipName, TAB, SHORTCUT, DELIVERED, kindOf, KIND_LABEL, stateOf, whereOf, commentRow, outcomeOf, roundCard, model, headText, offered, stripTitle, unreadTitle, changesTotals, mergedText, isMixed, unsizedText, unsizedTip, changesText, changesTitle, STATUS_WORDS,
     snapRounds, defaultFrom, validSel, sideName, selText, toItems, fromItems, asChanges, placeAnchor, roundThreads, evidenceOf, evidenceChips,
     ANSWERED, PART_WORDS, outcomeKind, notePlaces, durText, firstLine, resultsOf, roundStat, roundStats, noneText, reviewWaves, threadKind, commentWords, reviewRounds, reviewConv, reviewDraftingText, prRef, scaleOf, convOf, sinceOf, DETAIL_VIEWS, collapsedLine, firstView, sideView, openResult };
 })();

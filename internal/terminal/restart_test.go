@@ -42,6 +42,13 @@ func claudePane(n int) restartPane {
 		ClaudeSession: restartConv(n), WindowActive: true, PaneActive: true}
 }
 
+// proj5Pane is a Claude session of PROJ-5, the ticket of several: PROJ-5-n on conversation conv.
+func proj5Pane(n, conv int) restartPane {
+	p := claudePane(5)
+	p.Session, p.ClaudeSession = fmt.Sprintf("PROJ-5-%d", n), restartConv(conv)
+	return p
+}
+
 // quit is the pane once its claude ended, with an exit status or a signal.
 func quit(p restartPane, status, signal int) restartPane {
 	p.Dead, p.Told, p.Status, p.Signal = true, true, status, signal
@@ -130,6 +137,7 @@ func TestRestartDetection(t *testing.T) {
 	p12, p14, p15 := claudePane(12), claudePane(14), claudePane(15)
 	live := []restartPane{p12, p14}
 	notNow := func(boot int64) func(*Restart) { return func(r *Restart) { _ = r.Answer(boot, "not-now") } }
+	proj5 := []restartPane{proj5Pane(1, 51), proj5Pane(2, 52), proj5Pane(3, 53)}
 	for _, tc := range []struct {
 		name  string
 		steps []step
@@ -218,6 +226,22 @@ func TestRestartDetection(t *testing.T) {
 					return p
 				}()}}},
 			restartView{RecordBoot: reboot, Rows: []string{"PROJ-12-1", "PROJ-14-1 replaced as PROJ-14-2"}, Live: []string{"PROJ-14-2"}, Boot: reboot}},
+		{"three rows of one ticket, the first's conversation live at a sample: the other two still wait",
+			[]step{{boot: boot0, tmux: tmuxA, panes: proj5}, {at: time.Hour, boot: reboot},
+				{at: time.Hour + time.Minute, boot: reboot, tmux: tmuxB, panes: []restartPane{proj5Pane(4, 51)}}},
+			restartView{RecordBoot: reboot, Rows: []string{"PROJ-5-1 seen as PROJ-5-4", "PROJ-5-2", "PROJ-5-3"}, Live: []string{"PROJ-5-4"}, Boot: reboot}},
+		{"a row's own session on a new conversation since (/clear): no fresh session, the other two still wait",
+			[]step{{boot: boot0, tmux: tmuxA, panes: proj5}, {at: time.Hour, boot: reboot},
+				{at: time.Hour + time.Minute, call: func(r *Restart) { r.Resumed(restartConv(51), "PROJ-5-4", "job") }},
+				{at: time.Hour + 2*time.Minute, boot: reboot, tmux: tmuxB, panes: []restartPane{proj5Pane(4, 99)}}},
+			restartView{RecordBoot: reboot, Rows: []string{"PROJ-5-1 job as PROJ-5-4", "PROJ-5-2", "PROJ-5-3"}, Live: []string{"PROJ-5-4"}, Boot: reboot}},
+		{"rows a fresh session replaced, then their own conversations resumed and seen: settled again as their own",
+			[]step{{boot: boot0, tmux: tmuxA, panes: proj5}, {at: time.Hour, boot: reboot},
+				{at: time.Hour + time.Minute, boot: reboot, tmux: tmuxB, panes: []restartPane{proj5Pane(9, 99)}},
+				{at: time.Hour + 2*time.Minute, call: func(r *Restart) { r.Resumed(restartConv(52), "PROJ-5-10", "route") }},
+				{at: time.Hour + 3*time.Minute, boot: reboot, tmux: tmuxB, panes: []restartPane{proj5Pane(9, 99), proj5Pane(10, 52), proj5Pane(11, 53)}}},
+			restartView{RecordBoot: reboot, Rows: []string{"PROJ-5-1 replaced as PROJ-5-9", "PROJ-5-2 route as PROJ-5-10", "PROJ-5-3 seen as PROJ-5-11"},
+				Live: []string{"PROJ-5-9", "PROJ-5-10", "PROJ-5-11"}, Boot: reboot}},
 		{"a settled row's session quits later: it stays settled",
 			[]step{{boot: boot0, tmux: tmuxA, panes: live}, {at: time.Hour, boot: reboot},
 				{at: time.Hour + time.Minute, call: func(r *Restart) { r.Resumed(restartConv(12), "PROJ-12-1", "route") }},

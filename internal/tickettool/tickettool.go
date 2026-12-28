@@ -516,13 +516,12 @@ func (o *TicketTool) ResumeTicket(ctx context.Context, t ledgerpkg.LedgerTicket,
 		return "", "", &SubmitConflict{Reason: ConflictExternal, Detail: detail}, nil
 	}
 	id, transcript := o.resumable(t, pane)
-	if id == "" {
-		return "", "", &SubmitConflict{Reason: "no-session", Detail: "no conversation of " + t.Key + " to resume"}, nil
+	dir := ""
+	if id != "" {
+		dir = terminal.ConversationDir(transcript)
 	}
-	dir := terminal.ConversationDir(transcript)
-	if dir != "" && !fsx.IsDir(dir) {
-		refusal := &terminal.ResumeRefusal{Reason: terminal.NoDirectory, Dir: o.Tilde(dir)}
-		return "", "", &SubmitConflict{Reason: terminal.NoDirectory, Detail: refusal.Error()}, nil
+	if refused := ResumeRefused(t.Key, id, dir, o.Tilde); refused != nil {
+		return "", "", refused, nil
 	}
 	name, err = o.launchClaude(t.Key, pane, panes, dir, id, "", cols, rows, true)
 	return name, SubmitResumed, nil, err
@@ -650,6 +649,28 @@ func (o *TicketTool) OutsideClaude(procs []ledgerpkg.ClaudeProc, panes []board.T
 func (o *TicketTool) resumable(t ledgerpkg.LedgerTicket, pane *board.TmuxPane) (id, transcript string) {
 	var x transcriptpkg.TranscriptIndex
 	x.Refresh(o.S.Cfg.EffectiveClaudeProjectsDir())
+	return ResumeTarget(t, pane, func(id string) string { return x.ByID[id] })
+}
+
+// ResumeRefused is why a ticket's Resume cannot continue conversation id, which runs from dir (its
+// ConversationDir): no-session with no conversation kept, no-directory with its directory gone
+// (named through tilde); nil when it can. ResumeTicket refuses by it, and the dashboard tells a
+// stopped ticket's Resume by it before it is pressed.
+func ResumeRefused(key, id, dir string, tilde func(string) string) *SubmitConflict {
+	switch {
+	case id == "":
+		return &SubmitConflict{Reason: "no-session", Detail: "no conversation of " + key + " to resume"}
+	case dir != "" && !fsx.IsDir(dir):
+		refusal := &terminal.ResumeRefusal{Reason: terminal.NoDirectory, Dir: tilde(dir)}
+		return &SubmitConflict{Reason: terminal.NoDirectory, Detail: refusal.Error()}
+	}
+	return nil
+}
+
+// ResumeTarget is the conversation a ticket's Resume continues, with its transcript (path: a
+// conversation's transcript, "" for none): its Claude session's (pane, its dead one), else the one of
+// the ledger's sessions active last that claude wrote.
+func ResumeTarget(t ledgerpkg.LedgerTicket, pane *board.TmuxPane, path func(id string) string) (id, transcript string) {
 	var ids []string
 	if pane != nil {
 		ids = append(ids, pane.ClaudeSession)
@@ -660,8 +681,8 @@ func (o *TicketTool) resumable(t ledgerpkg.LedgerTicket, pane *board.TmuxPane) (
 		return cmp.Or(last(b).Compare(last(a)), strings.Compare(a, b))
 	})
 	for _, id := range append(ids, ledgerIDs...) {
-		if path := x.ByID[id]; path != "" && terminal.UUIDRe.MatchString(id) {
-			return id, path
+		if p := path(id); p != "" && terminal.UUIDRe.MatchString(id) {
+			return id, p
 		}
 	}
 	return "", ""

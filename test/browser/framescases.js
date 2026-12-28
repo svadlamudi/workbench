@@ -31,6 +31,28 @@
           [ended, a.playState, told, performance.now() - t0 < 120], [true, 'finished', ['finish'], true]);
       }
       {
+        // w128u3: a frame narrowed across a media query hears its change only in a frame Chrome draws,
+        // which no timer gives. Left alone it is told only if one came, as its own (unshimmed)
+        // requestAnimationFrame says: Chrome draws on real time, so whether one comes is not the
+        // page's to say (w129b). frameDrawn() then holds virtual time still till Chrome draws one, and
+        // the change is told by the time it returns, a frame come before it or not.
+        const f = document.createElement('iframe');
+        f.style.cssText = 'position:fixed;left:0;top:0;border:0;width:1000px;height:100px';
+        document.body.appendChild(f);
+        await sleep(100);
+        const w = f.contentWindow, mq = w.matchMedia('(max-width: 899.98px)'), told = [];
+        let frames = 0;
+        mq.addEventListener('change', () => told.push(mq.matches));
+        f.style.width = '820px';
+        w.requestAnimationFrame(() => { frames++; });
+        await sleep(2000);
+        const alone = [w.innerWidth, mq.matches, !told.length || frames > 0];
+        await frameDrawn();
+        check('a frame narrowed across a media query is told its change only in a frame Chrome draws; frameDrawn() draws one, and it is told',
+          [alone, told], [[820, true, true], [true]]);
+        f.remove();
+      }
+      {
         const el = box('tr'), told = [];
         for (const e of ['transitionrun', 'transitionend']) el.addEventListener(e, () => told.push(e));
         getComputedStyle(el).width;

@@ -224,6 +224,11 @@ type DashTicket struct {
 	LastActivity string           `json:"lastActivity"`
 	Sessions     TicketSessions   `json:"sessions"` // live ones (by id in JSON), and the ledger's exited ones
 
+	// Of a ticket whose agent stopped, why its Resume would be refused (tickettool.ResumeRefused):
+	// no-session or no-directory, and the sentence of it; "" while it can resume.
+	ResumeCant string `json:"resumeCant,omitempty"`
+	ResumeWhy  string `json:"resumeWhy,omitempty"`
+
 	// Of a ticket awaiting review: ready while the walkthrough of its space's changes is current,
 	// writing while one is being written (walkticket.go).
 	Walkthrough string `json:"walkthrough,omitempty"`

@@ -28,6 +28,18 @@
     await Promise.resolve();
     return told.size === mine.length;
   };
+  // frameDrawn waits for Chrome to draw one real frame, holding virtual time still till it has: what a
+  // media query's change event waits on, sent in that frame before its animations' time moves, and
+  // that no timer gives. Chrome draws on real time, so a wait of so many virtual ms sees a frame or
+  // not by how long the page's work in it takes on the machine (w128u3: a frame widened to 1000 heard
+  // no change in 3s of virtual time; w129b: with no work between its polls none came in 150 polls,
+  // with 2,000,000 loop steps of work in each one always came by the 18th). True once the frame clock
+  // has moved, false after max holds.
+  window.frameDrawn = async (max = 20) => {
+    const t = document.timeline.currentTime;
+    for (let i = 0; HOLD && nativeFetch && i < max && document.timeline.currentTime === t; i++) await nativeFetch(HOLD + '50', { cache: 'no-store' }).catch(() => {});
+    return document.timeline.currentTime !== t;
+  };
   window.requestAnimationFrame = cb => setTimeout(() => cb(performance.now()), 16);
   window.cancelAnimationFrame = id => clearTimeout(id);
 

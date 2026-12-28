@@ -189,8 +189,9 @@
   }
 
   // oneLine is the room a nowrap row's line gives up so its cut ends at its last whole word, and its
-  // content's width: {room, width}; null when it is whole; {gone, width} when it runs past its box and
-  // no word end fits, or it is to show whole or not at all (wclip-whole): that row then gives way
+  // content's width: {room, width, end}, end where its words are cut; null when it is whole; {gone,
+  // width} when it runs past its box and no word end fits, or it is to show whole or not at all
+  // (wclip-whole): that row then gives way
   function oneLine(el, cs, font) {
     const fr = frameOf(el, cs), width = fr.width - fr.bl - fr.br - fr.padL - fr.padR, words = el.textContent, id = el.classList.contains('wclip-id');
     let m = ROW.get(el);
@@ -211,7 +212,14 @@
     if (!words.length || x(words.length) <= width + 0.01) return null;
     if (el.classList.contains('wclip-whole')) return { gone: true, width };
     const dots = dotsWidth(cs), k = last(0, m.ends.length - 1, k => x(m.ends[k]) + dots + SLACK <= width);
-    return k >= 0 ? { room: width - (x(m.ends[k]) + dots + SLACK), width } : { gone: true, width };
+    return k >= 0 ? { room: width - (x(m.ends[k]) + dots + SLACK), width, end: m.ends[k] } : { gone: true, width };
+  }
+
+  // shown is what a one-line row shows as fit cuts it: its words whole, those to its cut and "…", or
+  // '' when it gives way (restart.js tells rows apart by it)
+  function shown(el) {
+    const cs = getComputedStyle(el), words = el.textContent, o = oneLine(el, cs, fontOf(cs));
+    return !o ? words : o.gone ? '' : `${words.slice(0, o.end)}…`;
   }
 
   // breakAt is i when a line may wrap there (before a space, or after a hyphen): a clamp's last line
@@ -384,5 +392,5 @@
 
   const settled = root => [...root.querySelectorAll('.wclip')].every(el => { const was = LAST.get(el), cs = getComputedStyle(el); return !!was && was.words === wordsOf(el) && was.exact === exactOf(el, cs) && was.font === fontOf(cs) && was.room === roomOf(el); });
 
-  window.wordclip = { fit, watch, settled, cost };
+  window.wordclip = { fit, watch, settled, cost, shown };
 })();

@@ -249,9 +249,10 @@ type dashboard struct {
 	transcripts transcript.Transcripts
 	ledger      ledgerpkg.Ledger
 	hosts       terminal.HostCache
-	restart     restartView // the payload's restart and what it keeps between builds
-	tmuxErr     string      // the last tmux error logged
-	retagErr    string      // the last retag error logged
+	restart     restartView                 // the payload's restart and what it keeps between builds
+	resumeDirs  map[string]fileMemo[string] // the directories stopped tickets' conversations run from, by transcript
+	tmuxErr     string                      // the last tmux error logged
+	retagErr    string                      // the last retag error logged
 }
 
 func NewDashboard(s *serverpkg.Server) *dashboard {
@@ -391,6 +392,7 @@ func (d *dashboard) Build(ctx context.Context, now time.Time, days int) *DashPay
 	timing.mark("devenv", time.Now())
 	out.Tickets, out.DoneOlder = b.tickets(tickets, out.Sessions, out.DevEnv, days)
 	markTicketSpaces(out.Spaces, tickets)
+	b.markResumes(tickets, out.Tickets, panes)
 	out.Restart = d.restart.of(b, out.Tickets)
 	timing.mark("tickets", time.Now())
 	if out.DevEnv != nil && out.DevEnv.Lock != nil {
@@ -1018,6 +1020,40 @@ func (b *DashBuild) finishTicket(v *boardpkg.DashTicket) {
 	flag(v.Mismatch != "", "jira-mismatch")
 	flag(!finished && v.Hook.BlockedAt != nil, "hook-blocked")
 	flag(finished && (v.Space.Exists || slices.ContainsFunc(v.Repos, leftoverWorktree)), "cleanup")
+}
+
+// markResumes tells each ticket whose agent stopped (it has sessions, none running) why its Resume
+// would be refused, by ResumeTicket's own reading: the conversation it would pick and the directory
+// that runs from. Home and the header offer Start session… for it, never a Resume that fails.
+func (b *DashBuild) markResumes(ledger []ledgerpkg.LedgerTicket, tickets []*boardpkg.DashTicket, panes []boardpkg.TmuxPane) {
+	byKey := make(map[string]ledgerpkg.LedgerTicket, len(ledger))
+	for _, t := range ledger {
+		byKey[t.Key] = t
+	}
+	dirs := map[string]fileMemo[string]{}
+	tilde := b.restart.tilde
+	if tilde == nil {
+		tilde = fsx.TildePath
+	}
+	for _, v := range tickets {
+		t, ok := byKey[v.Key]
+		if !ok || len(v.Sessions) == 0 || slices.ContainsFunc(v.Sessions, func(s *boardpkg.DashSession) bool { return s.State != keys.DashExited }) {
+			continue
+		}
+		pane := tickettool.TicketPane(panes, v.Key)
+		if pane != nil && !pane.Dead {
+			continue
+		}
+		id, path := tickettool.ResumeTarget(t, pane, b.transcripts.Path)
+		dir := ""
+		if id != "" {
+			dir = memoByFile(b.resumeDirs, dirs, path, terminal.ConversationDir)
+		}
+		if refused := tickettool.ResumeRefused(v.Key, id, dir, tilde); refused != nil {
+			v.ResumeCant, v.ResumeWhy = refused.Reason, refused.Detail
+		}
+	}
+	b.resumeDirs = dirs
 }
 
 // ticketSessions are the ticket's live sessions and, exited, the other sessions the ledger

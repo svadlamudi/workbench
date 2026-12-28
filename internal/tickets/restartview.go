@@ -5,6 +5,7 @@ import (
 	"fmt"
 	"os"
 	"path/filepath"
+	"slices"
 	"time"
 
 	"github.com/svadlamudi/workbench/internal/asks"
@@ -38,6 +39,17 @@ const (
 
 // restartCarryPrompt is what "carry on" tells a session cut off mid-turn (PLAN.md 2.3).
 const restartCarryPrompt = terminal.CarryOnPrompt
+
+// restartCutWindow is how close to the session's end its turn's last entry must be for a turn left
+// without its reply or a tool's result to read as cut off. It is the rule a team member is taken for
+// working by (transcript.TeamStale): a live turn's longest silence is one foreground Bash call at its
+// 10-minute cap, and this is twice that. Past it the turn had stopped before the restart (a crash, a
+// resume that sent nothing), and carry on would replay a stale prompt.
+const restartCutWindow = transcript.TeamStale
+
+// restartStale is the doing of a row whose turn stopped without a reply long before its session
+// ended; its stoppedAt says when.
+const restartStale = "last turn stopped without a reply"
 
 // restartTracker is what the dashboard and the batch resume use of terminal.Restart (PLAN.md 1.6).
 type restartTracker interface {
@@ -79,6 +91,7 @@ type RestartRow struct {
 	Home       bool   `json:"home"`
 	State      string `json:"state"`
 	ResumedAs  string `json:"resumedAs"`
+	How        string `json:"how"` // how a resumed row was settled: "replaced" is a fresh session of its ticket, not its conversation
 	Kind       string `json:"kind"`
 	Doing      string `json:"doing"`
 	LastActive string `json:"lastActive"`
@@ -93,6 +106,8 @@ type RestartRow struct {
 	Cant       string `json:"cant"`
 	CantWhy    string `json:"cantWhy"`
 	CanStart   bool   `json:"canStart"`
+	StoppedAt  string `json:"stoppedAt"` // of a turn that stopped without a reply long before the restart: its last entry
+	Label      string `json:"label"`     // tells it from the other rows of its key: their conversations' titles, else their tmux names
 }
 
 // restartView builds the payload's restart. What it reads off a transcript beyond its summary (the
@@ -156,8 +171,37 @@ func (v *restartView) of(b *DashBuild, tickets []*boardpkg.DashTicket) *RestartV
 	for _, s := range rec.Sessions {
 		out.Sessions = append(out.Sessions, rb.row(s))
 	}
+	rb.label(out.Sessions)
 	v.dirs, v.pending = rb.dirs, rb.pending
 	return out
+}
+
+// label tells apart the rows that share a key, settled ones too: by their own conversations' titles
+// when each has one and no two are the same, else by their tmux sessions' names, which the record
+// keeps one row each of. A key's rows are all told the one way; a row alone in its key has none.
+func (rb *restartBuild) label(rows []RestartRow) {
+	byKey := map[string][]int{}
+	for i, r := range rows {
+		byKey[r.Key] = append(byKey[r.Key], i)
+	}
+	for _, at := range byKey {
+		if len(at) < 2 {
+			continue
+		}
+		titles := make([]string, len(at))
+		for j, i := range at {
+			if ti := rb.tr.Info(rb.tr.Path(rows[i].ID)); ti != nil {
+				titles[j] = ti.Title
+			}
+		}
+		named := slices.Contains(titles, "") || len(slices.Compact(slices.Sorted(slices.Values(titles)))) < len(titles)
+		for j, i := range at {
+			rows[i].Label = titles[j]
+			if named {
+				rows[i].Label = rows[i].Name
+			}
+		}
+	}
 }
 
 // build is one reading of the record off tr, a build's transcripts.
@@ -181,7 +225,7 @@ func anyStopped(rows []terminal.RestartSession) bool {
 
 func (rb *restartBuild) row(s terminal.RestartSession) RestartRow {
 	r := RestartRow{ID: s.ID, Name: s.Name, Ticket: s.Ticket, Key: restartKey(s), Role: s.Role, Workspace: s.Workspace,
-		State: RestartStopped, ResumedAs: s.ResumedAs, Resume: "claude --resume " + s.ID}
+		State: RestartStopped, ResumedAs: s.ResumedAs, How: s.How, Resume: "claude --resume " + s.ID}
 	if s.Resumed != "" {
 		r.State = RestartResumed
 	}
@@ -200,6 +244,9 @@ func (rb *restartBuild) row(s terminal.RestartSession) RestartRow {
 	r.LastActive = timex.RFC3339(last)
 	r.DirShown = rb.v.tilde(r.Dir)
 	r.Kind, r.Doing, r.Reply, r.ReplyAt = rb.reading(s, ti, convDir)
+	if r.Doing == restartStale {
+		r.StoppedAt = ti.TurnAt
+	}
 	if r.Kind == RestartCant {
 		r.Cant, r.CantWhy = rb.cant(ti, r.Dir)
 		r.CanStart = t != nil && (r.Cant == terminal.NoConversation || t.Space.Exists)
@@ -244,6 +291,9 @@ func (rb *restartBuild) reading(s terminal.RestartSession, ti *boardpkg.Transcri
 	if ti == nil || convDir != "" && !fsx.IsDir(convDir) {
 		return RestartCant, "", "", ""
 	}
+	if (ti.Turn == transcript.TurnTool || ti.Turn == transcript.TurnResponding) && staleTurn(s, ti) {
+		return RestartIdle, restartStale, "", ""
+	}
 	ended := cmp.Or(ti.LastMessage, ti.LastText)
 	switch ti.Turn {
 	case transcript.TurnTool:
@@ -263,6 +313,15 @@ func (rb *restartBuild) reading(s terminal.RestartSession, ti *boardpkg.Transcri
 		}
 	}
 	return RestartIdle, "turn ended", ended, ti.TurnAt
+}
+
+// staleTurn says a turn left without its reply or a tool's result had stopped long before the
+// session ended: its last entry (TurnAt, which the metadata Claude appends now and then never moves,
+// unlike the file's time) is over restartCutWindow before the last sample that saw its claude
+// running (seen). A row with either time unknown reads as its turn says.
+func staleTurn(s terminal.RestartSession, ti *boardpkg.TranscriptInfo) bool {
+	end, at := timex.ParseRFC3339(s.Seen), timex.ParseRFC3339(ti.TurnAt)
+	return !end.IsZero() && !at.IsZero() && end.Sub(at) > restartCutWindow
 }
 
 // asking is a row whose turn waits on a question or a plan: the question as Needs you words it.

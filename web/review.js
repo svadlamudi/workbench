@@ -94,8 +94,9 @@
   // them here, and every change tells cb:reviews {workspace}. A server without the routes (no editing
   // there) turns the review comments off.
   // tags holds the ETag of the GET a workspace's comments were read from, which the next GET names: a
-  // 304 keeps them as they are, telling and drawing nothing.
-  const RV = { off: false, states: new Map(), loads: new Map(), at: new Map(), gen: new Map(), sending: new Map(), tags: new Map() };
+  // 304 keeps them as they are, telling and drawing nothing. failed holds why the last GET of a
+  // workspace's comments failed, until one answers: a review never read is then not "on its way".
+  const RV = { off: false, states: new Map(), loads: new Map(), at: new Map(), gen: new Map(), sending: new Map(), tags: new Map(), failed: new Map() };
   const SAME = Object.freeze({}); // reviewCall's answer to a GET whose If-None-Match the server matched (304)
 
   const rootOf = pid => { const s = appState(), p = s && Array.isArray(s.projects) ? s.projects.find(x => x.id === pid) : null; return p ? p.path : ''; };
@@ -144,6 +145,7 @@
     const gen = RV.gen.get(ws) || 0, tagged = { tag: RV.states.has(ws) ? RV.tags.get(ws) || '' : '' };
     const p = reviewCall('GET', 'reviews?' + new URLSearchParams({ workspace: ws }), undefined, undefined, tagged).then(st => {
       RV.loads.delete(ws);
+      RV.failed.delete(ws);
       if ((RV.gen.get(ws) || 0) !== gen) return loadReviews(ws);
       if (st === SAME) { RV.at.set(ws, Date.now()); return RV.states.get(ws); }
       setReviewState(ws, normalize(st, ws));
@@ -153,6 +155,7 @@
       RV.loads.delete(ws);
       // the mux's own 404 is plain text: the routes are not there
       if (err.status === 404 && !err.data) { RV.off = true; CB.emit('reviews', { workspace: ws, off: true }); }
+      else { RV.failed.set(ws, err.message || String(err)); CB.emit('reviews', { workspace: ws, failed: true }); }
       throw err;
     });
     RV.loads.set(ws, p);
@@ -3192,6 +3195,8 @@
     available: () => !RV.off,
     workspace: currentRoot,
     state: (ws = currentRoot()) => RV.states.get(ws) || null,
+    // failed(ws) is why the last read of a workspace's comments failed, '' once one answered
+    failed: ws => RV.failed.get(ws) || '',
     load: (ws, opts) => loadReviews(ws || currentRoot(), opts),
     add: addComment,
     update: updateComment,

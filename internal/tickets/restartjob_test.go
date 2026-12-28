@@ -3,6 +3,7 @@
 package tickets
 
 import (
+	"context"
 	"net/http"
 	"os"
 	"path/filepath"
@@ -413,5 +414,88 @@ func TestRestartAnswer(t *testing.T) {
 		if rec.Code != tc.code || !strings.Contains(rec.Body.String(), tc.says) {
 			t.Errorf("%v: %d %s, want %d saying %q", tc.body, rec.Code, rec.Body.String(), tc.code, tc.says)
 		}
+	}
+}
+
+// A turn that stopped long before the restart is not told to carry on, though it reads tool-pending:
+// the job reads the row's end from the record as the dialog does. One that ran up to the end is.
+func TestRestartJobStaleTurnNotCarried(t *testing.T) {
+	for _, tc := range []struct {
+		name, seen, also string
+		starts           []string
+	}{
+		{name: "its last entry 5 days before the end", seen: "2026-10-20T11:21:00Z", starts: []string{"a "}},
+		{name: "its last entry 20s before the end", seen: "2026-10-15T11:21:20Z", also: "1 told to carry on", starts: []string{"a " + restartCarryPrompt}},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			r := newRestartJobEnv(t)
+			rec := r.tracker.Record()
+			rec.Sessions[0].Seen = tc.seen
+			r.tracker.set(rec)
+			got := r.resume(t, true, rjA)
+			if string(got.State) != "done" || got.Also != tc.also {
+				t.Errorf("ended %s %q %q, want done and also %q", got.State, got.Text, got.Also, tc.also)
+			}
+			if s := r.starts(); !slices.Equal(s, tc.starts) {
+				t.Errorf("starts %q, want %q", s, tc.starts)
+			}
+		})
+	}
+}
+
+// Three conversations of one ticket, resumed one at a time on the real tracker, a sample taken after
+// the first one's session is up and before the second's: each of the three runs. A fresh session of
+// the ticket sampled then settles the two still to come as replaced, and the job resumes them all
+// the same, each row then settled as its own.
+func TestRestartJobTicketRowsEachRun(t *testing.T) {
+	for _, tc := range []struct {
+		name  string
+		fresh bool
+		rows  []string
+	}{
+		{name: "the job's first session live at the sample", rows: []string{"PROJ-1-1 job s-a", "PROJ-1-2 job s-b", "PROJ-1-3 job s-c"}},
+		{name: "a fresh session of the ticket live too", fresh: true, rows: []string{"PROJ-1-1 job s-a", "PROJ-1-2 job s-b", "PROJ-1-3 job s-c"}},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			r := newRestartJobEnv(t)
+			web := filepath.Join(r.e.Root, "web")
+			rec := restartRecord(
+				terminal.RestartSession{ID: rjA, Name: "PROJ-1-1", Ticket: "PROJ-1", Role: "ticket", Cwd: web},
+				terminal.RestartSession{ID: rjB, Name: "PROJ-1-2", Ticket: "PROJ-1", Role: "ticket", Cwd: web},
+				terminal.RestartSession{ID: rjC, Name: "PROJ-1-3", Ticket: "PROJ-1", Role: "ticket", Cwd: web})
+			var live []terminal.RestartSession
+			if tc.fresh {
+				live = append(live, terminal.RestartSession{ID: rjX, Name: "PROJ-1-9", Ticket: "PROJ-1", Role: "ticket"})
+			}
+			tracker := terminal.RestartSampled(*rec, func() []terminal.RestartSession { return live })
+			got, _ := restartOpsBySrv.Load(r.e.Srv)
+			ops := got.(*restartOps)
+			ops.tracker = tracker
+			ops.start = func(c terminal.Resume, cols, rows int) (string, error) {
+				if c.ID == rjB {
+					tracker.Sample(context.Background())
+				}
+				name, err := r.start(c, cols, rows)
+				live = append(live, terminal.RestartSession{ID: c.ID, Name: name, Ticket: c.Ticket, Role: c.Role})
+				return name, err
+			}
+			job := r.resume(t, false, rjA, rjB, rjC)
+			if string(job.State) != "done" || job.Text != "Resumed 3 sessions" {
+				t.Errorf("ended %s %q", job.State, job.Text)
+			}
+			if parts := rjParts(job); !slices.Equal(parts, []string{"a done Resumed in s-a", "b done Resumed in s-b", "c done Resumed in s-c"}) {
+				t.Errorf("parts %q", parts)
+			}
+			if s := r.starts(); !slices.Equal(s, []string{"a ", "b ", "c "}) {
+				t.Errorf("starts %q, want all three", s)
+			}
+			var rows []string
+			for _, s := range tracker.Record().Sessions {
+				rows = append(rows, s.Name+" "+s.How+" "+s.ResumedAs)
+			}
+			if !slices.Equal(rows, tc.rows) {
+				t.Errorf("rows %q, want %q", rows, tc.rows)
+			}
+		})
 	}
 }

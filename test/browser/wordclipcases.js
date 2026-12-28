@@ -62,7 +62,7 @@
     const all = () => [...rows.querySelectorAll('.wclip')];
     const widths = [];
     for (let w = 40; w <= 420; w += 3) widths.push(w);
-    const mid = [], missed = [], whole = [];
+    const mid = [], missed = [], whole = [], told = [];
     for (const w of widths) {
       rows.style.width = `${w}px`;
       await fitted(`${rows.style.width}`);
@@ -71,11 +71,14 @@
         const want = best(el), shown = WORDCUT.shown(el) || null;
         if (want && shown !== want) missed.push(`${w}px: ${shown} for ${want}`);
         if (!want && el.dataset.wclip) whole.push(`${w}px: ${el.textContent} marked cut`);
+        const says = wordclip.shown(el), is = el.dataset.wclip === 'cut' ? WORDCUT.shown(el) : el.scrollWidth <= el.clientWidth ? el.textContent : '';
+        if (says !== is) told.push(`${w}px: says ${says} for ${is}`);
       }
     }
     check('at every width from 40px to 420px, no row is cut inside a word', mid, []);
     check('each row cut shows the most whole words that fit with "…"', missed, []);
     check('a row not cut, or whose first word alone is too wide, is left as CSS has it', whole, []);
+    check('w129b2: wordclip.shown says what each row shows: its cut, its words whole, or nothing for one left to CSS', told, []);
     check('the rows keep their words and their DOM: the title, a copy and a reader have them all',
       all().map(el => el.textContent), TEXTS.map(([t, s]) => t + (s ? ` · ${s}` : '')));
 

@@ -19,6 +19,7 @@ import (
 	serverpkg "github.com/svadlamudi/workbench/internal/server"
 	"github.com/svadlamudi/workbench/internal/terminal"
 	"github.com/svadlamudi/workbench/internal/testkit"
+	"github.com/svadlamudi/workbench/internal/timex"
 )
 
 // standInRestart is a tracker of one record whose rows settle by conversation id.
@@ -419,18 +420,21 @@ func TestRestartViewNull(t *testing.T) {
 	}
 }
 
-// A settled row stays in the list, in its place, as resumed.
+// A settled row stays in the list, in its place, as resumed, saying how: its conversation, or a
+// fresh session of its ticket in its place.
 func TestRestartViewSettledRowStays(t *testing.T) {
 	e := newRestartEnv(t)
-	const a, b = "3f2a9c1e-0000-4000-8000-000000000001", "3f2a9c1e-0000-4000-8000-000000000002"
+	const a, b, c = "3f2a9c1e-0000-4000-8000-000000000001", "3f2a9c1e-0000-4000-8000-000000000002", "3f2a9c1e-0000-4000-8000-000000000003"
 	e.tracker.rec = restartRecord(terminal.RestartSession{ID: a, Name: "DEMO-1-1", Ticket: "DEMO-1", Role: "ticket"},
-		terminal.RestartSession{ID: b, Name: "DEMO-3-1", Ticket: "DEMO-3", Role: "ticket"})
+		terminal.RestartSession{ID: b, Name: "DEMO-3-1", Ticket: "DEMO-3", Role: "ticket"},
+		terminal.RestartSession{ID: c, Name: "DEMO-4-1", Ticket: "DEMO-4", Role: "ticket"})
 	e.tracker.Resumed(a, "DEMO-1-2", "route")
+	e.tracker.Resumed(c, "DEMO-4-2", "replaced")
 	var got []string
 	for _, r := range e.build().Sessions {
-		got = append(got, r.ID+" "+r.State+" "+r.ResumedAs)
+		got = append(got, r.ID+" "+r.State+" "+r.ResumedAs+" "+r.How)
 	}
-	if want := []string{a + " resumed DEMO-1-2", b + " stopped "}; !slices.Equal(got, want) {
+	if want := []string{a + " resumed DEMO-1-2 route", b + " stopped  ", c + " resumed DEMO-4-2 replaced"}; !slices.Equal(got, want) {
 		t.Errorf("got %q, want %q", got, want)
 	}
 }
@@ -500,5 +504,107 @@ func TestRestartPayloadETag(t *testing.T) {
 	}
 	if code, tag, _ := get(tagged); code != http.StatusNotModified || tag != tagged {
 		t.Errorf("the next poll: %d %s, want 304 %s", code, tag, tagged)
+	}
+}
+
+// A turn left without its reply or a tool's result reads as cut off only while its last entry is
+// within restartCutWindow of the last sample that saw its claude running; one that stopped long
+// before is idle, said so, with when. The file's own time does not count: Claude appends metadata
+// to it later (here 137 hours after the prompt), which is what made a 5-day-old prompt read cut.
+func TestRestartViewStaleTurn(t *testing.T) {
+	const id = "3f2a9c1e-0000-4000-8000-000000000001"
+	const turnAt = "2026-10-10T06:00:00Z"
+	responding := func(web string) []string {
+		return []string{rvPrompt(web, "Explain the change", turnAt), rvLastPrompt("Explain the change")}
+	}
+	bash := func(web string) []string {
+		return []string{rvPrompt(web, "Run the suite", "2026-10-10T05:59:00Z"), rvToolUse(web, "m1", "Bash", `{"command":"go test ./..."}`, turnAt)}
+	}
+	at := timex.ParseRFC3339(turnAt)
+	for _, tc := range []struct {
+		name      string
+		seen      string
+		lines     func(web string) []string
+		kind      string
+		doing     string
+		stoppedAt string
+	}{
+		{name: "writing its reply, 5 days before the end", seen: timex.RFC3339(at.Add(5 * 24 * time.Hour)), lines: responding,
+			kind: "idle", doing: restartStale, stoppedAt: turnAt},
+		{name: "running Bash, 5 days before the end", seen: timex.RFC3339(at.Add(5 * 24 * time.Hour)), lines: bash,
+			kind: "idle", doing: restartStale, stoppedAt: turnAt},
+		{name: "writing its reply, 20s before the end", seen: timex.RFC3339(at.Add(20 * time.Second)), lines: responding,
+			kind: "cut", doing: "writing its reply"},
+		{name: "running Bash, 20s before the end", seen: timex.RFC3339(at.Add(20 * time.Second)), lines: bash,
+			kind: "cut", doing: "running Bash"},
+		{name: "the window to the second", seen: timex.RFC3339(at.Add(restartCutWindow)), lines: bash,
+			kind: "cut", doing: "running Bash"},
+		{name: "a second past the window", seen: timex.RFC3339(at.Add(restartCutWindow + time.Second)), lines: bash,
+			kind: "idle", doing: restartStale, stoppedAt: turnAt},
+		{name: "written after the last sample: Workbench was not running at the end", seen: timex.RFC3339(at.Add(-time.Hour)), lines: bash,
+			kind: "cut", doing: "running Bash"},
+		{name: "no seen: as its turn says", seen: "", lines: bash, kind: "cut", doing: "running Bash"},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			e := newRestartEnv(t)
+			web := filepath.Join(e.spaces, "DEMO-1", "web")
+			e.tracker.rec = restartRecord(terminal.RestartSession{ID: id, Name: "DEMO-1-1", Ticket: "DEMO-1", Role: "ticket", Seen: tc.seen})
+			e.conversation(t, id, at.Add(137*time.Hour+57*time.Minute), tc.lines(web)...)
+			r := e.build().Sessions[0]
+			got := r.Kind + "|" + r.Doing + "|" + r.StoppedAt + "|" + r.Reply + "|" + r.ReplyAt
+			if want := tc.kind + "|" + tc.doing + "|" + tc.stoppedAt + "||"; got != want {
+				t.Errorf("got  %s\nwant %s", got, want)
+			}
+		})
+	}
+}
+
+// Rows that share a key are told apart: by their own conversations' titles when each has its own,
+// else, all of them, by their tmux sessions' names. A row alone in its key has no label.
+func TestRestartViewLabels(t *testing.T) {
+	ids := []string{"3f2a9c1e-0000-4000-8000-000000000001", "3f2a9c1e-0000-4000-8000-000000000002", "3f2a9c1e-0000-4000-8000-000000000003",
+		"3f2a9c1e-0000-4000-8000-000000000004", "3f2a9c1e-0000-4000-8000-000000000005", "3f2a9c1e-0000-4000-8000-000000000006"}
+	for _, tc := range []struct {
+		name   string
+		titles []string // of the three DEMO-1 conversations; "" writes none
+		want   []string // the labels of the three DEMO-1 rows, the two review rows and DEMO-3's
+	}{
+		{name: "each its own title", titles: []string{"Fix the paging test", "Export as CSV", "Wire the retry"},
+			want: []string{"Fix the paging test", "Export as CSV", "Wire the retry", "rv-ws-1", "rv-ws-2", ""}},
+		{name: "one title missing", titles: []string{"Fix the paging test", "", "Wire the retry"},
+			want: []string{"DEMO-1-1", "DEMO-1-2", "DEMO-1-3", "rv-ws-1", "rv-ws-2", ""}},
+		{name: "two the same", titles: []string{"Fix the paging test", "Fix the paging test", "Wire the retry"},
+			want: []string{"DEMO-1-1", "DEMO-1-2", "DEMO-1-3", "rv-ws-1", "rv-ws-2", ""}},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			e := newRestartEnv(t)
+			e.tracker.rec = restartRecord(
+				terminal.RestartSession{ID: ids[0], Name: "DEMO-1-1", Ticket: "DEMO-1", Role: "ticket"},
+				terminal.RestartSession{ID: ids[1], Name: "DEMO-1-2", Ticket: "DEMO-1", Role: "ticket"},
+				terminal.RestartSession{ID: ids[2], Name: "DEMO-1-3", Ticket: "DEMO-1", Role: "ticket"},
+				terminal.RestartSession{ID: ids[3], Name: "rv-ws-1", Role: "adhoc", Workspace: "/ws/review-ws"},
+				terminal.RestartSession{ID: ids[4], Name: "rv-ws-2", Role: "adhoc", Workspace: "/ws/review-ws"},
+				terminal.RestartSession{ID: ids[5], Name: "DEMO-3-1", Ticket: "DEMO-3", Role: "ticket"},
+			)
+			e.tracker.Resumed(ids[1], "DEMO-1-4", "route")
+			web := filepath.Join(e.spaces, "DEMO-1", "web")
+			for i, title := range tc.titles {
+				lines := endedLines(e)[:3]
+				if title != "" {
+					lines = append(lines, rvTitle(title))
+				}
+				e.conversation(t, ids[i], testkit.DashNow.Add(-time.Hour), lines...)
+			}
+			for _, i := range []int{3, 4, 5} {
+				e.conversation(t, ids[i], testkit.DashNow.Add(-time.Hour), rvPrompt(web, "Review it", "2026-10-15T11:20:00Z"), rvTitle("Review the change"))
+			}
+			var got, titles []string
+			for _, r := range e.build().Sessions {
+				got, titles = append(got, r.Label), append(titles, r.Key+" "+r.Title)
+			}
+			if !slices.Equal(got, tc.want) {
+				t.Errorf("labels %q\nwant   %q\n(keys and titles %q)", got, tc.want, titles)
+			}
+		})
 	}
 }

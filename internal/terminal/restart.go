@@ -75,6 +75,10 @@ type RestartSession struct {
 	How       string `json:"how"`
 }
 
+// OwnResumed tells whether the row's own conversation was resumed, not a fresh session started in
+// its place.
+func (s RestartSession) OwnResumed() bool { return s.Resumed != "" && s.How != "replaced" }
+
 // tmuxIdentity tells one tmux server from another: its pid and when it started.
 type tmuxIdentity struct {
 	PID   int   `json:"pid"`
@@ -474,7 +478,9 @@ func (r *Restart) keepCurrent(server *tmuxIdentity, panes []restartPane, same bo
 }
 
 // settleSeen settles the record's waiting rows that run again (rule 8): their conversation live, or,
-// for a ticket's session, a fresh ticket session of the same ticket running in its place.
+// for a ticket's session, a fresh ticket session of the same ticket running in its place. A session
+// on one of the record's own conversations is that row resumed, never a fresh one: the batch job
+// resumes a ticket's rows one at a time, and its first must not settle the rest unrun.
 func (r *Restart) settleSeen(server *tmuxIdentity, panes []restartPane) {
 	if server == nil || r.st.Restart == nil {
 		return
@@ -486,21 +492,30 @@ func (r *Restart) settleSeen(server *tmuxIdentity, panes []restartPane) {
 		r.settle(func(row RestartSession) bool { return row.ID == p.ClaudeSession }, p.Session, "seen")
 	}
 	for _, p := range panes {
-		if p.Dead || p.Role != "ticket" || p.Ticket == "" {
+		if p.Dead || p.Role != "ticket" || p.Ticket == "" || r.own(p) {
 			continue
 		}
 		r.settle(func(row RestartSession) bool { return row.Role == "ticket" && row.Ticket == p.Ticket }, p.Session, "replaced")
 	}
 }
 
-// settle settles each waiting row that match takes; it tells whether any was.
+// own tells whether p runs one of the record's own conversations: a row's, or, once /clear or an
+// in-app /resume retagged it, the session a row's own conversation was resumed in.
+func (r *Restart) own(p restartPane) bool {
+	return slices.ContainsFunc(r.st.Restart.Sessions, func(row RestartSession) bool {
+		return row.ID == p.ClaudeSession || row.OwnResumed() && row.ResumedAs == p.Session
+	})
+}
+
+// settle settles each waiting row that match takes; it tells whether any was. A row a fresh session
+// replaced still waits for its own conversation, which settles it again.
 func (r *Restart) settle(match func(RestartSession) bool, name, how string) bool {
 	if r.st.Restart == nil {
 		return false
 	}
 	settled := false
 	for i, row := range r.st.Restart.Sessions {
-		if row.Resumed == "" && match(row) {
+		if (row.Resumed == "" || row.How == "replaced" && how != "replaced") && match(row) {
 			r.st.Restart.Sessions[i].Resumed, r.st.Restart.Sessions[i].ResumedAs, r.st.Restart.Sessions[i].How = r.stamp(), name, how
 			settled = true
 		}

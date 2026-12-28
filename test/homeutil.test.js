@@ -506,3 +506,16 @@ test('segments: the last one says Parked, Quiet, or both, by what it holds', () 
   assert.deepStrictEqual(u.lanes([ws('A', 'parked'), ws('B', 'staging')], { parked: true }).rest, { parked: 0, quiet: 0 }, 'shown, so none left out');
   assert.deepStrictEqual([u.restWords({ parked: 2, quiet: 0 }), u.restWords({ parked: 0, quiet: 3 }), u.restWords({ parked: 2, quiet: 3 })], ['2 parked', '3 quiet', '2 parked · 3 quiet']);
 });
+
+test('stoppedWords: a stopped agent Resume cannot continue says why, with Start session…, as the restart dialog does', () => {
+  const why = "the conversation's directory, ~/ws/PROJ-12/api, is gone, and claude --resume only continues it from there";
+  const at = (cant, primary) => item('G', { step: { ...step('Stopped', 'none', 'fail', ''), primary }, stage: stage('implement'), since: iso(3 * HOUR),
+    ticket: { status: 'implementing', resumeCant: cant, resumeWhy: cant ? why : '' } });
+  const gone = at('no-directory', 'start');
+  assert.deepStrictEqual(u.stoppedWords(gone), { verb: 'Start session…', start: true, text: "Can't resume · directory gone · during Implement", why });
+  assert.strictEqual(u.stoppedRow(gone, NOW).verb, 'Start session…');
+  assert.strictEqual(u.stoppedRow(gone, NOW).tip, `Opens G; its header's button starts a new session: ${why}`);
+  assert.strictEqual(u.stoppedWords(at('no-session', 'start')).text, "Can't resume · no conversation · during Implement");
+  assert.strictEqual(u.stoppedWords(at('', 'resume')).verb, 'Resume', 'one that can resume still says Resume');
+  assert.ok(u.nowLine(gone, NOW).startsWith(u.stoppedRow(gone, NOW).text), 'the row and the fleet say the same words');
+});

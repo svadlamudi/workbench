@@ -252,8 +252,69 @@ test('a resumed row\'s state line says where it runs now', () => {
   assert.strictEqual(u.stateLine(row('a', 'cut', { state: 'resumed', resumedAs: 'PROJ-12-2' })), 'Resumed in PROJ-12-2');
 });
 
-test('the dialog reads its layout on open and on the 900px media change only: no ResizeObserver in restart.js', () => {
+test('a row a fresh session of its ticket replaced says the ticket started fresh there, not that it resumed', () => {
+  const fresh = row('a', 'cut', { state: 'resumed', resumedAs: 'PROJ-12-3', how: 'replaced' });
+  assert.strictEqual(u.stateLine(fresh), 'Ticket started fresh in PROJ-12-3');
+  assert.strictEqual(u.untickable(fresh), 'Ticket started fresh in PROJ-12-3');
+  assert.strictEqual(u.untickable({ ...fresh, resumedAs: '' }), 'Ticket started fresh');
+  const words = [
+    // [how, the list's word, the state line]
+    ['replaced', 'Started fresh', 'Ticket started fresh in PROJ-12-3'],
+    ['seen', 'Resumed', 'Resumed in PROJ-12-3'],
+    ['route', 'Resumed', 'Resumed in PROJ-12-3'],
+    ['job', 'Resumed', 'Resumed in PROJ-12-3'],
+    ['', 'Resumed', 'Resumed in PROJ-12-3'],
+  ];
+  for (const [how, short, line] of words) {
+    const r = { ...fresh, how };
+    assert.deepStrictEqual([u.resumedWords(r, true), u.stateLine(r)], [short, line], how);
+  }
+  // beside a label (a key shared with other rows) and a turn that stopped without a reply: the words
+  // stay the fresh start's, and the label reads the same as for a resumed row
+  const both = { ...fresh, name: 'PROJ-12-1', label: 'PROJ-12-1', stoppedAt: at(400) };
+  assert.strictEqual(u.stateLine(both), 'Ticket started fresh in PROJ-12-3');
+  assert.deepStrictEqual(u.apart(both), u.apart({ ...both, how: 'route' }));
+});
+
+test('the dialog reads its layout when it opens, paints and the window resizes, and places the preview on the 900px media change: no ResizeObserver in restart.js', () => {
   const src = require('node:fs').readFileSync(require('node:path').join(__dirname, '..', 'web', 'restart.js'), 'utf8');
   assert.ok(!/ResizeObserver/.test(src), 'restart.js uses a ResizeObserver');
   assert.ok(/matchMedia\(NARROW\)/.test(src) && /const NARROW = '\(max-width: 899\.98px\)'/.test(src), 'restart.js follows the 900px media query');
+});
+
+test('w129b2: a turn that stopped without a reply long before the restart (stoppedAt) reads idle, in its own words', () => {
+  const age = t => (t === at(7200) ? '5d' : t ? '38m' : '');
+  const stale = row('a', 'idle', { doing: 'last turn stopped without a reply', lastActive: at(38), stoppedAt: at(7200) });
+  assert.strictEqual(u.stateLine(stale, age), 'Idle · its last turn stopped 5d ago without a reply');
+  assert.strictEqual(u.stateLine({ ...stale, stoppedAt: '' }, age), 'Idle for 38m');
+  assert.strictEqual(u.stateLine(stale, () => ''), 'Idle · its last turn stopped long ago without a reply');
+  assert.strictEqual(u.staleWords(stale, age), 'This turn stopped 5d ago without a reply, before the restart.');
+  assert.strictEqual(u.after(stale, true), 'It waits for your next prompt');
+  assert.deepStrictEqual(u.carry([row('c', 'cut'), stale], ticks('c', 'a')), { on: true, words: 'Tell the 1 cut off mid-turn to carry on' });
+});
+
+test('w129b/w129b2: a row whose key others share reads apart by its label; the foot names it so', () => {
+  const cases = [
+    // [row, apart, named, number]
+    [{ key: 'PROJ-25', name: 'PROJ-25-2', label: 'Document the cursor', title: 'Cursor paging' }, { n: '', title: 'Document the cursor', form: 'title' }, 'PROJ-25 “Document the cursor”', '#2'],
+    [{ key: 'PROJ-12', name: 'PROJ-12-3', label: 'PROJ-12-3', title: 'Export as CSV' }, { n: '#3', title: 'Export as CSV', form: 'name' }, 'PROJ-12 #3', '#3'],
+    [{ key: 'scratch', name: 'claude-scratch', label: 'claude-scratch', title: 'Sketch' }, { n: 'claude-scratch', title: 'Sketch', form: 'name' }, 'scratch claude-scratch', ''],
+    [{ key: 'PROJ-9', name: 'PROJ-9-1', label: '', title: 'Retry webhooks' }, { n: '', title: 'Retry webhooks', form: '' }, 'PROJ-9', '#1'],
+    [{ key: 'PROJ-9', name: 'PROJ-9-', label: 'PROJ-9-', title: 'x' }, { n: 'PROJ-9-', title: 'x', form: 'name' }, 'PROJ-9 PROJ-9-', ''],
+  ];
+  for (const [r, apart, named, number] of cases) {
+    assert.deepStrictEqual(u.apart(r), apart, JSON.stringify(r));
+    assert.strictEqual(u.named(r), named, JSON.stringify(r));
+    assert.strictEqual(u.number(r), number, JSON.stringify(r));
+  }
+  const rows = new Map([
+    ['x1', { id: 'x1', key: 'PROJ-12', name: 'PROJ-12-1', label: 'PROJ-12-1', home: true }],
+    ['x2', { id: 'x2', key: 'PROJ-12', name: 'PROJ-12-2', label: 'PROJ-12-2', home: true }],
+    ['y1', { id: 'y1', key: 'PROJ-25', name: 'PROJ-25-1', label: 'Fix the paging test', home: true }],
+  ]);
+  const p = (key, state, more = {}) => ({ key, state, ...more });
+  assert.strictEqual(u.jobNote([p('x1', 'done'), p('x2', 'running')], rows, false), 'Resuming 2 of 2 · PROJ-12 #2 is starting');
+  assert.strictEqual(u.jobNote([p('y1', 'queued')], rows, false), 'Resuming 1 of 1 · PROJ-25 “Fix the paging test” is starting');
+  assert.strictEqual(u.jobNote([p('x1', 'done'), p('x2', 'failed', { error: 'no-directory' })], rows, true), '1 resumed. PROJ-12 #2 did not: its directory is gone. It stays stopped in Home.');
+  assert.strictEqual(u.jobNote([p('x1', 'done'), p('y1', 'failed', { error: 'no-conversation' })], rows, true), '1 resumed. PROJ-25 “Fix the paging test” did not: it has no conversation to resume. It stays stopped in Home.');
 });

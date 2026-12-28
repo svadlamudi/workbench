@@ -794,12 +794,17 @@
 
   // A strip or pane-head button has one tooltip source, data-tip, shown by the popover: its native
   // title is moved there, and a script's later `b.title = …` writes data-tip, so no browser tooltip
-  // doubles the popover.
+  // doubles the popover. A button off with its reason (data-why, app.js stripTool) keeps that reason
+  // under the title a tool writes again: the tool knows its title, not why the strip has it off.
   const TIP_SEL = '#rstrip .vs-btn, #toolstrip .vs-btn, .pane-head .pane-act, #sbHelp, #sbSearch';
   const TIP_PROP = {
     configurable: true,
     get() { return this.dataset.tip || ''; },
-    set(v) { if (v) this.dataset.tip = wbutil.keyTip(String(v)); else delete this.dataset.tip; named(this); },
+    set(v) {
+      const why = this.dataset.why || '', tip = v ? wbutil.keyTip(String(v)) : '';
+      if (tip) this.dataset.tip = why && !tip.endsWith(`\n${why}`) ? `${tip}\n${why}` : tip; else delete this.dataset.tip;
+      named(this);
+    },
   };
   function tipOnly(b) {
     const native = b.getAttribute('title');

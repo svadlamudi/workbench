@@ -503,6 +503,8 @@ const homeutil = (() => {
     const it = item || {}, step = obj(it.step), primary = str(step.primary && step.primary.id ? step.primary.id : step.primary);
     const stage = list(it.stage && it.stage.steps).find(s => s.cur), at = stage ? str(stage.label) : '';
     const start = primary === 'start' || (primary !== 'resume' && /\bstart\b/i.test(str(step.next)));
+    const cant = ST.cantResume(it);
+    if (start && cant) return { verb: START, start: true, text: `Can't resume · ${cant.line}${at ? ' · during ' + at : ''}`, why: cant.why };
     if (start) return { verb: START, start: true, text: `No agent session${at ? ' at ' + at : ''}` };
     if (str(step.word) === 'Sign in') return { verb: RESUME, start: false, text: `Signed out${at ? ' · during ' + at : ''}: sign in again, then resume` };
     return { verb: RESUME, start: false, text: `Agent stopped${at ? ' · during ' + at : ''}` };
@@ -512,7 +514,7 @@ const homeutil = (() => {
   function stoppedRow(item, now) {
     const it = item || {}, name = str(it.key) || str(it.name), w = stoppedWords(it);
     return { id: 'stopped:' + str(it.path), kind: 'stopped', verb: w.verb, tier: -1, holds: 0, since: str(it.since), name, path: str(it.path),
-      text: w.text, sub: oneLine(it.title), tip: `Opens ${name}; its header's button ${w.start ? 'starts a new session' : 'resumes it'}`, pips: [], wait: waitBar(it.since, now) };
+      text: w.text, sub: oneLine(it.title), tip: `Opens ${name}; its header's button ${w.start ? 'starts a new session' : 'resumes it'}${w.why ? `: ${w.why}` : ''}`, pips: [], wait: waitBar(it.since, now) };
   }
 
   // detailOf is what an open row prints, each fact once: {lead, body, sub, ctx}. lead is the row's

@@ -662,6 +662,9 @@ const artifactsutil = (() => {
   // toolOf says whether the strip offers the tool for a ticket's last listing (on: it has a capture, a
   // QA report or a hand-off) and titles its button: "QA (Alt+4)" over "9 captures, QA 2", with the
   // open comments on its captures, QA reports and hand-off (comments): "… QA 2 · 3 comments".
+  // unreadTitle is the strip button's title while a ticket's captures are not listed yet: their first
+  // read on its way, or failed. Not "no captures": the tab is offered then and says which (w129c2).
+  const unreadTitle = failed => `QA: ${failed ? 'not listed' : 'reading…'} (${SHORTCUT})`;
   function toolOf(listing, comments = 0) {
     if (!listing) return { on: false, n: 0, title: `QA (${SHORTCUT})` };
     const n = list(listing.artifacts).length, reports = list(listing.reports).map(r => +r.round || 0);
@@ -1056,7 +1059,7 @@ const artifactsutil = (() => {
     acceptanceStateOf, acceptanceOf, runOf, qaStageOf, staleOf, rerunText, signInRows, PAIRS, clock, evidencePick, videoMarks, reportTitle,
     SHORTCUT, KINDS, OTHER, SINCE, INITIAL, GONE, POINT_DRAG, THUMB_EDGES, DEFAULT_FILTERS, prefixesOf, parseName, typeLabel, stamp, refsIn, notesOf, tablesOf,
     criteriaColumns, verdictOf, criterionOf, criteriaOf, summaryOf, parseQAReport, sectionsOf, citesOf, sectionOrder, roundsOf, runCounts, cleanFilters, filtered,
-    galleryOf, regionOf, movedRegion, pinsOf, plainDiagram, videoLength, toolOf, savedIn, sharedFolders, shortPath, goneFrom, SKIPPED_WHY, skippedTip,
+    galleryOf, regionOf, movedRegion, pinsOf, plainDiagram, videoLength, toolOf, unreadTitle, savedIn, sharedFolders, shortPath, goneFrom, SKIPPED_WHY, skippedTip,
     gifDelays, frameAt, frameStart, thumbEdge, paneKey, lbKey, summaryLine, runStateOf, DROPPED, uncitedOf, idWidth, inlineCode };
 })();
 

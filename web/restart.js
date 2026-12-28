@@ -52,12 +52,22 @@
 
   // ---------------------------------------------------------------- the markup
 
+  // ws is a row's key and title as they read apart from the rows of the same key (restartutil.apart):
+  // a name's number after the key; a title in the row's title's place, with the row's number beside
+  // the key held back (hidden) until the titles of its key, cut, would read alike (apartCuts); the
+  // preview's head (alike false) has room for its title and no number held back
+  const wsHTML = (x, tclass, alike = true) => {
+    const a = U.apart(x), n = a.n || (a.form === 'title' && alike ? U.number(x) : '');
+    const no = !n ? '' : a.n ? `<span class="rs-no">${esc(n)}</span>` : `<span class="rs-no" data-alike hidden>${esc(n)}</span>`;
+    return `<span class="rs-key${tclass}">${esc(x.key)}</span>${no}<span class="rs-ttl wclip">${esc(a.title)}</span>`;
+  };
+
   function rowInner(x) {
     const cant = U.kindOf(x) === 'cant';
     const mark = cant ? `<span class="rs-why" aria-hidden="true">${icon('alert', 13)}</span>` : `<i class="st" data-st="${U.KINDS[U.kindOf(x)].st}" aria-hidden="true"></i>`;
     const end = cant ? `<span class="rs-stage rs-short">${esc(U.why(x).short)}</span>` : `<span class="rs-stage">${esc(stageLabel(x))}</span><span class="rs-ago"></span>`;
     return `<input type="checkbox" tabindex="-1" aria-hidden="true" data-tick>${mark}`
-      + `<span class="rs-ws"><span class="rs-key wclip">${esc(x.key)}</span><span class="rs-ttl wclip">${esc(x.title)}</span></span>${end}`;
+      + `<span class="rs-ws">${wsHTML(x, ' wclip')}</span>${end}`;
   }
   const rowHTML = x => `<div class="rs-li${U.kindOf(x) === 'cant' ? ' cant' : ''}" role="option" id="${esc(rowId(x.id))}" data-id="${esc(x.id)}" aria-checked="false" aria-selected="false">${rowInner(x)}</div>`;
   function groupHTML(g, rows) {
@@ -80,7 +90,7 @@
   // previewHTML is the selected row's preview; a row the job failed leads with the part's words
   function previewHTML(x, carryOn, part) {
     const k = U.kindOf(x);
-    const top = `<h3><span class="rs-key">${esc(x.key)}</span><span class="rs-ttl wclip">${esc(x.title)}</span></h3>${ladderHTML(x)}`
+    const top = `<h3>${wsHTML(x, '', false)}</h3>${ladderHTML(x)}`
       + (part && part.state === 'failed' ? `<div class="rs-p-fail" role="status"><span class="rs-x" aria-hidden="true">✕</span><span>${esc(part.text || 'It did not resume')}</span></div>` : '');
     const dir = `<span>Directory</span><code class="wclip wclip-path" title="${esc(x.dir)}">${esc(x.dirShown || x.dir)}</code>`;
     if (k === 'cant') {
@@ -91,7 +101,9 @@
         + `<div class="rs-meta">${dir}<span>Session</span><code title="${esc(x.id)}">${esc(U.shortId(x.id))}</code></div>`;
     }
     const you = x.prompt ? sayHTML('You', x.promptAt ? `${ageOf(x.promptAt)} ago` : '', x.prompt) : '';
-    const agent = k === 'cut' ? sayHTML('Agent', 'no reply written', U.cutWords(x), true) : x.reply ? sayHTML('Agent', x.replyAt ? `${ageOf(x.replyAt)} ago` : '', x.reply) : '';
+    const agent = k === 'cut' ? sayHTML('Agent', 'no reply written', U.cutWords(x), true)
+      : x.stoppedAt ? sayHTML('Agent', 'no reply written', U.staleWords(x, ageOf), true)
+      : x.reply ? sayHTML('Agent', x.replyAt ? `${ageOf(x.replyAt)} ago` : '', x.reply) : '';
     return `${top}<div class="rs-p-state"><i class="st" data-st="${U.KINDS[k].st}" aria-hidden="true"></i><span>${esc(U.stateLine(x, ageOf))}</span></div>${you}${agent}`
       + `<div class="rs-meta"><span>After Resume</span><span>${esc(U.after(x, carryOn))}</span>${dir}`
       + `<span>Runs</span><code class="wclip wclip-id" title="${esc(x.resume)}">claude --resume ${esc(U.shortId(x.id))}</code></div>`;
@@ -145,7 +157,7 @@
     if (x) x.title = 'Not now (Esc)';
     if (window.wordclip) wordclip.watch(m);
     d.mq = window.matchMedia(NARROW);
-    d.onMedia = () => { place(d); stick(d); };
+    d.onMedia = () => { place(d); stick(d); apartCuts(d); };
     d.mq.addEventListener('change', d.onMedia);
     d.onActivity = ev => { if (d.job && (!ev.detail || !ev.detail.changed || ev.detail.changed.includes(d.job))) paint(d); };
     document.addEventListener('cb:activity', d.onActivity);
@@ -153,20 +165,45 @@
     paint(d);
     place(d);
     d.list.focus({ preventScroll: true });
-    requestAnimationFrame(() => stick(d));
+    requestAnimationFrame(() => { stick(d); apartCuts(d); });
+    d.onResize = () => { stick(d); apartCuts(d); };
+    window.addEventListener('resize', d.onResize);
     d.ages = setInterval(() => { if (!d.closed) paint(d); }, AGES_EVERY);
     return d;
   }
 
-  // stick reads, once the dialog is drawn and again when the window crosses 900, where the sticky bar
-  // and preview sit under the header
+  // stick reads, once the dialog is drawn, at each paint (its counts and foot change) and as the window
+  // resizes (the bar and foot wrap), where the sticky bar and preview sit under the header, and how
+  // much of the body the header and bar cover at its top and the foot at its bottom: what a scroll into
+  // view the browser makes itself (Tab, find in page) keeps clear of
   function stick(d) {
     if (d.closed) return;
-    const hd = $('.wm-hd', d.m), bar = $('.rs-bar', d.m), gap = parseFloat(getComputedStyle($('.form', d.m)).rowGap) || 0;
+    const hd = $('.wm-hd', d.m), bar = $('.rs-bar', d.m), ft = $('.wm-ft', d.m), gap = parseFloat(getComputedStyle($('.form', d.m)).rowGap) || 0;
     d.m.style.setProperty('--rs-hd-h', `${hd.offsetHeight}px`);
+    d.m.style.setProperty('--rs-top-h', `${hd.offsetHeight + bar.offsetHeight}px`);
+    d.m.style.setProperty('--rs-ft-h', `${ft ? ft.offsetHeight : 0}px`);
     d.m.style.setProperty('--rs-prev-top', `${hd.offsetHeight + bar.offsetHeight + gap}px`);
   }
 
+  // apartCuts shows a row's number beside its key where the titles of its key, each cut where a word
+  // ends to the room it has (wordclip.shown), would read alike: "PROJ-40 #2 Fix the paging test
+  // for…"; at each open, paint, resize and crossing of 900. A number shown takes its room from the
+  // title, so it stays until the titles would read apart beside it.
+  function apartCuts(d) {
+    if (d.closed || !window.wordclip) return;
+    const byKey = new Map();
+    for (const no of d.list.querySelectorAll('.rs-li .rs-no[data-alike]')) {
+      const li = no.closest('.rs-li'), x = d.rows.get(li.dataset.id);
+      if (!x) continue;
+      if (!byKey.has(x.key)) byKey.set(x.key, []);
+      byKey.get(x.key).push({ no, ttl: $('.rs-ttl', li) });
+    }
+    for (const rows of byKey.values()) {
+      const shown = rows.map(r => wordclip.shown(r.ttl));
+      const alike = rows.length > 1 && shown.some((w, i) => shown.indexOf(w) !== i);
+      for (const r of rows) if (r.no.hidden === alike) r.no.hidden = !alike;
+    }
+  }
   // place puts the one preview where it belongs: under the selected row in a narrow window, beside
   // the list in a wide one. It is moved, never drawn twice.
   function place(d) {
@@ -210,7 +247,7 @@
       }
       const ago = $('.rs-ago', el), part = v && v.byId.get(x.id);
       if (ago) {
-        const words = part ? U.partWords(part) : x.state === 'resumed' ? 'Resumed' : ageOf(x.lastActive);
+        const words = part ? U.partWords(part) : x.state === 'resumed' ? U.resumedWords(x, true) : ageOf(x.stoppedAt || x.lastActive);
         const html = part && part.state === 'running' && !v.ended ? `<span class="ld-spin" aria-hidden="true"></span>${esc(words)}` : esc(words);
         if (ago.dataset.html !== html) { ago.dataset.html = html; ago.innerHTML = html; }
         ago.dataset.part = part ? part.state : '';
@@ -239,6 +276,8 @@
     const sel = d.rows.get(d.sel), html = sel ? previewHTML(sel, carry.on && d.carry, v && v.byId.get(sel.id)) : '';
     if (d.prev.dataset.html !== html) { d.prev.dataset.html = html; d.prev.innerHTML = html; }
     d.handle.refresh();
+    stick(d);
+    apartCuts(d);
   }
 
   // buttons are the foot's two as the dialog stands: Not now · Resume N; while the job runs Hide ·
@@ -348,6 +387,7 @@
     d.closed = true;
     clearInterval(d.ages);
     d.mq.removeEventListener('change', d.onMedia);
+    window.removeEventListener('resize', d.onResize);
     document.removeEventListener('cb:activity', d.onActivity);
     // the modal's own remove (its motion) first; release then hands remove back to the element
     d.m.remove();

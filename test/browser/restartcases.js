@@ -30,12 +30,13 @@
 //     before its answer lands
 //   other (1440 x 900): a session of no ticket: the note never says all 5 are in Home
 //   none (1440 x 900): no dialog, no "Resume stopped…", no ⌘K entry
+//   shared (1440 x 900): rows that share a key read apart, in the list and the preview's head
 // It writes {cases, error} into #out.
 (() => {
   const OUT = { cases: [] };
   const RUNS = [['typical', 1440, 900], ['typical', 1280, 800], ['long', 1440, 900], ['long', 1280, 800], ['cant', 1440, 900], ['cant', 1280, 800],
     ['typical', 1440, 900, 'keys'], ['typical', 1440, 900, 'job'], ['typical', 1280, 800, 'job'], ['typical', 1280, 800, 'jobok'], ['typical', 1440, 900, 'live'],
-    ['other', 1440, 900], ['none', 1440, 900]];
+    ['other', 1440, 900], ['none', 1440, 900], ['shared', 1440, 900]];
   const ARGS = new URLSearchParams(location.search), MODE = ARGS.get('mode') || '', TAB = ARGS.get('tab') || '';
   const outer = window.parent === window && !location.hash;
   const check = (label, got, want) => OUT.cases.push({ label, ok: JSON.stringify(got) === JSON.stringify(want), got, want });
@@ -430,6 +431,12 @@
     $1('.rs-ttl', row12).click();
     await until(() => shownKey() === 'PROJ-12', 3000, 'PROJ-12 previewed');
     check(`${AT}: While open: the resumed row's state line says where it runs`, text($1('.rs-p-state', prev())), 'Resumed in PROJ-12-2');
+    Object.assign(RS.row('PROJ-12'), { resumedAs: 'PROJ-12-3', how: 'replaced' });
+    await payload();
+    check(`${AT}: While open: a row a fresh session of its ticket replaced says the ticket started fresh, not that it resumed`,
+      [row12.title, text($1('.rs-ago', row12)), text($1('.rs-p-state', prev()))], ['Ticket started fresh in PROJ-12-3', 'Started fresh', 'Ticket started fresh in PROJ-12-3']);
+    Object.assign(RS.row('PROJ-12'), { resumedAs: 'PROJ-12-2', how: '' });
+    await payload();
     Object.assign(RS.row('PROJ-18'), { kind: 'cant', cant: 'no-directory', cantWhy: 'the conversation\'s directory, /home/me/ws/PROJ-18/gateway, is gone, and claude --resume only continues it from there' });
     await payload();
     const r18 = rowOf('PROJ-18');
@@ -502,6 +509,27 @@
   }
 
   // none: no restart, nothing offered
+  // w129b: rows that share a key read apart by the server's label (w129a): PROJ-25's three by their
+  // conversations' titles in the title's place, review-proj-30's two by their tmux names' number after
+  // the key, the review's title after it; a row alone in its key as ever. The preview heads the same.
+  async function shared() {
+    const m = await opened();
+    if (!m) return;
+    const shown = el => (el && el.getClientRects().length ? WORDCUT.shown(el) || text(el) : '');
+    const rowsOf = k => $all('.rs-li', m).filter(el => text($1('.rs-key', el)) === k);
+    const whole = k => rowsOf(k).map(el => [...$1('.rs-ws', el).children].filter(c => c.getClientRects().length).map(text).join(' '));
+    const reads = k => rowsOf(k).map(el => [$1('.rs-key', el), $1('.rs-no', el), $1('.rs-ttl', el)].map(shown).filter(Boolean).join(' '));
+    check(`${AT}: rows that share a key: PROJ-25's three by their conversations' titles, review-proj-30's two by their number after the key; PROJ-12, alone in its key, as ever`,
+      [whole('PROJ-25'), whole('review-proj-30'), reads('PROJ-12')],
+      [['PROJ-25 Fix the failing last-page paging test', 'PROJ-25 Document the cursor in the API guide', 'PROJ-25 Answer the review round on the totals'],
+        ['review-proj-30 #1 Review the cache warmup change', 'review-proj-30 #2 Review the cache warmup change'], ['PROJ-12 Export invoices as CSV']]);
+    const pick = (k, i) => { $1('.rs-ttl', rowsOf(k)[i]).click(); return words($1('h3', prev())); };
+    check(`${AT}: the preview heads a row of a shared key with the words that tell it apart`,
+      [pick('PROJ-25', 1), pick('review-proj-30', 1), pick('PROJ-40', 2), pick('PROJ-12', 0)],
+      ['PROJ-25 Document the cursor in the API guide', 'review-proj-30 #2 Review the cache warmup change', 'PROJ-40 Fix the paging test for the export of credit notes', 'PROJ-12 Export invoices as CSV']);
+    await RSAPART(AT, m, { check, until });
+  }
+
   async function none() {
     await payload();
     await sleep(300);
@@ -511,7 +539,7 @@
 
   async function inner() {
     await until(() => window.READY && CB.dash && CB.modal && CB.restart, 30000, 'the app is ready');
-    await part(MODE ? { keys: keyboard, job, jobok, live }[MODE] : { typical, long, cant, other, none }[WORLD]);
+    await part(MODE ? { keys: keyboard, job, jobok, live }[MODE] : { typical, long, cant, other, none, shared }[WORLD]);
     OUT.error = (window.ERRORS || []).join('\n') || null;
   }
 

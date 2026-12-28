@@ -674,3 +674,13 @@ test('helpersOf lists what the sessions\' ended turns left running; the chip of 
   assert.strictEqual(u.reviewNote(it({ ticket: ticket('awaiting-review', { review: { round: 3, submitted: 'x', queued: [2] } }), sessions: [{ agent: 'claude', state: 'idle', detail: 'background: 1 teammate', helpers: team.slice(0, 1) }] })), 'round 2 queued · goes once 1 helper finishes');
   assert.strictEqual(u.reviewNote(it({ sessions: [] })), 'round 2 queued');
 });
+
+test('a stopped ticket whose Resume the server refuses: Start, with why in Next', () => {
+  const stopped = cant => item('implementing', 'implement', { state: 'fail', crew: { pending: 'exited' }, ticket: { sessions: [{ agent: 'claude' }], resumeCant: cant } });
+  const s = stepOf(stopped('no-directory'), 'start');
+  assert.deepStrictEqual([...brief(s), s.next], ['Stopped', 'none', 'fail', 'start', "Can't resume, directory gone: start a new session"]);
+  assert.strictEqual(stepOf(stopped('no-session'), 'start').next, "Can't resume, no conversation: start a new session");
+  assert.deepStrictEqual(u.cantResume(stopped('no-directory')), { line: 'directory gone', why: '' });
+  assert.strictEqual(u.cantResume(stopped('')), null);
+  assert.strictEqual(stepOf(stopped(''), 'resume').next, 'Resume the agent');
+});

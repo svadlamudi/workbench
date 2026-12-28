@@ -153,6 +153,28 @@ test('tip: the chip\'s own words in full and nothing else; each control tells wh
   assert.strictEqual(u.chipOf(it, { now: NOW, ...ctx, activity: { exitCode: 1, exitReason: 'out of memory' } }).tip, 'Agent stopped: during Implement · exit 1 (out of memory)');
 });
 
+test('a stopped agent Resume cannot continue: the chip says why, as Home\'s row does, its reason in the tip', () => {
+  const [it, ctx] = STATES.stop;
+  const H = require('../web/homeutil.js');
+  const cases = [
+    // [resumeCant, resumeWhy, the chip's word and detail, its tip]
+    ['no-directory', "the conversation's directory, /ws/PROJ-412/api, is gone", ["Can't resume", 'directory gone · during Implement'],
+      "Can't resume: directory gone · during Implement (the conversation's directory, /ws/PROJ-412/api, is gone)"],
+    ['no-session', 'claude never wrote that conversation', ["Can't resume", 'no conversation · during Implement'],
+      "Can't resume: no conversation · during Implement (claude never wrote that conversation)"],
+    ['', '', ['Agent stopped', 'during Implement · exit 1'], 'Agent stopped: during Implement · exit 1'],
+  ];
+  for (const [cant, why, words, tip] of cases) {
+    const t = { ...it, ticket: { key: 'PROJ-412', resumeCant: cant, resumeWhy: why } };
+    const c = u.chipOf(t, { now: NOW, ...ctx, primary: cant ? primary('start', 'Start session…') : ctx.primary });
+    assert.deepStrictEqual([c.state, c.tone, c.word, c.detail, c.tip, c.action && c.action.label], ['stop', 'fail', ...words, tip, cant ? 'Start session…' : 'Resume'], cant || 'none');
+    if (!cant) continue;
+    const home = H.stoppedWords({ ...t, step: { ...t.step, primary: 'start' } });
+    assert.strictEqual(`${c.word} · ${c.detail}`, home.text, 'the same words as Home\'s row');
+    assert.strictEqual(c.why, home.why, 'the same reason as Home\'s tip');
+  }
+});
+
 test('several asks: the word names the kind and counts nothing, the stepper counts the asks', () => {
   const two = [ask('decision', 'Answer session 1\'s gate questions'), ask('decision', 'Answer session 2\'s gate questions')];
   const it = item(0, step('Decide', 'you', 'you', 'Decide'), { asks: two });

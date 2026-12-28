@@ -184,6 +184,9 @@ const chiputil = (() => {
       // is only ever an ask of yours
       const seg = segment(c.primary), action = seg && { ...seg, kind: 'quiet' };
       const exit = a.exitCode == null || a.exitCode === '' ? '' : `exit ${a.exitCode}`;
+      // one the server says Resume cannot continue reads as Home's row does, its reason the tip's
+      const cant = S.cantResume(it);
+      if (cant) return out('stop', 'fail', { icon: 'x', word: "Can't resume", detail: [cant.line, at ? `during ${at}` : ''].filter(Boolean).join(' · '), action, target: run(action), why: cant.why });
       const word = step.word === 'Sign in' ? 'Signed out' : 'Agent stopped';
       return out('stop', 'fail', { icon: 'x', word, detail: [at ? `during ${at}` : '', exit].filter(Boolean).join(' · '), action, target: run(action),
         why: str(a.exitReason) && a.exitReason !== `status ${a.exitCode}` ? str(a.exitReason) : '' });

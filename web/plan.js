@@ -66,6 +66,11 @@
   }
   const entry = key => { if (!tickets.has(key)) tickets.set(key, { plans: null, at: 0, err: '', ask: null }); return tickets.get(key); };
   const plansHere = () => { const h = here(); return h.key && tickets.has(h.key) ? tickets.get(h.key).plans : null; };
+  // unread says the ticket's plans are not listed yet: the first read on its way, or failed. Not
+  // "no plan": the tab stays offered (it says it looks for them, or why it could not, with Try
+  // again), where reading it as none drew the button off until the list came (w129c2).
+  const unread = h => !!h.key && !(tickets.has(h.key) && tickets.get(h.key).plans);
+  const offeredNow = () => { const h = here(); return unread(h) || U.offered(plansHere(), open); };
   const shownPlan = h => U.pick(h.key && tickets.has(h.key) ? tickets.get(h.key).plans : null, picks.get(h.path) || pins.get(h.path) || '');
   // holds reports whether the tab holds plan p of the workspace h rendered, in some version
   const holds = (h, p) => !!rendered && !!p && rendered.path === h.path && rendered.key === h.key && rendered.name === p.name;
@@ -170,7 +175,8 @@
 
   // stripTitle titles the strip's button with the plan shown and the open comments on the plans.
   function stripTitle() {
-    const h = here(), plans = plansHere(), title = U.title(plans, picks.get(h.path) || pins.get(h.path) || '', planComments(h.key)), sig = [h.path, title, U.offered(plans, open)].join('\n');
+    const h = here(), plans = plansHere(), failed = unread(h) && !!entry(h.key).err;
+    const title = unread(h) ? U.unreadTitle(failed) : U.title(plans, picks.get(h.path) || pins.get(h.path) || '', planComments(h.key)), sig = [h.path, title, offeredNow()].join('\n');
     if (sig === stripSig) return;
     stripSig = sig;
     strip.title = title;
@@ -827,7 +833,7 @@
       gen++;
       clearTimeout(timer);
     },
-    offered: () => U.offered(plansHere(), open),
+    offered: offeredNow,
   };
 
   // asksRead says the asks were read once (asks.js tells 'asks'): until then a plan not drawn has no

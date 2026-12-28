@@ -36,3 +36,21 @@ func (r *Restart) LiveNames() []string {
 	}
 	return names
 }
+
+// RestartSampled makes a tracker that holds rec as the restart on record, in memory, and whose
+// samples read rec's boot and one tmux server running live() at that moment: for each row given, a
+// Claude session in its active pane on the row's conversation, with its name, ticket and role. It
+// samples only when the test calls Sample.
+func RestartSampled(rec RestartRecord, live func() []RestartSession) *Restart {
+	server := &tmuxIdentity{PID: 412, Start: rec.Boot + 40}
+	return &Restart{Now: time.Now, loaded: true, st: restartState{Version: 1, Boot: rec.Boot, Tmux: server, Restart: &rec},
+		Boot: func() (int64, error) { return rec.Boot, nil },
+		Probe: func(context.Context) (restartProbe, error) {
+			var panes []restartPane
+			for _, s := range live() {
+				panes = append(panes, restartPane{Session: s.Name, Kind: "claude", Role: s.Role, Ticket: s.Ticket, Workspace: s.Workspace,
+					Cwd: s.Cwd, ClaudeSession: s.ID, WindowActive: true, PaneActive: true})
+			}
+			return restartProbe{Server: server, Panes: panes}, nil
+		}}
+}

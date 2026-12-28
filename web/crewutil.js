@@ -92,12 +92,15 @@ const crewutil = (() => {
   // primaryFor picks the header's primary from the ones CREW registers, '' for none: start a
   // workspace never started, sign in and resume after a sign-in exit, resume (or start again) after
   // any other stop, and continue after a pause once the turn ended.
+  // A stopped agent the server says Resume cannot continue (S.cantResume: no conversation kept, or
+  // its directory gone) starts again instead, as the restart dialog's Start session… does.
   function primaryFor(item, data) {
     const it = item || {}, d = data || {}, a = d.activity || {};
     if (!it.key || it.kind === 'review' || it.kind === 'review-request') return '';
-    if (pendingStart(d)) return d.pending === 'exited' || (RAN.has(statusOf(it)) && !neverRan(it)) ? 'resume' : 'start';
-    if (a.dead) return isSignIn(a.exitReason) ? 'signin-resume' : 'resume';
-    if (isGone(it, d)) return 'resume';
+    const resume = S.cantResume(it) ? 'start' : 'resume';
+    if (pendingStart(d)) return d.pending === 'exited' || (RAN.has(statusOf(it)) && !neverRan(it)) ? resume : 'start';
+    if (a.dead) return S.cantResume(it) ? 'start' : isSignIn(a.exitReason) ? 'signin-resume' : 'resume';
+    if (isGone(it, d)) return resume;
     if (neverRan(it) && !!d.loaded && !d.session && RAN.has(statusOf(it))) return 'start';
     if (d.paused && it.state !== 'work') return 'stop-pending';
     return '';

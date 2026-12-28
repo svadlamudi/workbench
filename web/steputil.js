@@ -288,6 +288,11 @@ const steputil = (() => {
   const noSessions = item => { const t = item && item.ticket; return !!t && Array.isArray(t.sessions) && !t.sessions.some(s => s && s.agent !== 'shell'); };
   const neverRan = item => noSessions(item) && !roundsOf(item.ticket).sent;
   const lostSession = item => noSessions(item) && !!roundsOf(item.ticket).sent;
+  // cantResume is why a stopped ticket's Resume would be refused, as the server reads it before it is
+  // pressed (the ticket's resumeCant, resumeWhy): {line, why}, line the restart dialog's words for it;
+  // null while it can resume.
+  const CANT_LINE = { 'no-session': 'no conversation', 'no-directory': 'directory gone' };
+  const cantResume = item => { const t = (item && item.ticket) || {}, line = CANT_LINE[str(t.resumeCant)]; return line ? { line, why: str(t.resumeWhy) } : null; };
   // sessionGone tells the workspace's agent session is not running: never started, exited or dead.
   // The header's step, the send primary and the Agent head all read it (Z7-03: one state source).
   const sessionGone = item => { const c = (item && item.crew) || {}; return c.pending === 'exited' || c.pending === 'none' || !!c.gone || !!c.dead || (lostSession(item) && !c.session); };
@@ -318,7 +323,8 @@ const steputil = (() => {
       if (crew.signIn) return make('Sign in', 'none', 'fail', 'Sign in again, then resume', pick(['signin-resume', 'resume']));
       // drafts waiting: the send resumes or starts the session with the round, one action (Z7-03)
       if (cand('send-round')) return make('Stopped', 'none', 'fail', `${cand('send-round').label}: the agent starts on it`, 'send-round');
-      return make('Stopped', 'none', 'fail', 'Resume the agent', pick(['resume', 'start']));
+      const again = pick(['resume', 'start']), cant = cantResume(it);
+      return make('Stopped', 'none', 'fail', again === 'start' && cant ? `Can't resume, ${cant.line}: start a new session` : 'Resume the agent', again);
     }
     const paused = !!crew.paused && !working(it);
     if (paused && asks.every(a => SESSION_ASKS.has(a.kind))) return make('Paused', 'none', 'idle', 'Paused by you: Continue goes on from the step it paused at', pick(['stop-pending']));
@@ -632,7 +638,7 @@ const steputil = (() => {
     return a.act && a.act.id && a.act.id !== 'open' && typeof a.act.run === 'function' ? 'act' : 'workspace';
   }
 
-  return { isShipped, endedTurn, lastQuestion, blocksOf, questionOf, askTier, askRests, askOrder, STATE_TABLE, bucketWord, restOf, REST_WORDS, restName, isParked, isQuiet, NO_AGENT, neverRan, sessionGone, REVIEW_HANDOFF, ASK_LABELS, askLabel, askSpot, atTerminal, askWords, askAsked, derivedTitle, WORDS, ACTORS, TONES, STEP_ASK, ANSWER_ASK, ASK_WORD, stepOf, roundsOf, stageCur, reviewNote, roundNow, allowed, agentWorkingOf, helpersOf, blockersOf, agentIdleOf, AGENT_SELF, stateOfStep, nextOfStep, yielded, stepAsk, isStepAsk, fallback, stageWord, BUCKETS, bucketOf, placeOf, needsYou, buckets, bucketLine, dedupeAsks, needing, sentence, knows };
+  return { isShipped, endedTurn, lastQuestion, blocksOf, questionOf, askTier, askRests, askOrder, STATE_TABLE, bucketWord, restOf, REST_WORDS, restName, isParked, isQuiet, NO_AGENT, neverRan, sessionGone, REVIEW_HANDOFF, ASK_LABELS, askLabel, askSpot, atTerminal, askWords, askAsked, derivedTitle, WORDS, ACTORS, TONES, STEP_ASK, ANSWER_ASK, ASK_WORD, stepOf, roundsOf, stageCur, reviewNote, roundNow, allowed, agentWorkingOf, helpersOf, blockersOf, agentIdleOf, AGENT_SELF, cantResume, stateOfStep, nextOfStep, yielded, stepAsk, isStepAsk, fallback, stageWord, BUCKETS, bucketOf, placeOf, needsYou, buckets, bucketLine, dedupeAsks, needing, sentence, knows };
 })();
 
 if (typeof module !== 'undefined') module.exports = steputil;

@@ -19,6 +19,8 @@
 //   oneLeft  typical with four resumed already
 //   other    typical's first four and a session of no ticket (home false), which Home has no row for
 //   none     no restart
+//   shared   PROJ-12 and the rows of SHARED (three of one ticket, two of one review space, each
+//            labelled), ALIKE (three whose titles read alike cut) and STALE (a turn stopped 5 days before)
 // A frame of restarttabs.html shares the world with its sibling: the top page's RSHARED holds RS and
 // the activity store's stand-in, the first frame's, so both frames are tabs of one Workbench.
 // Times are stamps (the payload's way), relative to when the page loaded: the Mac restarted 38
@@ -38,11 +40,11 @@
   function row(s, n) {
     const id = uuid(s.id, n), dir = s.other ? `/home/me/scratch/${s.repo}` : `${SPACES}/${s.key}/${s.repo}`, cut = s.kind === 'cut';
     return {
-      id, name: s.other ? 'claude-scratch' : `${s.key}-1`, ticket: s.other ? '' : s.key, key: s.key, title: s.title, role: s.other ? '' : 'ticket',
+      id, name: s.name || (s.other ? 'claude-scratch' : `${s.key}-1`), label: s.label || '', ticket: s.other ? '' : s.key, key: s.key, title: s.title, role: s.other ? '' : 'ticket',
       workspace: s.other ? '/home/me/scratch' : `${SPACES}/${s.key}`, home: !s.other,
       state: 'stopped', resumedAs: '', kind: s.kind, doing: s.doing || '', lastActive: at(s.ago),
       prompt: s.you || '', promptAt: s.you ? at(s.youAgo) : '', reply: cut ? '' : s.agent || '', replyAt: cut || !s.agent ? '' : at(s.ago),
-      cutAt: at(s.ago), dir, dirShown: s.other ? `~/scratch/${s.repo}` : `~/ws/${s.key}/${s.repo}`, resume: `claude --resume ${id}`,
+      cutAt: at(s.ago), stoppedAt: s.stoppedAt ? at(s.stoppedAt) : '', dir, dirShown: s.other ? `~/scratch/${s.repo}` : `~/ws/${s.key}/${s.repo}`, resume: `claude --resume ${id}`,
       cant: s.cant || '', cantWhy: s.cant === 'no-directory' ? `the conversation's directory, ${dir}, is gone, and claude --resume only continues it from there`
         : s.cant ? 'claude never wrote that conversation: it exited before the first prompt' : '',
       canStart: !!s.start,
@@ -72,9 +74,26 @@
   ];
   // OTHER is a session of no ticket: a claude run in a scratch directory, its key the directory's name
   const OTHER = S('scratch', 'Sketch a faster CSV parser', 0, 'idle', 'turn ended', 200, 'Try a streaming parser and time it on the big fixture', 190, 'The streaming one is 4x faster on the big fixture; the numbers are in bench.txt', 'csv', '5a5a0c0d', { other: true });
+  // SHARED are rows that share a key, each with the label the server tells it apart by (w129a): three
+  // sessions of one ticket by their conversations' titles, two of a review space by their tmux names
+  const PAGING = 'Cursor paging for the exports API';
+  const SHARED = [
+    S('PROJ-25', PAGING, 2, 'cut', 'running Bash', 50, 'Fix the paging test that fails on the last page', 38, '', 'exports', '25a10001', { name: 'PROJ-25-1', label: 'Fix the failing last-page paging test' }),
+    S('PROJ-25', PAGING, 2, 'wait', 'asked a question', 130, 'Write up the new cursor for the API guide', 120, 'Should the guide show the cursor as opaque, or say what is in it?', 'exports', '25a10002', { name: 'PROJ-25-2', label: 'Document the cursor in the API guide' }),
+    S('PROJ-25', PAGING, 2, 'idle', 'turn ended', 2000, 'Answer the review round on the totals', 1990, 'All three comments are answered and pushed', 'exports', '25a10003', { name: 'PROJ-25-3', label: 'Answer the review round on the totals' }),
+    S('review-proj-30', 'Review the cache warmup change', 0, 'wait', 'turn ended', 300, 'Review it for the warmup order', 290, 'Two findings are drafted for you to read', 'cache', '30b20001', { name: 'review-proj-30-1', label: 'review-proj-30-1' }),
+    S('review-proj-30', 'Review the cache warmup change', 0, 'idle', 'turn ended', 3000, 'Review it for the warmup order', 2990, 'Nothing more to add', 'cache', '30b20002', { name: 'review-proj-30-2', label: 'review-proj-30-2' }),
+  ];
+  // ALIKE are three sessions of one ticket whose conversations' titles share their first words: cut
+  // to a narrow row's room they read alike, and the row's number shows beside the key (w129b2)
+  const ALIKE = ['invoices', 'credit notes', 'refunds'].map((what, i) => S('PROJ-40', 'Paging for every export', 2, i === 1 ? 'idle' : 'wait', i === 1 ? 'turn ended' : 'asked a question', 200 + i, `Fix the paging test for the ${what} export`, 190 + i,
+    `Done for the ${what}: the test pages to the end now`, 'exports', `40d4000${i + 1}`, { name: `PROJ-40-${i + 1}`, label: `Fix the paging test for the export of ${what}` }));
+  // STALE is a session whose last turn stopped without a reply 5 days before the restart (w129a's
+  // stoppedAt): the server reads it as idle, and nothing carries it on
+  const STALE = S('PROJ-46', 'Retry the nightly ledger sync', 3, 'idle', 'last turn stopped without a reply', 7210, 'Rerun the sync and tell me what failed', 38, '', 'ledger', '46c0ffee', { stoppedAt: 7200 });
   const pick = keys => keys.map(k => ALL.find(s => s.key === k));
   const TYPICAL = pick(['PROJ-12', 'PROJ-18', 'PROJ-15', 'PROJ-9', 'nt-tidy-fixtures']);
-  const MADE = { typical: TYPICAL, long: ALL, cant: [...TYPICAL, ...CANT], answered: TYPICAL, oneLeft: TYPICAL, other: [...TYPICAL.slice(0, 4), OTHER], none: [] }[WORLD] || TYPICAL;
+  const MADE = { typical: TYPICAL, long: ALL, cant: [...TYPICAL, ...CANT], answered: TYPICAL, oneLeft: TYPICAL, shared: [TYPICAL[0], ...SHARED, ...ALIKE, STALE], other: [...TYPICAL.slice(0, 4), OTHER], none: [] }[WORLD] || TYPICAL;
 
   const made = () => {
     const rec = {
@@ -87,19 +106,21 @@
   };
 
   // RS is the world as a case reads and moves it: the record (null for none), the calls, the job and
-  // how each part of it ends (outcome, by key: {error, text} fails it, anything else resumes it)
+  // how each part of it ends (outcome, by conversation id or by key: {error, text} fails it, anything
+// else resumes it)
   const SH = window.parent !== window && window.parent.RSHARED ? window.parent.RSHARED : null;
   window.RS = (SH && SH.RS) || {
-    WORLD, rec: MADE.length ? made() : null, calls: [], job: null, tmuxDown: false, holdAnswer: false, held: [], outcome: {},
+    WORLD, rec: MADE.length ? made() : null, more: [], calls: [], job: null, tmuxDown: false, holdAnswer: false, held: [], outcome: {},
     madeOf: key => MADE.find(s => s.key === key) || null,
   };
   if (SH) SH.RS = RS;
+  RS.SHARED = [...SHARED, ...ALIKE, STALE];
   const view = () => (RS.rec && RS.rec.sessions.some(r => r.state === 'stopped') ? JSON.parse(JSON.stringify(RS.rec)) : null);
 
   // the dashboard behind the dialog: each session's ticket with its space, at its stage, and its
   // session stopped (an agent session whose process is gone, as Home's Stopped rows have it)
   function behind(d) {
-    for (const s of MADE.filter(x => !x.other)) {
+    for (const s of [...MADE, ...RS.more].filter(x => !x.other)) {
       const noTicket = s.key.startsWith('nt-'), path = `${SPACES}/${s.key}`, st = STAGE[s.stage] || STAGE[0];
       if (!d.tickets.some(t => t.key === s.key)) {
         d.tickets.push({ key: s.key, title: s.title, ...(noTicket ? { noTicket: true } : { type: 'Story' }), status: st.status, column: 'in-progress', ...(st.next ? { next: st.next } : {}),
@@ -159,7 +180,7 @@
     if (!running()) return false;
     const j = RS.job, parts = j.job.parts, t = Date.now(), now = parts.find(p => p.state === 'running');
     if (now) {
-      const r = rowOf(now.key), o = RS.outcome[r ? r.key : now.key] || {};
+      const r = rowOf(now.key), o = RS.outcome[now.key] || RS.outcome[r ? r.key : now.key] || {};
       if (!r) Object.assign(now, { state: 'failed', error: 'error', text: "Not one of this restart's sessions" });
       else if (settled(r)) Object.assign(now, { state: 'done', text: 'Already resumed' });
       else if (o.error) Object.assign(now, { state: 'failed', error: o.error, text: o.text || (o.error === 'no-directory' ? `Its directory is gone: ${r.dir}` : o.error === 'no-conversation' ? 'No conversation to resume' : 'it did not start') });
@@ -195,8 +216,16 @@
   // RS.play steps the job to its end
   RS.play = () => { while (RS.step()) { /* a part at a time */ } };
   RS.release = () => { for (const go of RS.held.splice(0)) go(); };
-  // RS.fresh is another restart: the world's record afresh, shift seconds later, with no job
-  RS.fresh = (shift = 60) => { const r = made(); r.boot += shift; r.at = new Date(r.boot * 1000).toISOString(); RS.rec = r; RS.job = null; return r; };
+  // RS.fresh is another restart: the world's record afresh, shift seconds later, with no job, and the
+// rows of more after the world's ({key, title, stage, kind, doing, youAgo, you, ago, agent, repo, id, more}
+// as the made-up sessions above, or the sessions themselves, RS.SHARED's)
+  RS.fresh = (shift = 60, more = []) => {
+    const r = made();
+    RS.more = more.map(m => ({ ...S(m.key, m.title, m.stage, m.kind, m.doing, m.youAgo, m.you, m.ago, m.agent, m.repo, m.id, m.more), ...m }));
+    r.sessions.push(...RS.more.map((m, i) => row(m, r.sessions.length + i)));
+    Object.assign(r, { boot: r.boot + shift, at: new Date((r.boot + shift) * 1000).toISOString(), ended: r.sessions.length });
+    RS.rec = r; RS.job = null; return r;
+  };
   // RS.row is the record's row of a key
   RS.row = key => (RS.rec ? RS.rec.sessions.find(r => r.key === key) : null) || null;
 

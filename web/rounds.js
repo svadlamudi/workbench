@@ -41,6 +41,8 @@
   const shown = () => open && !!CB.rp && CB.rp.place() === 'editor' && (CB.panes && typeof CB.panes.visible === 'function' ? CB.panes.visible(slotHere()) && CB.panes.active(slotHere()) === TAB : CB.rp.visible() && CB.rp.active() === TAB);
   const here = () => (CB.reviews && CB.reviews.available() ? CB.reviews.workspace() : '');
   const state = ws => (ws && CB.reviews ? CB.reviews.state(ws) : null);
+  // failedRead is why the last read of the workspace's review failed, while none answered
+  const failedRead = ws => (ws && CB.reviews && has(CB.reviews, 'failed') ? CB.reviews.failed(ws) : '');
   const repoLabel = repo => repo || 'root';
   // RV is the re-review of a review space (reviewflow.js); isReview says the workspace is one whose
   // reviews went to GitHub: its rounds are those reviews.
@@ -57,9 +59,13 @@
     const ws = here();
     if (!ws || !CB.rp || CB.rp.place() !== 'editor') return false;
     const mark = CB.ws && has(CB.ws, 'askSpace') ? CB.ws.askSpace(ws) : null;
-    if (mark && mark.kind === 'review') return !!(state(ws) && (state(ws).comments || []).some(c => c && c.github));
+    if (mark && mark.kind === 'review') return unreadReview(ws) || (state(ws).comments || []).some(c => c && c.github);
     return true;
   }
+  // unreadReview says a review space's review is not read yet: the first read on its way, or failed.
+  // Not "no rounds": the tab stays offered (its loading, or why it could not with Try again), where
+  // reading it as none drew the button off until the review came (w129c2).
+  const unreadReview = ws => !state(ws);
 
   // follow offers the strip's button while the workspace's review has something to show, and hides
   // the tab once it no longer does: a hide of its own, not the user's, so the place keeps the tab as
@@ -67,7 +73,8 @@
   // place brought back stays until it is (w125b).
   function follow() {
     const ws = here(), now = offered();
-    if (strip) strip.title = U.stripTitle(state(ws));
+    const mark = ws ? markOf(ws) : null;
+    if (strip) strip.title = mark && mark.kind === 'review' && unreadReview(ws) ? U.unreadTitle(!!failedRead(ws)) : U.stripTitle(state(ws));
     if (now !== wasOffered) { wasOffered = now; if (CB.rp) CB.rp.refresh(); }
     if (!now && shown() && (!ws || state(ws))) CB.rp.hide(TAB, { auto: true });
   }
@@ -669,9 +676,10 @@
     if (!pane) return;
     const ws = here(), st = state(ws), r = ensureRoot(), l = listEl();
     switchDrill(ws);
-    if (st || down) CB.pane.answered(loadKey(ws));
+    if (st || down || failedRead(ws)) CB.pane.answered(loadKey(ws));
     if (!CB.boot || CB.boot.done) CB.pane.answered(loadKey('boot'));
-    if (!ws || !st) { onScreen.clear(); if (seen) { seen.disconnect(); seen = null; } l.innerHTML = listHTML = down ? P.unreachable() : ws || (CB.boot && !CB.boot.done) ? loadingHTML(ws || 'boot') : P.empty({ title: 'No rounds yet', foot: 'This workspace has no review yet.' }); drill.sync(); return; }
+    if (!ws || !st) { onScreen.clear(); if (seen) { seen.disconnect(); seen = null; } l.innerHTML = listHTML = down ? P.unreachable() : ws && failedRead(ws) ? P.err({ title: 'Cannot read the review', why: failedRead(ws), actions: P.btn('Try again', { data: { pa: 'retry' } }) })
+      : ws || (CB.boot && !CB.boot.done) ? loadingHTML(ws || 'boot') : P.empty({ title: 'No rounds yet', foot: 'This workspace has no review yet.' }); drill.sync(); return; }
     const review = isReview(ws);
     forget(ws, st);
     const m = U.model(st, { repoName: repoLabel }), stats = statsOf(ws);
@@ -1004,6 +1012,8 @@
   }
   CB.on('workspace', () => queueMicrotask(track));
   CB.on('projects', track);
+  // the ask spaces read: a review space's mark known, its button titled as its review is read or not
+  CB.on('askspaces', track);
   CB.on('reviews', e => { if (!e || !e.workspace || e.workspace === here()) track(); });
   // a review space's re-review read again, a check kept, a re-check asked for or ended
   CB.on('rereview', e => { if (!e || !e.path || e.path === here()) track(); });

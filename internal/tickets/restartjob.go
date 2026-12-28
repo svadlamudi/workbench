@@ -311,7 +311,7 @@ func (o *restartOps) resumeOne(id string, in restartRequest, rb *restartBuild) r
 	case !known:
 		out.Error, out.text = restartError, "Not one of this restart's sessions"
 		return out
-	case row.Resumed != "":
+	case row.OwnResumed():
 		out.State, out.Name, out.text = partDone, row.ResumedAs, "Already resumed"
 		return out
 	}

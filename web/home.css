@@ -422,7 +422,10 @@
    tightens its gaps, so that the verb stays inside the panel, and its words (with their "+1 more",
    which had no room and was drawn over the bar) go on a line of their own under its name; a rung of
    the ladder puts its PRs under its name, and an open row's stage steps wrap. Nothing scrolls
-   sideways. */
+   sideways. The verb is never cut (w129d: at 380 it read "S…"): its column takes the word whole, the
+   name keeps up to its own width, and the wait bar has what is left, up to 40px; a bar with under
+   12px goes, where a sliver of its colour would read as a mark of its own. With less room still the
+   name gives way, cut where a word ends (wordclip), down to 40px. */
 @container hm (width < 640px) {
   .hm .hm-segs { flex: 1 1 100%; flex-wrap: wrap; height: auto; }
   .hm .hm-seg { flex: 1 0 auto; height: calc(40px * var(--k, 1)); }
@@ -430,7 +433,9 @@
   .hm .hm-wrap { flex-wrap: wrap; }
 }
 @container hm (width < 440px) {
-  .hm .hm-row { grid-template-columns: 18px 10px minmax(56px, 1fr) 0 40px 30px auto; column-gap: 6px; }
+  .hm .hm-row { grid-template-columns: 18px 10px minmax(40px, max-content) 0 1fr auto auto; column-gap: 6px; }
+  .hm .hm-row > .hm-wait { width: clamp(0px, (100% - 12px) * 1000, min(40px, 100%)); justify-self: end; }
+  .hm .hm-row > .hm-verb { min-width: max-content; }
   .hm .hm-row { grid-template-rows: auto auto; row-gap: 0; padding-bottom: 6px; }
   .hm .hm-row > .hm-say { grid-column: 3 / -1; grid-row: 2; }
   .hm .hm-rung { grid-template-columns: minmax(0, 1fr); gap: 4px; }

@@ -1,0 +1,30 @@
+<!doctype html>
+<html lang="en"><head><meta charset="utf-8"><title>Workbench: a review space's Rounds button while its review is read, in a browser</title>
+<!-- The browser test of w129c2 (run.mjs runs it in headless Chrome): the Rounds strip button of a
+     review space that published its review, while that review is first read (unreadstub.js holds GET
+     /api/reviews), is on and says so, a press shows the pane, and a read that fails or cannot reach
+     Workbench keeps it on, the pane saying why with Try again. web/index.html as the app ships it,
+     on publishstub.js and rereviewstub.js. unreadroundscases.js writes its findings as JSON into #out. -->
+<base href="../../web/">
+<script src="../test/browser/publishstub.js"></script>
+<script src="../test/browser/rereviewstub.js"></script>
+<script>window.UNREAD_HOLD = ["/api/reviews"];</script>
+<script src="../test/browser/unreadstub.js"></script>
+<script src="../test/browser/notifyfake.js"></script>
+<script src="../test/browser/activityfake.js"></script>
+<script>
+// INDEX is web/index.html as the app ships it, its web fonts left out: the page reaches no network.
+window.INDEX = (() => {
+  const x = new XMLHttpRequest();
+  x.open('GET', 'index.html', false);
+  x.send();
+  return x.responseText.replace(/<link[^>]*fonts\.(googleapis|gstatic)\.com[^>]*>\n?/g, '');
+})();
+const part = tag => INDEX.slice(INDEX.indexOf(`<${tag}>`) + tag.length + 2, INDEX.indexOf(`</${tag}>`));
+document.write(part('head'));
+</script>
+</head><body>
+<script>document.write(part('body'));</script>
+<pre id="out">pending</pre>
+<script src="../test/browser/unreadroundscases.js"></script>
+</body></html>

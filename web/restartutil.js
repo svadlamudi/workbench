@@ -138,9 +138,10 @@ const restartutil = (() => {
   // jobNote is the foot's line while the batch job runs and once it ended with failures (PLAN 4.5):
   // "Resuming 2 of 5 · PROJ-15 is starting"; "4 resumed. PROJ-9 did not: its directory is gone. It
   // stays stopped in Home."; "3 resumed. 2 did not; select one to see why. They stay stopped in Home."
+  // A row whose key others share is named as it reads apart (named: "PROJ-25 #2 is starting").
   // parts are the job's (keyed by conversation id), rows the dialog's by id, ended whether it ended.
   function jobNote(parts, rows, ended) {
-    const ps = list(parts), keyOf = p => str((rows.get(p.key) || {}).key || p.text || p.key);
+    const ps = list(parts), keyOf = p => (rows.get(p.key) ? named(rows.get(p.key)) : str(p.text || p.key));
     if (!ended) {
       const i = ps.findIndex(p => p.state === 'running' || p.state === 'queued');
       return i < 0 ? `Resuming ${ps.length} of ${ps.length}` : `Resuming ${i + 1} of ${ps.length} · ${keyOf(ps[i])} is starting`;
@@ -155,15 +156,27 @@ const restartutil = (() => {
 
   // stateLine is the preview's state: "Cut off mid-turn · running Bash, 14 min in", "Was waiting on
   // you · asked a question", "Idle for 6d" (age is the page's way of wording an age: homeutil's),
-  // "Can't resume · no conversation"
+  // "Can't resume · no conversation"; "Idle · its last turn stopped 5d ago without a reply" for a turn
+  // that stopped long before the restart (stoppedAt, w129a: the server reads it as idle)
   function stateLine(row, age = () => '') {
     const r = row || {}, k = kindOf(r), doing = str(r.doing);
     if (r.state === 'resumed') return untickable(r);
     if (k === 'cant') return `${KINDS.cant.label} · ${cantOf(r).line}`;
     if (k === 'cut') { const t = took(r.promptAt, r.cutAt); return [KINDS.cut.label, doing && `${doing}${t ? `, ${t} in` : ''}`].filter(Boolean).join(' · '); }
     if (k === 'wait') return [KINDS.wait.label, doing].filter(Boolean).join(' · ');
+    if (str(r.stoppedAt)) return `${KINDS.idle.label} · its last turn stopped ${stoppedAgo(r, age)} without a reply`;
     const idleFor = age(r.lastActive);
     return `${KINDS.idle.label}${idleFor ? ` for ${idleFor}` : ''}`;
+  }
+
+  // stoppedAgo is how long ago a stale turn stopped (stoppedAt, w129a): "5d ago", or "long ago"
+  // with no age to word it
+  const stoppedAgo = (r, age) => { const a = age(r.stoppedAt); return a ? `${a} ago` : 'long ago'; };
+
+  // staleWords are the agent's side of a turn that stopped without a reply well before the restart
+  // (stoppedAt), in words of its own: a row cut off mid-turn's words, even denied, would read as one
+  function staleWords(row, age = () => '') {
+    return `This turn stopped ${stoppedAgo(row || {}, age)} without a reply, before the restart.`;
   }
 
   // cutWords are the agent's side of a turn the restart cut off: nothing of it was written (PLAN 2.6)
@@ -188,11 +201,21 @@ const restartutil = (() => {
     return { short: c.short, why: can ? `${c.why} ${c.start}` : c.why, start };
   }
 
+  // resumedWords say where a resumed row runs now: its own conversation ("Resumed in PROJ-12-2"), or,
+  // for one a fresh session of its ticket replaced, that session, which is not this conversation
+  // ("Ticket started fresh in PROJ-12-3"). short: the list's one word.
+  function resumedWords(row, short) {
+    const r = row || {}, fresh = r.how === 'replaced';
+    const words = fresh ? 'Ticket started fresh' : 'Resumed';
+    if (short) return fresh ? 'Started fresh' : words;
+    return r.resumedAs ? `${words} in ${r.resumedAs}` : words;
+  }
+
   // untickable is why a row's tick is off, its tooltip: resumed already, or the server's sentence of
   // why it cannot resume
   function untickable(row) {
     const r = row || {};
-    if (r.state === 'resumed') return r.resumedAs ? `Resumed in ${r.resumedAs}` : 'Resumed';
+    if (r.state === 'resumed') return resumedWords(r);
     const w = str(r.cantWhy);
     return w ? w.charAt(0).toUpperCase() + w.slice(1) : cantOf(r).short;
   }
@@ -226,10 +249,33 @@ const restartutil = (() => {
     return Math.min(n - 1, Math.max(0, at + k));
   }
 
+  // number is a row's number among the rows of its key, from its tmux name: "#2" of PROJ-25-2; '' for
+  // a name that is not its key's
+  function number(row) {
+    const r = row || {}, key = str(r.key), name = str(r.name);
+    return name.startsWith(key + '-') && name.length > key.length + 1 ? '#' + name.slice(key.length + 1) : '';
+  }
+  // apart is how a row whose key others share reads apart from them, by the server's label (w129a:
+  // their conversations' titles, else their tmux names): {n, title, form}. A title stands in the
+  // row's title (form 'title'); a name shows as its number after the key, the row's own title after
+  // it (form 'name'); a row alone in its key has no label and reads as ever (form '').
+  function apart(row) {
+    const r = row || {}, label = str(r.label);
+    if (!label) return { n: '', title: str(r.title), form: '' };
+    if (label !== str(r.name)) return { n: '', title: label, form: 'title' };
+    return { n: number(r) || label, title: str(r.title), form: 'name' };
+  }
+  // named is a row as the foot names it: its key, and where its key is shared what tells it apart:
+  // "PROJ-25 #2", "PROJ-25 “Document the cursor in the API guide”"
+  function named(row) {
+    const r = row || {}, a = apart(r);
+    return a.form === 'name' ? `${str(r.key)} ${a.n}` : a.form === 'title' ? `${str(r.key)} “${a.title}”` : str(r.key);
+  }
+
   // shortId is a conversation id as the preview prints it: its first 8, then "…"
   const shortId = id => (str(id).length > 8 ? `${str(id).slice(0, 8)}…` : str(id));
 
-  return { ORDER, KINDS, KEYS, kindOf, tickable, left, groups, ticksOnOpen, groupTick, clock, ago, took, head, counts, carry, go, note, partWords, jobNote, stateLine, cutWords, after, why, untickable, onPayload, step, shortId };
+  return { ORDER, KINDS, KEYS, kindOf, tickable, left, groups, ticksOnOpen, groupTick, clock, ago, took, head, counts, carry, go, note, partWords, jobNote, stateLine, cutWords, staleWords, after, why, untickable, resumedWords, onPayload, step, shortId, number, apart, named };
 })();
 
 if (typeof module !== 'undefined') module.exports = restartutil;

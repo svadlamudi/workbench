@@ -273,8 +273,15 @@
   // glanceNow is the PRs at a glance (prsutil.glanceOf) from what is known without asking GitHub:
   // their details as read, the inbox's rows of them, the ledger's.
   const glanceNow = sp => { const tool = U.toolOf(sp && sp.info); return U.glanceOf(tool.prs.map(url => ({ row: rowOf(sp, url), inbox: github() ? inboxRow(url) : null }))); };
+  // unread says the workspace's PRs are not listed yet: the first read is on its way, or it failed.
+  // Not "none": the tool stays offered (its pane shows the read, or why it failed with Try again) and
+  // its button says so, where reading it as none drew the button off ("No pull requests in this
+  // workspace") until the answer came, and a press meanwhile did nothing (w129c).
+  const unread = sp => !!sp && !sp.info;
+  const UNREAD_TITLE = { reading: 'PRs: reading…', failed: 'PRs: not listed' };
   const stripTitle = () => {
-    const sp = here(), tool = U.toolOf(sp && sp.info), glance = sp && sp.info ? glanceNow(sp) : { tone: '', words: '' };
+    const sp = here(), read = U.toolOf(sp && sp.info), glance = sp && sp.info ? glanceNow(sp) : { tone: '', words: '' };
+    const tool = unread(sp) ? { ...read, title: sp.infoErr ? UNREAD_TITLE.failed : UNREAD_TITLE.reading } : read;
     strip.title = U.glanceTip(tool, glance, summaryLine());
     if (glance.tone) strip.dataset.prTone = glance.tone; else delete strip.dataset.prTone;
   };
@@ -1708,7 +1715,7 @@
       if (sp) loadInfo(sp).then(() => { if (shown() && here() === sp) { findPRs(sp); loadDetails(sp); if (sp.tab === TAB_FEEDBACK && github() && !sp.feedback) loadFeedback(sp); if (U.toolOf(sp.info).ticket) { loadAhead(sp); syncRun(sp); } } });
     },
     hide() {},
-    offered: () => { const sp = here(); return !!sp && U.toolOf(sp.info).offered; },
+    offered: () => { const sp = here(); return !!sp && (unread(sp) || U.toolOf(sp.info).offered); },
   };
 
   // Another workspace shows: the panel moves to its place first (app.js, on the same event), then the

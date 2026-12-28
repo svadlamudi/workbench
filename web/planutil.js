@@ -45,6 +45,9 @@ const planutil = (() => {
   // has a plan or a brief (plans, null before they were listed), and while the tab shows (open), so
   // that one whose plans went keeps its button.
   const offered = (plans, open = false) => open || list(plans).length > 0;
+  // unreadTitle is the strip button's title while a ticket's plans are not listed yet: their first read
+  // on its way, or failed. Not "no plan": the tab is offered then and says which (w129c2).
+  const unreadTitle = failed => `Plan: ${failed ? 'not listed' : 'reading…'} (${SHORTCUT})`;
 
   // title is the strip button's: "Plan: <file name> (Alt+3)", the plan shown or else the newest, with
   // the open comments on the ticket's plans and brief (n): "Plan: <file name> · 2 comments (Alt+3)".
@@ -366,7 +369,7 @@ const planutil = (() => {
   // otherRows are the ticket's other plans as rows: the name and a word, brief, research or parked.
   const otherRows = (plans, name) => list(plans).filter(p => p.name !== name).map(p => ({ name: p.name, word: p.brief ? 'brief' : p.research ? 'research' : 'parked', path: str(p.path), modified: str(p.modified), size: +p.size || 0 }));
 
-  return { TABS, tabOf, headOf, threadRow, threadsOf, openThreads, threadCounts, threadsTip, threadSplit, colsOf, shortName, summaryLine, outlineRows, outlineGroups, answeredLine, askEntry, sectionOf, otherRows, SHORTCUT, versionOf, decisionsOf, askId, pickOf, answeredOf, titleOf, isResearch, metaOf, READ_MAX, OUTLINE_LEVELS, plansOf, pick, sig, stale, offered, title, outlineOf, entryOf, currentOf, counterpart, resolve, linkOf, imageOf, sizeText };
+  return { TABS, tabOf, headOf, threadRow, threadsOf, openThreads, threadCounts, threadsTip, threadSplit, colsOf, shortName, summaryLine, outlineRows, outlineGroups, answeredLine, askEntry, sectionOf, otherRows, SHORTCUT, unreadTitle, versionOf, decisionsOf, askId, pickOf, answeredOf, titleOf, isResearch, metaOf, READ_MAX, OUTLINE_LEVELS, plansOf, pick, sig, stale, offered, title, outlineOf, entryOf, currentOf, counterpart, resolve, linkOf, imageOf, sizeText };
 })();
 
 if (typeof module !== 'undefined') module.exports = planutil;

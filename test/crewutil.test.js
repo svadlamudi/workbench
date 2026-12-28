@@ -339,3 +339,13 @@ test('primaryFor and statusLine: a ticket no session was ever started for starts
   const ended = { ...fresh, ticket: { status: 'research', sessions: [{ name: 'PROJ-9-1', state: 'exited' }] } };
   assert.strictEqual(u.primaryFor(ended, { loaded: true, session: null }), 'resume');
 });
+
+test('primaryFor: a stopped agent the server says Resume cannot continue starts again instead', () => {
+  const gone = cant => item('implement', { state: 'idle', ticket: { status: 'implementing', resumeCant: cant, resumeWhy: 'why' } });
+  for (const [name, data] of [['no session left', { loaded: true, session: null }], ['to start, exited', { pending: 'exited' }],
+    ['dead pane', { activity: activity({ dead: true, exitReason: 'status 1' }) }], ['dead pane, signed out', { activity: activity({ dead: true, exitReason: 'oauth token expired' }) }]]) {
+    assert.strictEqual(u.primaryFor(gone('no-directory'), data), 'start', `directory gone, ${name}`);
+    assert.strictEqual(u.primaryFor(gone('no-session'), data), 'start', `no conversation, ${name}`);
+    assert.notStrictEqual(u.primaryFor(gone(''), data), 'start', `resumable, ${name}`);
+  }
+});
