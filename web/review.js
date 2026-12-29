@@ -3132,14 +3132,22 @@
 
   // The current workspace's comments follow its changes (the server re-anchors them as it answers),
   // a workspace switch and the window's focus; the editors' markers follow the comments and the
-  // changes, whose runs place a base side comment.
+  // changes, whose runs place a base side comment. A switch reads the comments of the workspace entered
+  // as it happens (w131c), not kept ones another view read a moment ago; its changes, kept from a
+  // visit before (drawn as it starts) or its first to land, are no change of its files, so they ask
+  // nothing more (they had asked again 250ms after, the switch's first read of a review space's
+  // comments half a second late).
   let seenChanges, loadTimer = 0;
   const loadSoon = () => { clearTimeout(loadTimer); loadTimer = setTimeout(() => loadReviews().catch(() => {}), 250); };
-  CB.on('project', () => { seenChanges = undefined; closeFloating(); syncMarkers(); });
+  CB.on('project', () => { seenChanges = undefined; clearTimeout(loadTimer); closeFloating(); syncMarkers(); loadReviews(currentRoot()).catch(() => {}); });
   CB.on('project-loaded', () => loadReviews(currentRoot(), { maxAge: FRESH }).catch(() => {}));
   CB.on('changes', () => {
     const s = appState();
-    if (s && s.changes && s.changes !== seenChanges) { seenChanges = s.changes; loadSoon(); }
+    if (s && s.changes && s.changes !== seenChanges) {
+      const switched = seenChanges === undefined;
+      seenChanges = s.changes;
+      if (!switched) loadSoon();
+    }
     syncMarkers();
   });
   CB.on('reviews', d => { if (d && (d.off || d.workspace === currentRoot())) syncMarkers(); });

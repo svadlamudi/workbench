@@ -792,6 +792,17 @@
           document.documentElement.style.setProperty('--fs-md', '15.5px');
           check('at 240 with the text at size 16 Uncommitted is its icon and count again, not its name cut (Z7-25)', await rowAt(240), ['hidden', true, '', 'Filter: every file', true]);
           document.documentElement.style.setProperty('--fs-md', fsWas);
+          // G-34: at 240 Pull is its count alone, 24px wide at the least; the branch fitted beside it with
+          // its words as before (from 262: at 240 again, after the text size above, the
+          // head would keep the fit it made at size 16)
+          await settle('262px');
+          await settle('240px');
+          const pull = q('#tbPull'), pr = pull.getBoundingClientRect(), px = (pr.left + pr.right) / 2, py = (pr.top + pr.bottom) / 2;
+          const mine = (x, y) => { const el = document.elementFromPoint(x, y); return !!el && (el === pull || pull.contains(el)); };
+          check('G-34: at 240 Pull is its count alone, 24px wide at the least, its clicks 11.5px left and right of its middle and 11.5 above and below; the branch still fitted beside it with its words, nothing past its box',
+            [pull.hasAttribute('data-tight'), words(pull.querySelector('.cv-pull-n')), pr.width >= 24, [mine(px - 11.5, py), mine(px + 11.5, py), mine(px, py - 11.5), mine(px, py + 11.5)],
+              q('#viewChanges .cvp-top').dataset.bn || '', wbutil.overflows(q('#viewChanges .cvp-bn')), wbutil.overflows(q('#viewChanges .tp-head'))],
+            [true, '12', true, [true, true, true, true], '', false, false]);
         }
         q('#sidebar').style.width = '';
         CHG.all.files.splice(-2);

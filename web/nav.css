@@ -406,6 +406,10 @@ button.wsj-fk:disabled { opacity: .5; cursor: default; }
 #wsnav .wn-row:is(:hover, :focus-visible, :focus-within) { padding-right: 28px; }
 #wsnav .wn-row .wn-close { grid-area: auto; position: absolute; right: 4px; top: 50%; transform: translateY(-50%); width: 20px; height: 20px; border-radius: 5px; background: var(--nav-close-bg); box-shadow: -6px 0 6px var(--nav-close-bg); }
 #wsnav .wn-row .wn-close svg.ic { width: 12px; height: 12px; }
+/* its clicks take a 24px square around the 20px it draws (G-34, as app.css's .hit): it has a position of
+   its own, so it is not in app.css's list */
+#wsnav .wn-row .wn-close { isolation: isolate; }
+#wsnav .wn-row .wn-close::after { content: ""; position: absolute; z-index: -1; inset: min(0px, calc((100% - var(--hit-min, 24px)) / 2)); }
 #wsnav .wn-row.active:not(:hover, :focus-visible, :focus-within) .wn-close { display: none; }
 #wsnav .wn-row:hover { background: var(--nav-hover); }
 /* a space being made (wstree.js makingHTML): its spinner, or the failure mark, in the dot's place; its

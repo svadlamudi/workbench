@@ -71,6 +71,7 @@
 .hm-needs .hm-head > .hm-headsub { flex: 1 1 0; }
 .hm-keys { margin-left: auto; flex: 0 1 auto; min-width: 0; display: inline-flex; flex-wrap: wrap; justify-content: flex-end; align-items: center; gap: 2px 9px; font-size: var(--fs-xs, 11px); color: var(--text-dimmer); }
 .hm-keys .kd + .kd { margin-left: -1px; }
+.hm-keys-ic { display: none; }
 .hm-filter { flex: none; display: inline-flex; align-items: center; gap: 4px; height: var(--h-pill, 20px); padding: 0 8px; border: 1px solid var(--g-3a); border-radius: 10px; background: var(--g-26); color: var(--g-d6); font: inherit; font-size: var(--fs-xs, 11px); cursor: pointer; }
 .hm-filter:hover { color: var(--g-ff); border-color: var(--g-55); }
 /* "Resume stopped…": reopens the dialog of the sessions a restart ended (restart.js), as the mockup's .rs-newb */
@@ -472,4 +473,34 @@
   .hm .hm-explainer.md-body { padding-left: 0; padding-right: 0; }
   .hm .hm-tiles { grid-template-columns: minmax(0, 1fr); }
   .hm .hm-acts > button { max-width: 100%; height: auto !important; min-height: var(--h-row-lg, 26px); white-space: normal; text-align: left; }
+  /* a fleet line's stage word gives way, as between 1264 and 1764, and its bar goes under its name,
+     which has the line (w131a: at 412 with the Tree open it had none) */
+  .hm .hm-line { grid-template-columns: 8px minmax(0, 1fr); height: auto; min-height: var(--h-row-lg, 26px); padding-block: 4px; row-gap: 3px; }
+  .hm .hm-stagebar { grid-column: 2; grid-row: 2; width: min(54px, 100%); }
+  .hm .hm-line-stage { display: none; }
+  /* a task's words keep the line beside its tick; its due and its actions go under them (w131a) */
+  .hm .tk-row { flex-wrap: wrap; padding-block: 2px; }
+  .hm .tk-text { flex: 1 1 calc(100% - 32px); }
+  .hm .tk-due { margin-left: 26px; }
+  .hm .tk-acts { margin-left: auto; }
+  /* an ask no longer needed keeps its key and title on their line, its Dismiss going under them */
+  .hm .hm-obs { flex-wrap: wrap; row-gap: 0; }
+  .hm .hm-obs > .hm-b { margin-left: auto; }
+}
+/* Narrower again (the Tree open at 360 and under: Home 160px and less), w131a. A row is three lines,
+   its name (its wait bar beside it), its sentence, then its age and its verb at either end. The panels
+   keep 8px at their sides, and a rung of the merge ladder gives up its step's indent (its border still
+   marks the step). A state's words, a rung's and the wrap-up's heading wrap (w131e: "Merged · clean up"
+   ran 18px past at 320), the open detail breaks a word longer than its
+   line, and the keys hint folds to its icon, the whole hint its tooltip. */
+@container hm (width < 150px) {
+  .hm .hm-panel { padding-left: 8px; padding-right: 8px; }
+  .hm .hm-row > .hm-age { grid-column: 1 / -1; grid-row: 3; justify-self: start; align-self: center; }
+  .hm .hm-row > .hm-verb { grid-column: 1 / -1; grid-row: 3; justify-self: end; }
+  .hm .hm-rung { margin-left: 0; }
+  .hm .hm-rung-h, .hm .hm-wrap-h { white-space: normal; }
+  .hm .hm-seg { flex: 1 1 auto; min-width: 0; white-space: normal; }
+  .hm .hm-detail, .hm .hm-detail .md-body { overflow-wrap: anywhere; }
+  .hm .hm-keys > .hm-key { display: none; }
+  .hm .hm-keys > .hm-keys-ic { display: inline-grid; place-items: center; }
 }

@@ -63,6 +63,28 @@ function titled(label) {
   return bad;
 }
 
+// consts are the plain constants of src a label can take through \${…}: const NAME = 'words', or
+// { key: 'words', … }, on one line: NAME → its words
+function consts(src) {
+  const out = new Map();
+  for (const m of src.matchAll(/\bconst\s+([A-Za-z_$][\w$]*)\s*=\s*(\{[^{}\n]*\}|(['"])(?:(?!\3)[^\\\n])*\3)\s*;/g)) {
+    const vals = m[2].startsWith('{') ? [...m[2].matchAll(/:\s*(['"])((?:(?!\1)[^\\\n])*)\1/g)].map(v => v[2]) : [m[2].slice(1, -1)];
+    if (vals.length) out.set(m[1], vals);
+  }
+  return out;
+}
+// spelled is each way label reads with the constants it takes put in: \${NAME} or \${NAME[…]} as each
+// of NAME's words (Z4-10: "New \${KIND_WORDS[kind]} terminal" read "New Shell terminal"); any other
+// \${…} stays, read as a break
+function spelled(label, known) {
+  let out = [label];
+  for (const m of new Set(label.match(/\$\{\s*[A-Za-z_$][\w$]*(?:\[[^\]\n]*\])?\s*\}/g) || [])) {
+    const vals = known.get(/^\$\{\s*([A-Za-z_$][\w$]*)/.exec(m)[1]);
+    if (vals) out = out.flatMap(l => vals.map(v => l.split(m).join(v)));
+  }
+  return out;
+}
+
 // labels lists the labels written in src: [what, label, line]
 function labels(src) {
   const out = [];
@@ -106,6 +128,27 @@ test('the rule: a second capitalised word is Title Case unless it is a proper no
   for (const [label, want] of cases) assert.deepStrictEqual(titled(label), want, label);
 });
 
+test('a label\'s constants: one taken through \${…} is read in its place, each of its words', () => {
+  const known = consts([
+    "const KIND_WORDS = { shell: 'Shell', claude: 'Claude' };",
+    "const WHERE = 'Review board';",
+    "const n = count();",
+    "const MAP = { a: { b: 'Nested' } };",
+  ].join('\n'));
+  assert.deepStrictEqual([...known], [['KIND_WORDS', ['Shell', 'Claude']], ['WHERE', ['Review board']]]);
+  const cases = [
+    // [label, how it reads, the words that break sentence case]
+    ['New ${KIND_WORDS[kind]} terminal', ['New Shell terminal', 'New Claude terminal'], ['Shell']],
+    ['Open the ${WHERE}', ['Open the Review board'], []],
+    ['Start round ${n}', ['Start round ${n}'], []],
+    ['New ${KIND_WORDS[kind] || \'Terminal\'} tab', ['New ${KIND_WORDS[kind] || \'Terminal\'} tab'], []],
+  ];
+  for (const [label, reads, bad] of cases) {
+    assert.deepStrictEqual(spelled(label, known), reads, label);
+    assert.deepStrictEqual([...new Set(reads.flatMap(titled))], bad, label);
+  }
+});
+
 test('the shapes: each finds its labels, both sides of a ternary, and no id, key or tooltip', () => {
   const src = [
     "register({ id: 'a.b', title: 'Close Workspace Tab', icon: 'x', run: () => {} });",
@@ -130,9 +173,12 @@ test('the shapes: each finds its labels, both sides of a ternary, and no id, key
 test('every label in web/ is in sentence case', () => {
   const found = [];
   for (const f of fs.readdirSync(WEB).filter(n => n.endsWith('.js')).sort()) {
-    for (const [what, label, line] of labels(fs.readFileSync(path.join(WEB, f), 'utf8'))) {
-      const bad = titled(label);
-      if (bad.length) found.push(`${f}:${line} ${what} "${label}" (${bad.join(', ')})`);
+    const src = fs.readFileSync(path.join(WEB, f), 'utf8'), known = consts(src);
+    for (const [what, label, line] of labels(src)) {
+      for (const read of spelled(label, known)) {
+        const bad = titled(read);
+        if (bad.length) found.push(`${f}:${line} ${what} "${label}"${read === label ? '' : ` read "${read}"`} (${bad.join(', ')})`);
+      }
     }
   }
   assert.deepStrictEqual(found, [], 'a label in Title Case: write it as a sentence, or add a proper noun to PROPER');

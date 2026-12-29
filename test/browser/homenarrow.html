@@ -15,6 +15,18 @@
 // named by it, so a narrow row's name has more words than its room
 PROJECTS.find(p => p.id === 'web').name = 'payments-reconciliation-exporter';
 </script>
+<script>
+// w131e: a merged workspace with nothing to answer, ACME-16, so the merge ladder draws its wrap-up,
+// "Merged · clean up" and its chip (at 320 with the Tree open the heading ran 18px past Home)
+(() => {
+  const path = OV.SPACES + '/ACME-16';
+  PROJECTS.push({ id: 'acme-16', name: 'ACME-16', path, auto: true });
+  DASH_TWEAKS.push(d => {
+    d.tickets.push({ key: 'ACME-16', title: 'Drop the legacy export flag', status: 'merged', column: 'done', lastActivity: new Date(Date.now() - 2 * 3600e3).toISOString(), space: { path, exists: true }, repos: [] });
+    d.spaces.push({ key: 'ACME-16', path, projectId: 'acme-16' });
+  });
+})();
+</script>
 <script src="../test/browser/notifyfake.js"></script>
 <script src="../test/browser/activityfake.js"></script>
 <script>

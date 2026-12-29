@@ -770,8 +770,8 @@
     showPane('prs');
     const pane = prsPane(), head = () => $('.pp .tp-head', pane);
     check('the PRs pane draws a row per pull request', await prsDrawn(PRS.prs.length), true);
-    check('its head: the count, one state word, when GitHub was read; no button in it, no refresh anywhere',
-      [$('.tp-key', head()).textContent, $('.tp-status', head()).textContent, $('.tp-status', head()).dataset.tone, !!$('.pa-age', head()), head().querySelectorAll('button').length, pane.querySelectorAll('[data-pp="refresh"], [data-pp="send"], [data-pp="pickall"], [data-pp="next"]').length],
+    check('its head: the count, one state word, when GitHub was read; no button in it but the PR announcement\'s (w131c), no refresh anywhere',
+      [$('.tp-key', head()).textContent, $('.tp-status', head()).textContent, $('.tp-status', head()).dataset.tone, !!$('.pa-age', head()), head().querySelectorAll('button:not([data-pp="announce"])').length, pane.querySelectorAll('[data-pp="refresh"], [data-pp="send"], [data-pp="pickall"], [data-pp="next"]').length],
       ['5 pull requests', 'All passing', 'done', true, 0, 0]);
     // polish1 P1: never a cut word: in a pane as narrow as a phone's (260px) the head's key takes its
     // compact form, the whole words its tooltip; given its room back, the whole words again
@@ -1165,6 +1165,51 @@
     check('without a PR announcement of its own: Copy PR list, every repo by name, as recorded', [label(), item().title, copied[1]],
       ['Copy PR list', `Copy the PR links:\n\n${plain}`, [plain, `5 PR links of ${KEY}`]]);
     wbprofile.set(profile);
+    CB.prs.back();
+    CB.prs.refresh();
+    await until(() => !CB.prs.busy() && /Copy for chat/.test(($('.pp > .tp-head', prsPane()) || {}).textContent || ''), 3000, false);
+
+    // ---- w131c: the PR announcement is a button at the PRs head's right end again (the owner: "the pr
+    // tab should have a slack pr copy button like we used to"): the ⋯ item's label, tooltip and copy;
+    // off with why while the ledger records no PR; short of room its icon, then gone to the ⋯ (its
+    // item stays), before any of the head's words give way
+    const btn = () => $('.pp > .tp-head > [data-pp="announce"]', prsPane());
+    const shown = () => !!btn() && btn().getClientRects().length > 0;
+    check('w131c: the PRs head\'s announcement button: shown, its label, on, its tooltip the item\'s, its name the label',
+      [shown(), btn() ? btn().textContent : null, btn() ? btn().disabled : null, btn() ? btn().title : null, btn() ? btn().getAttribute('aria-label') : null],
+      [true, 'Copy for chat', false, item().title, 'Copy for chat']);
+    const n = copied.length;
+    if (btn()) btn().click();
+    check('w131c: a click on it copies the message, its toast in the profile\'s words', copied.slice(n), [[message, `5 PR links of ${KEY} for chat`]]);
+    // from 640px down to 240 in steps of 20: never wider a fold than at a wider width; its label or
+    // icon shown only where none of the head's words gave way (a mark, or the key's compact form)
+    const host = $('#host'), widths = [];
+    for (let w = 640; w >= 240; w -= 20) widths.push(w);
+    const at = widths.map(w => {
+      host.style.width = `${w}px`;
+      resized();
+      const h = $('.pp > .tp-head', prsPane()), k = $('.pa-keyt', h);
+      const gave = !!h.querySelector('[data-gone], [data-bare]') || (k.dataset.l != null && k.textContent !== k.dataset.l);
+      return { w, fold: !btn() ? 'none' : shown() ? (btn().dataset.fold || 'label') : 'gone', gave };
+    });
+    host.style.width = '';
+    resized();
+    const rank = { label: 0, icon: 1, gone: 2, none: 3 }, folds = at.map(a => a.fold);
+    check('w131c: 640px to 240: its label wide, its icon narrower, gone narrowest; it folds only further as the pane narrows',
+      [folds[0], folds.includes('icon'), folds[folds.length - 1], folds.every((f, i) => !i || rank[f] >= rank[folds[i - 1]])], ['label', true, 'gone', true]);
+    check('w131c: while its label or icon shows, none of the head\'s words gave way', at.filter(a => a.fold !== 'gone' && a.gave).map(a => a.w), []);
+    check('w131c: gone from the head, it is still the ⋯\'s item', menuLabels(CB.prs.menu()).includes('Copy for chat'), true);
+    const was = PRS.recorded;
+    PRS.recorded = [];
+    CB.prs.refresh();
+    await until(() => !CB.prs.busy() && !!btn() && btn().disabled, 3000, false);
+    const off = copied.length;
+    if (btn()) btn().click();
+    check('w131c: with no PR in its ledger yet it stays, off, saying why, and a click copies nothing',
+      [shown(), btn() ? btn().disabled : null, btn() ? btn().title : null, copied.length - off], [true, true, `No PRs yet: ${KEY}'s ledger entry records none`, 0]);
+    PRS.recorded = was;
+    CB.prs.refresh();
+    await until(() => !CB.prs.busy() && !!btn() && !btn().disabled, 3000, false);
     CB.actions = actions;
   }
 

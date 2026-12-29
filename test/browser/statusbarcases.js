@@ -285,13 +285,20 @@
     await until(() => drops() === 'indent link branch path', 5000, 'the bar has dropped what it needs');
     check('narrow, the bar has dropped the indent, Copy link and the branch, its path the file\'s name alone, the caret and the file\'s facts kept; nothing cut off',
       [drops(), crumbWords(), ['sbPos', 'sbEol', 'sbEnc'].map(id => shown(q('#' + id))), spills(), NARROWGUARD.cut(bar())], ['indent link branch path', ['store.go'], [true, true, true], false, []]);
-    // W122c: o-chrome's find: the branch drawn "…/…" past its 12px box, its least cut wider than its room
+    // W122c: o-chrome's find: the branch drawn "…/…" past its 12px box, its least cut wider than its room.
+    // G-34: beside Pull's 24px at the least, the 160px sidebar has no room for the branch's icon either:
+    // it is named by the branch, not drawn (data-bn none; it was "icon" beside a 16px Pull)
     const bi = q('#viewChanges .cvp-bi');
-    check('narrow, with no room for the branch\'s first word the head keeps the branch as its icon alone, named by the branch, its base whole, nothing past its box, with Pull its count alone',
+    check('narrow, with no room for the branch\'s first word nor its icon beside Pull the head names the branch by its icon, not drawn, its base whole, nothing past its box, with Pull its count alone',
       [shown(q('#viewChanges .cvp-bn')), q('#viewChanges .cvp-top').dataset.bn, shown(bi), bi.getAttribute('role'), bi.getAttribute('aria-label'), q('#viewChanges .tp-key').title.startsWith('me/ACME-12, '),
         words(q('#viewChanges .cvp-base')), wbutil.overflows(q('#viewChanges .cvp-bn')), wbutil.overflows(q('#viewChanges .cvp-key')), wbutil.overflows(q('#viewChanges .tp-key')),
         pull().hasAttribute('data-tight'), shown(pull().querySelector('svg')), shown(pull().querySelector('.cv-pull-label')), words(pull().querySelector('.cv-pull-n')), NARROWGUARD.cut(q('#viewChanges .tp-head'))],
-      [false, 'icon', true, 'img', 'me/ACME-12', true, 'origin/main', false, false, false, true, false, false, '3', []]);
+      [false, 'none', true, 'img', 'me/ACME-12', true, 'origin/main', false, false, false, true, false, false, '3', []]);
+    { // G-34: Pull as its count alone ("3") is 24px wide at the least: 11.5px either side of its middle is its own
+      const p = pull(), r = p.getBoundingClientRect(), x = (r.left + r.right) / 2, y = (r.top + r.bottom) / 2, mine = (a, b) => { const el = document.elementFromPoint(a, b); return !!el && (el === p || p.contains(el)); };
+      check('G-34: narrow, Pull as its count alone ("3") is 24px wide at the least, its clicks 11.5px left, right, above and below its middle',
+        [r.width >= 24, mine(x - 11.5, y), mine(x + 11.5, y), mine(x, y - 11.5), mine(x, y + 11.5)], [true, true, true, true, true]);
+    }
     { // W122c2: a base longer than origin/main: past the key at 160 on the base round
       const refresh = b => { CHG.all.base = b; for (const r of CHG.all.repos) r.base = b; q('#lpHead [data-act="menu"]').click(); qa('#menu:not(.hidden) > div, .cb-menu [role="menuitem"]').find(m => words(m) === 'Refresh').click(); closeMenus(); };
       const base = () => q('#viewChanges .cvp-base'), LONG = 'origin/release/2026-12-hotfix';

@@ -261,6 +261,8 @@ test('Clean up this ticket… is a dialog in a ticket\'s own workspace alone, op
 test('the terminals\' commands: new ones in the workspace, Clear History and Kill writes on the one shown, Kill held 5 s', () => {
   const TERM = ctx('terminal', { terminal: 'api-sh' }), BOARD = ctx('board');
   assert.ok(applies('term.new.shell', BOARD), 'a new terminal beside the Board too');
+  assert.deepStrictEqual(['shell', 'claude', 'codex'].map(k => cmd('term.new.' + k).title), ['New shell terminal', 'New Claude terminal', 'New Codex terminal'],
+    'in sentence case: shell is no name, Claude and Codex are (Z4-10)');
   ui.active = null;
   assert.ok(!applies('term.new.shell', ctx('board')), 'not without a workspace');
   ui.active = API.path;

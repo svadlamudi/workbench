@@ -56,8 +56,11 @@
 .cvp .tp-head > #tbPull svg { width: 12px; height: 12px; color: inherit; }
 .cvp .tp-head > #tbPull .ld-spin { margin-right: 0; }
 .cvp .tp-head > #tbPull[data-pulling] svg { display: none; }
-/* too narrow for the branch's shortest cut beside it, Pull is its count alone (changes.js fitBranch) */
-.cvp .tp-head > #tbPull[data-tight] { margin-left: 4px; padding: 0 4px; }
+/* too narrow for the branch's shortest cut beside it, Pull is its count alone (changes.js fitBranch),
+   24px wide at the least, its count in the middle (G-34: a bare "6" was 16px). Its clicks are its box:
+   a larger area drawn past it would pass under the sidebar's splitter at its edge. fitBranch measures
+   it as it is */
+.cvp .tp-head > #tbPull[data-tight] { margin-left: 4px; padding: 0 4px; min-width: var(--hit-min, 24px); justify-content: center; }
 .cvp .tp-head > #tbPull[data-tight][data-n] > :is(svg, .cv-pull-label) { display: none; }
 .cvp-top[data-tight]:not([data-bn]) .cvp-bi { display: none; }
 /* not even the branch's first word fits: the branch is its icon alone, named by it (changes.js lone),

@@ -22,8 +22,10 @@
 // Alt+Shift+F9 walk the unresolved comments, opening each at its line with its card. A reply posts
 // to GitHub after a 5s hold with Undo, from here and from the Comments pane alike, which lists the
 // reviewers' threads beside the review's own through CB.prFeedback (the same reads and writes). The PR
-// announcement, in that ⋯ too, copies the ticket's PRs as its ledger records them, in the words the
-// profile gives it. 760px and wider, the picked PR's facts and threads show beside the rows.
+// announcement (its label the profile's), a button at the head's right end and an item of
+// that ⋯ too, copies the ticket's PRs as its ledger records them, in the words the profile gives it;
+// short of room the button is its icon, then gives way to the ⋯ (fitAnnounce). 760px and wider, the
+// picked PR's facts and threads show beside the rows.
 // Maximized for a ticket's space it is the ship stages. With GitHub off (the profile's github
 // feature) it reads nothing of GitHub: the PRs the ledger records, their links and the PR
 // announcement. The pure helpers are prsutil's.
@@ -365,10 +367,18 @@
     mergeMoves(merges);
     pane.dataset.tier = tierNow();
     fitMergeActs();
+    fitAnnounce();
     stripTitle();
     const now = pane.querySelector('.tp-body');
     if (now) now.scrollTop = top;
     if (focused) { const el = pane.querySelector(focused); if (el) el.focus({ preventScroll: true }); }
+  }
+
+  // announceHTML is the PR announcement's button in the head (prsutil.announcementButton): its tooltip
+  // the message it copies, or off with why (no ticket's, or its ledger records no PR yet).
+  function announceHTML(sp, tool) {
+    const b = U.announcementButton(tool, U.announceText(sp.info));
+    return `<button class="pp-ann" data-pp="announce" title="${esc(b.title)}" aria-label="${esc(b.label)}"${b.disabled ? ' disabled' : ''}>${P.ic('copy', 12)}<span class="pp-ann-l">${esc(b.label)}</span></button>`;
   }
 
   // unknownHTML says why the workspace's pull requests could not be listed, with Try again.
@@ -426,7 +436,7 @@
     // (Z6-24): on Feedback it is the older of the PRs' and the feedback's reads
     const fbAt = tab === TAB_FEEDBACK && sp.feedback ? Date.parse(sp.feedback.fetchedAt) : NaN, readAt = sp.readAt && !Number.isNaN(fbAt) ? Math.min(sp.readAt, fbAt) : sp.readAt || (Number.isNaN(fbAt) ? 0 : fbAt);
     const read = gh && readAt ? P.age(Date.now() - readAt > STALE ? P.when(readAt) : `read ${P.when(readAt)}`, { stale: Date.now() - readAt > STALE, tip: `Read from GitHub ${P.whenTip(readAt)}` }) : '';
-    const head = P.head({ key: `${tool.n} pull request${tool.n === 1 ? '' : 's'}`, keyShort: `${tool.n} PR${tool.n === 1 ? '' : 's'}`, ui: true, status: word.text, tone: word.tone, right: read, tip: tool.key });
+    const head = P.head({ key: `${tool.n} pull request${tool.n === 1 ? '' : 's'}`, keyShort: `${tool.n} PR${tool.n === 1 ? '' : 's'}`, ui: true, status: word.text, tone: word.tone, right: read + announceHTML(sp, tool), tip: tool.key });
     // the stage tabs (D-panesB-10): a mark on the first stage not done, ticks on those done; the
     // Feedback count is the Open chip's once the feedback of every PR is read, the PRs' own threads before
     const fbRead = counts ? U.readOf(list(sp.feedback.prs).map(x => x.url), tool.prs) : null;
@@ -1331,7 +1341,23 @@
     const tops = new Set([...acts.children].filter(b => b.getClientRects().length).map(b => Math.round(b.getBoundingClientRect().top)));
     acts.classList.toggle('fit', tops.size > 1);
   }
-  const refit = () => { if (pane.clientWidth !== fitMergeActs.w) fitMergeActs(); };
+  // fitAnnounce gives the head's PR announcement button way before any of the head's words: a step at a
+  // time, its label (its icon stays, its name its tooltip's), then the button itself (its item in the
+  // slot head's ⋯ stays), each step fitting the head again (pane.js fitHead) until none of its words
+  // had to give way. It measures again as the pane's width changes.
+  function fitAnnounce() {
+    const h = pane.querySelector('.pp > .tp-head'), b = h && h.querySelector(':scope > [data-pp="announce"]');
+    if (!b || !h.getClientRects().length || !CB.pane.fitTabs) return;
+    const k = h.querySelector('.pa-keyt');
+    const gave = () => !!h.querySelector('[data-gone], [data-bare]') || (!!k && k.dataset.l != null && k.textContent !== k.dataset.l);
+    for (const fold of ['', 'icon', 'gone']) {
+      if (fold) b.dataset.fold = fold; else delete b.dataset.fold;
+      CB.pane.fitTabs(pane);
+      if (!gave()) return;
+    }
+  }
+  const refit = () => { if (pane.clientWidth !== fitMergeActs.w) { fitMergeActs(); fitAnnounce(); } };
+  if (document.fonts) document.fonts.addEventListener('loadingdone', fitAnnounce);
   if (typeof ResizeObserver === 'function') new ResizeObserver(() => { recol(); refit(); }).observe(pane);
   addEventListener('resize', () => { recol(); refit(); });
   CB.pane.summary('prs', summaryLine);

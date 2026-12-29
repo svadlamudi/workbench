@@ -1,6 +1,6 @@
 'use strict';
 // restartnarrowcases.js: the restart dialog (restart.js) under 900px wide (PLAN 4.6), run in
-// restartnarrow.html on the app as it ships. The top page runs it in a frame 820 x 900, one 360 x 900 (w130b), and one
+// restartnarrow.html on the app as it ships. The top page runs it in a frame 820 x 900, one 360 x 900 (w130b), one 320 x 900 (w131b), and one
 // 1000 x 900 that it narrows to 820 and 560 and widens again on the frame's word; run.mjs's 412 and 380
 // frames (narrow.js) run it in the page itself. In each the dialog opens by itself on world typical:
 //   one column, the dialog the window less 48 (less 16 under 640), the one preview folded out under
@@ -14,7 +14,7 @@
 // Nothing is posted. It writes {cases, error} into #out.
 (() => {
   const OUT = { cases: [] };
-  const RUNS = [[820, 'fold'], [360, 'fold'], [1000, 'resize']];
+  const RUNS = [[820, 'fold'], [360, 'fold'], [320, 'fold'], [1000, 'resize']];
   const ARGS = new URLSearchParams(location.search), MODE = ARGS.get('mode') || 'fold';
   const inFrame = !!location.hash, outer = window.parent === window && !location.hash && !window.NARROW;
   const check = (label, got, want) => OUT.cases.push({ label, ok: JSON.stringify(got) === JSON.stringify(want), got, want });
@@ -44,6 +44,20 @@
     return dialog();
   };
 
+  // w131b: the foot's note reads whole and the buttons stay whole, in the dialog and the window: beside
+  // the buttons where they leave it a few words a line (412 and up, as before), on the foot's first
+  // line above them under that (380, 360, 320; at 320 "stopped" was cut in a 34px column)
+  function footWhole(AT, m) {
+    const ft = $1('.wm-ft', m), fl = $1('.wm-fl', ft), btns = $all('.btn', ft), box = el => el.getBoundingClientRect();
+    const inside = (a, b) => a.left >= b.left - 0.5 && a.right <= b.right + 0.5 && a.top >= b.top - 0.5 && a.bottom <= b.bottom + 0.5;
+    const win = { left: 0, top: 0, right: innerWidth, bottom: innerHeight }, stacked = innerWidth <= 380;
+    const above = btns.every(b => box(fl).bottom <= box(b).top + 0.5), beside = btns.every(b => box(fl).right <= box(b).left + 0.5 && box(fl).top < box(b).bottom);
+    check(`${AT}: w131b: the foot's note reads whole ${stacked ? 'on the foot\'s first line, the buttons under it' : 'beside the buttons'}; the buttons whole, in the dialog and the window`,
+      [text($1('.wm-fnote', ft)), fl.scrollWidth <= fl.clientWidth + 0.5 && fl.scrollHeight <= fl.clientHeight + 0.5, stacked ? above : beside,
+        btns.map(b => [text(b), b.scrollWidth <= b.clientWidth + 0.5, inside(box(b), box(m)) && inside(box(b), win)])],
+      ['Not now leaves all 5 stopped in Home, each with its own Resume.', true, true, [['Not now', true, true], ['Resume 5', true, true]]]);
+  }
+
   async function fold() {
     const W = innerWidth, AT = `${W} wide`, m = await opened();
     if (!m) return;
@@ -65,6 +79,7 @@
     await sleep(50);
     check(`${AT}: a click on PROJ-15 carries it there; the keyboard stays on the list`, [under(), inView('PROJ-15'), document.activeElement === list()], ['PROJ-15', true, true]);
     check(`${AT}: no word is cut inside`, WORDCUT.mid(m), []);
+    footWhole(AT, m);
     if (window.NARROWGUARD) check(`${AT}: no button cut off, no toast squeezed`, [NARROWGUARD.cut(m), NARROWGUARD.toasts()], [[], []]);
     check(`${AT}: nothing was posted`, RS.calls, []);
     // w128u3 (o-home's walk at 412): a row the browser scrolls into view itself (Tab, find in page)
@@ -85,11 +100,13 @@
   // clears scrolls the last row into view, then the first, as the browser does by itself (Tab, find in
   // page): [the body scrolls, the last row ends above the foot, the first starts under the bar, the
   // room kept clear (scroll-padding) is the header and bar's height at the top and the foot's at the
-  // bottom as they stand]
+  // bottom as they stand, up to the whole pixel (w131b). A row may end under half a pixel past: the
+  // body scrolls by whole pixels, its rows sit on fractions of one]
   function clears(m) {
     const form = $1('.form', m), rows = $all('.rs-li', m), first = rows[0], last = rows[rows.length - 1];
     const hd = $1('.wm-hd', m), bar = $1('.rs-bar', m), ft = $1('.wm-ft', m), cs = getComputedStyle(form);
-    const room = [parseFloat(cs.scrollPaddingTop), parseFloat(cs.scrollPaddingBottom)], want = [hd.offsetHeight + bar.offsetHeight, ft.offsetHeight];
+    const h = el => el.getBoundingClientRect().height;
+    const room = [parseFloat(cs.scrollPaddingTop), parseFloat(cs.scrollPaddingBottom)], want = [Math.ceil(h(hd) + h(bar)), Math.ceil(h(ft))];
     form.scrollTop = 0;
     last.scrollIntoView({ block: 'nearest' });
     const lastBottom = last.getBoundingClientRect().bottom, footTop = ft.getBoundingClientRect().top;

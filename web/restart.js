@@ -172,16 +172,24 @@
     return d;
   }
 
+  // heightOf is el's border box's height in layout pixels, unrounded: offsetHeight rounds it, and a rect
+  // is scaled while the dialog makes its entrance
+  function heightOf(el) {
+    const cs = getComputedStyle(el), f = k => parseFloat(cs[k]) || 0;
+    return cs.boxSizing === 'border-box' ? f('height') : f('height') + f('paddingTop') + f('paddingBottom') + f('borderTopWidth') + f('borderBottomWidth');
+  }
+
   // stick reads, once the dialog is drawn, at each paint (its counts and foot change) and as the window
   // resizes (the bar and foot wrap), where the sticky bar and preview sit under the header, and how
   // much of the body the header and bar cover at its top and the foot at its bottom: what a scroll into
-  // view the browser makes itself (Tab, find in page) keeps clear of
+  // view the browser makes itself (Tab, find in page) keeps clear of: their heights unrounded, then up
+  // to the whole pixel (w131b: the foot's 74.67px kept as 74 left a row 0.67px under it at 380)
   function stick(d) {
     if (d.closed) return;
     const hd = $('.wm-hd', d.m), bar = $('.rs-bar', d.m), ft = $('.wm-ft', d.m), gap = parseFloat(getComputedStyle($('.form', d.m)).rowGap) || 0;
     d.m.style.setProperty('--rs-hd-h', `${hd.offsetHeight}px`);
-    d.m.style.setProperty('--rs-top-h', `${hd.offsetHeight + bar.offsetHeight}px`);
-    d.m.style.setProperty('--rs-ft-h', `${ft ? ft.offsetHeight : 0}px`);
+    d.m.style.setProperty('--rs-top-h', `${Math.ceil(heightOf(hd) + heightOf(bar))}px`);
+    d.m.style.setProperty('--rs-ft-h', `${ft ? Math.ceil(heightOf(ft)) : 0}px`);
     d.m.style.setProperty('--rs-prev-top', `${hd.offsetHeight + bar.offsetHeight + gap}px`);
   }
 

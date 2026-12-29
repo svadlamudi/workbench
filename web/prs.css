@@ -188,3 +188,13 @@
 .vstrip button[data-rtool="prs"][data-pr-tone="fail"]::after { background: var(--fail); }
 .vstrip button[data-rtool="prs"][data-pr-tone="you"]::after { background: var(--you); }
 .vstrip button[data-rtool="prs"][data-pr-tone="done"]::after { background: var(--done); }
+/* the PR announcement's button (its label the profile's) at the head's right end, quiet as the head's other
+   controls: short of room it is its icon, then gone to the slot head's ⋯ (prs.js fitAnnounce) */
+.pa.pp > .tp-head { grid-template-columns: minmax(0, auto) minmax(0, auto) minmax(0, auto) minmax(0, 1fr) auto auto; }
+.pa.pp > .tp-head > .pp-ann { grid-column: 6; display: inline-flex; align-items: center; gap: 5px; height: var(--h-ctl, 24px); margin-right: 4px; padding: 0 6px; border: 0; border-radius: 6px; background: none; font: inherit; font-size: var(--fs-xs, 11.5px); color: var(--text-dim); white-space: nowrap; cursor: pointer; }
+.pa.pp > .tp-head > .pp-ann:hover:not(:disabled) { background: var(--g-35); color: var(--g-ff); }
+.pa.pp > .tp-head > .pp-ann:disabled { opacity: .5; cursor: default; }
+.pa.pp > .tp-head > .pp-ann > svg { flex: none; width: 12px; height: 12px; }
+.pa.pp > .tp-head > .pp-ann[data-fold="icon"] { padding: 0 6px; }
+.pa.pp > .tp-head > .pp-ann[data-fold="icon"] > .pp-ann-l { display: none; }
+.pa.pp > .tp-head > .pp-ann[data-fold="gone"] { display: none; }

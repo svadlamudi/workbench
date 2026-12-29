@@ -248,7 +248,7 @@
     const head = `<div class="hm-head"><h2>Needs you</h2><b class="hm-n" data-count="asks" title="${esc(needing().tip)}: the same number as the Home badge">${needing().n}</b><span class="hm-dim hm-headsub wclip">${esc(sub)}</span>`
       + againHTML()
       + (f ? `<button class="hm-filter hit" data-act="unfilter" title="Show every state again">Only ${esc(segOf(f).label || H.STATE_WORDS[f])} ${CB.icon('x', 12)}</button>` : '')
-      + `<span class="hm-keys" aria-hidden="true"><span class="hm-key"><span class="kd">j</span><span class="kd">k</span> move</span><span class="hm-key"><span class="kd">↵</span> go</span><span class="hm-key"><span class="kd">⌘↵</span> send</span></span></div>`;
+      + `<span class="hm-keys" aria-hidden="true"><span class="hm-keys-ic" title="j k move · ↵ go · ⌘↵ send">${CB.icon('help', 12)}</span><span class="hm-key"><span class="kd">j</span><span class="kd">k</span> move</span><span class="hm-key"><span class="kd">↵</span> go</span><span class="hm-key"><span class="kd">⌘↵</span> send</span></span></div>`;
     const status = ui.status ? `<div class="hm-sent" data-status="${esc(ui.status.status)}">${esc(statusWords(ui.status))}</div>` : '';
     const lit = f ? segOf(f).n || 0 : 0, words = (f === 'parked' && REST_NO_ASK[segOf(f).label]) || NO_ASK[f];
     const empty = f ? `${lit} workspace${lit === 1 ? '' : 's'} ${words[lit === 1 ? 0 : 1]}. Nothing for you there.` : 'Nothing needs you right now.';

@@ -436,7 +436,10 @@
 
   // ---- terminals
 
+  // KIND_WORDS name a terminal's kind where it starts a sentence ("Shell terminal · exited"); KIND_MID
+  // inside one, in sentence case: shell is no name, Claude and Codex are (Z4-10)
   const KIND_WORDS = { shell: 'Shell', claude: 'Claude', codex: 'Codex' };
+  const KIND_MID = { shell: 'shell', claude: 'Claude', codex: 'Codex' };
   // termWhere is where a new terminal shows: the slot the Terminals pane is docked in now.
   function termWhere() {
     const slot = CB.dock && CB.rp && CB.rp.slots && has(CB.dock, 'slotOf') ? CB.dock.slotOf('terminal', CB.rp.place(), CB.rp.slots.key()) : '';
@@ -444,7 +447,7 @@
   }
   for (const [kind, priority] of [['shell', 60], ['claude', null], ['codex', null]]) {
     command({
-      id: 'term.new.' + kind, title: `New ${KIND_WORDS[kind]} terminal`, subtitle: () => termWhere(), icon: 'terminal', keywords: ['terminal', 'session', 'tmux', kind],
+      id: 'term.new.' + kind, title: `New ${KIND_MID[kind]} terminal`, subtitle: () => termWhere(), icon: 'terminal', keywords: ['terminal', 'session', 'tmux', kind],
       when: ctx => !!wsOf(ctx) && has(CB.term, 'newSession'), origins: ['terminal'], ...(priority ? { suggest: { terminal: priority } } : {}),
       run: () => quiet(CB.term.newSession(kind)),
     });

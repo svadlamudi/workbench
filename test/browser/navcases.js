@@ -716,6 +716,10 @@
         const step = r.querySelector('.wn-step'), x = r.querySelector('.wn-close'), s = step.getBoundingClientRect(), b = x.getBoundingClientRect();
         check('AX-02: a focused Tree row shows its ✕ beside its step, the step whole, not under the ✕',
           [document.activeElement === r, getComputedStyle(x).display, getComputedStyle(step).visibility, s.right <= b.left + 0.5, step.scrollWidth <= step.clientWidth + 1], [true, 'grid', 'visible', true, true]);
+        // G-34: drawn 20px, the ✕ takes a 24px square of clicks: 11px left, right, above and below its middle are its own
+        const cx = (b.left + b.right) / 2, cy = (b.top + b.bottom) / 2, mine = (px, py) => { const el = document.elementFromPoint(px, py); return !!el && (el === x || x.contains(el)); };
+        check('G-34: a Tree row\'s ✕, drawn 20px, takes clicks 11px left, right, above and below its middle',
+          [Math.round(b.width), Math.round(b.height), mine(cx - 11, cy), mine(cx + 11, cy), mine(cx, cy - 11), mine(cx, cy + 11)], [20, 20, true, true, true, true]);
         r.blur();
       }
       $1('#wsnav .wn-sec.parked .wn-shead').click();

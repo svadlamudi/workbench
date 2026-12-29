@@ -89,7 +89,12 @@
 .rs .rs-meta code { min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
 .rs .rs-meta span + span { min-width: 0; color: var(--wm-ink); }
 
-/* the foot's note says what the buttons do, whole, with no alert mark: nothing is wrong */
+/* the foot's note says what the buttons do, whole, with no alert mark: nothing is wrong. In a foot
+   350px wide or more (at text size 13; 412 and up) it sits beside the buttons, 100px at the least; in
+   a narrower one it takes the foot's first line and the buttons go under it together (its basis is
+   the whole line there, a few pixels' room past 350 multiplied out of it). w131b: at 320 it had 34px
+   beside them, "stopped" cut, at 360 74px */
+.rs.wm .wm-fl { flex: 1 1 clamp(calc(100px * var(--k, 1)), calc((350px * var(--k, 1) - 100%) * 999), 100%); }
 .rs .wm-fnote { white-space: normal; }
 .rs .wm-fnote > span { overflow: visible; }
 .rs .wm-fnote svg { display: none; }
