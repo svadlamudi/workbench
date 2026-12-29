@@ -514,10 +514,13 @@ const prsutil = (() => {
 
   // announcementButton is the PR announcement's button in a workspace's PRs tool (tool, toolOf's) with
   // the message it copies (text, announceText's): {label, title, disabled}, its tooltip the announcement's
-  // tip and the message, or why it is off: the workspace is no ticket's, or its ledger records no PR.
+  // tip and the message, or why it is off: the workspace is no ticket's, or its ledger records no PR,
+  // which beside PRs GitHub lists (tool.n) says they are not recorded on the ticket yet, and how they
+  // get there.
   function announcementButton(tool, text) {
-    const a = announcement();
-    const why = !tool.ticket ? `${a.label} lists a ticket's PRs: this workspace is no ticket's` : !text ? `No PRs yet: ${tool.key}'s ledger entry records none` : '';
+    const a = announcement(), n = tool.n || 0;
+    const unrecorded = `${n === 1 ? 'Its pull request is' : `Its ${n} pull requests are`} on GitHub but not recorded on ${tool.key} yet: ${a.label} copies the PRs its ledger entry records, which its session records as it opens them`;
+    const why = !tool.ticket ? `${a.label} lists a ticket's PRs: this workspace is no ticket's` : text ? '' : n ? unrecorded : `No PRs yet: ${tool.key}'s ledger entry records none`;
     return { label: a.label, title: why || `${a.tip}\n\n${text}`, disabled: !!why };
   }
 

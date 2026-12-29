@@ -1205,8 +1205,11 @@
     await until(() => !CB.prs.busy() && !!btn() && btn().disabled, 3000, false);
     const off = copied.length;
     if (btn()) btn().click();
-    check('w131c: with no PR in its ledger yet it stays, off, saying why, and a click copies nothing',
-      [shown(), btn() ? btn().disabled : null, btn() ? btn().title : null, copied.length - off], [true, true, `No PRs yet: ${KEY}'s ledger entry records none`, 0]);
+    // w132a: GitHub lists its PRs, the ledger none: the reason agrees with the PRs the pane shows, never
+    // "No PRs yet" beside them
+    check('w131c, w132a: with no PR in its ledger yet it stays, off, saying why in words that agree with the PRs listed, and a click copies nothing',
+      [shown(), btn() ? btn().disabled : null, btn() ? btn().title : null, prsPane().querySelectorAll('.pp-pr').length, copied.length - off],
+      [true, true, `Its ${PRS.prs.length} pull requests are on GitHub but not recorded on ${KEY} yet: Copy for chat copies the PRs its ledger entry records, which its session records as it opens them`, PRS.prs.length, 0]);
     PRS.recorded = was;
     CB.prs.refresh();
     await until(() => !CB.prs.busy() && !!btn() && !btn().disabled, 3000, false);

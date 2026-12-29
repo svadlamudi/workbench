@@ -858,11 +858,17 @@ const reviewutil = (() => {
     const t = String(error || '').trim().replace(/\bclaude(?=\s)/g, 'Claude') || 'Claude did not answer';
     return t[0].toUpperCase() + t.slice(1);
   }
-  const queuedWhy = phase => (phase && phase.error ? `last try: ${phase.error.replace(REASON_CODE, '')}` : 'goes when the agent is idle');
-  // sendNowWhy is why Send now cannot go for a queued round (Z7-09): its agent has not registered
-  // yet, so the server refuses until it has; '' when it can go.
+  // An agent not registered yet is no failure: the round waits for it to start, said in words, no
+  // code, no session id, no "last try" (Z7-09).
   const NOT_REGISTERED = /has not registered yet/;
-  const sendNowWhy = round => (round && NOT_REGISTERED.test(String(round.lastError || '')) ? 'The agent is still starting: Send now works once it is up, and the round goes by itself then' : '');
+  const starting = error => NOT_REGISTERED.test(String(error || ''));
+  const queuedWhy = phase => (phase && starting(phase.error) ? 'waits for the agent to start, then goes by itself'
+    : phase && phase.error ? `last try: ${phase.error.replace(REASON_CODE, '')}` : 'goes when the agent is idle');
+  // startingWhy is why Send now cannot go while the agent named by error (a round's lastError, a
+  // conflict's detail) has not registered yet, so the server refuses until it has; '' when it can go.
+  // sendNowWhy is the same of a queued round (Z7-09).
+  const startingWhy = error => (starting(error) ? 'The agent is still starting: Send now works once it is up, and the round goes by itself then' : '');
+  const sendNowWhy = round => startingWhy(round && round.lastError);
 
   // queuedRounds are a review's rounds waiting to reach the agent, those asking for changes and the
   // approvals alike, oldest first.
@@ -904,7 +910,7 @@ const reviewutil = (() => {
       const verdict = approved ? `approved${covers ? ` (covers ${covers})` : ''}${queued ? ', queued' : ticket && !r.delivered ? ', not sent' : ''}`
         : queued ? 'changes requested, queued' : r === pending || ((gh || r.author) && !r.delivered) ? 'changes requested, not sent yet' : 'changes requested';
       return `Round ${r.n}${covers && !approved ? ` (${covers})` : ''}${by ? `, by ${authorLabel(r)}` : ''}: ${verdict}${Number.isNaN(at) ? '' : ', ' + when(at)}`
-        + `${n ? ` · ${n} comment${n === 1 ? '' : 's'}${gh ? ' from GitHub' : ''}` : ''}${queued && r.lastError ? `\n  last try: ${r.lastError}` : ''}`;
+        + `${n ? ` · ${n} comment${n === 1 ? '' : 's'}${gh ? ' from GitHub' : ''}` : ''}${queued && r.lastError ? `\n  ${queuedWhy({ error: r.lastError })}` : ''}`;
     }).join('\n');
   }
 
@@ -1338,6 +1344,22 @@ const reviewutil = (() => {
     (drafts && drafts < open ? `: your ${drafts} draft${drafts === 1 ? '' : 's'} and ${open - drafts} sent before that ${open - drafts === 1 ? 'is' : 'are'} still open` : '')
     + (left ? ` · ${left} left out` : '') + ':';
 
+  // foldedLine is a line of Send round's Details as its folded summary says it, max letters at most
+  // (A2-17): whole, else by its parts (" · "), each short of what its colon explains, else the parts
+  // that fit, else its first words; a count never cut from its noun, "left out" never dropped for an
+  // explanation.
+  function foldedLine(line, max = 80) {
+    const t = String(line || '').replace(/[:.]\s*$/, '').trim();
+    if (t.length <= max) return t;
+    const parts = t.split(' · ').map(p => p.split(': ')[0]), fit = [];
+    for (const p of parts) if ([...fit, p].join(' · ').length <= max) fit.push(p);
+    if (fit.length && fit[0] === parts[0]) return fit.join(' · ');
+    const words = parts[0].split(' '), out = [];
+    for (const w of words) if ([...out, w].join(' ').length + 1 <= max) out.push(w); else break;
+    while (out.length > 1 && /^[\d,]+$/.test(out[out.length - 1])) out.pop();
+    return `${out.join(' ').replace(/[,;]$/, '')}…`;
+  }
+
   // holdText is the toast of a round held for its Undo window before it goes; undoneText the toast
   // once Undo took it back, held or queued.
   const holdText = (n, key) => `Sending round ${n} to ${key ? `${key}'s agent` : 'the agent'}…`;
@@ -1358,11 +1380,13 @@ const reviewutil = (() => {
   // A round held for the session's helpers (bg-hold-approve) says what it waits for, by name.
   function queuedOutcome(r, key, prompt, { waiting = '', queued = [], verdict = '', helpers = [] } = {}) {
     const c = r.conflict || {}, who = r.session || c.name || (key ? `${key}'s Claude session` : "the workspace's claude terminal");
-    const res = { ok: true, queued: true, session: r.session || c.name || '', prompt, retry: false, copy: false, sendNow: true, confirm: false, warn: false, answer: '', rounds: [] };
+    const res = { ok: true, queued: true, session: r.session || c.name || '', prompt, retry: false, copy: false, sendNow: true, why: startingWhy(c.detail), confirm: false, warn: false, answer: '', rounds: [] };
     if (c.error === CONFLICT_HELPERS && !list(r.ahead).length) return { ...res, text: heldText(r.round || '?', verdict, helpers, c.detail) };
     if (c.error === CONFLICT_EXTERNAL) return { ...res, text: `Queued: ${conflictText(c, key)}`, copy: !!prompt, sendNow: false };
     if (c.error === NO_SESSION) return { ...res, start: true, text: `Queued: ${key || 'this workspace'} has no Claude session to send it to, and no conversation to resume` };
     if (c.error === CONFLICT_FAILED) return { ...res, warn: true, text: `Queued: sending it failed${c.detail ? ` (${c.detail})` : ''}, and it is tried again shortly` };
+    // an agent still starting: the round goes by itself once it is up, Send now off till then (Z7-09)
+    if (res.why && !list(r.ahead).length) return { ...res, text: 'Queued: the agent is still starting, and the round goes by itself once it is up' };
     const when = `sends when ${who} is idle${c.error === 'waiting' ? ` (it waits for you${c.detail ? ': ' + c.detail : ''})` : ''}`, ahead = list(r.ahead);
     const waits = c.error === 'waiting' ? who : ahead.length ? waiting : '';
     if (waits && key && r.round) {
@@ -1921,7 +1945,7 @@ const reviewutil = (() => {
     reviewStart, mergeComment, dropComment, submitPlan, planText, filesText, conflictText, submitOutcome, sendNowOutcome, repoOf, inScope, covers, namesFiles, leavesCode,
     reviewFoot, approvedToast, stranded, START_LABEL, roundOpener, sameScope, ROUND_PHASES, DELIVERED, roundPhase, latestRound, agentOf, sentToast, renumbered, sentLine, queuedRounds, queuedWhy, queuedText, roundsText, againText, roundsTip, scopeChoices, scopeStart, shippedOf, SHIPPED_WHY, mergedNote, PICK_VERDICT, startVerdict, approveWait, scopeOnVerdict, scopeOf, scopeText, leftOutText,
     CODE_LEFT_OUT, restAfter, restText, repoProgress, VERDICT_CHANGES, VERDICT_APPROVED, VERDICT_APPROVE, COVERS_ALL, COVERS_REPO, COVERS_FILES, UPDATE_AMEND,
-    UPDATE_FOLLOW_UP, updateDefault, updateRepos, aheadText, updateText, pickedUpdates, submitBody, approvalLines, gateRounds, answerText, answerCopied, holdText, sendingText, startedFor, sendNowWhy, rewordFailText, undoneText, sendTitle, approveTitle, countNote, goesText,
+    UPDATE_FOLLOW_UP, updateDefault, updateRepos, aheadText, updateText, pickedUpdates, submitBody, approvalLines, gateRounds, answerText, answerCopied, holdText, sendingText, startedFor, sendNowWhy, rewordFailText, undoneText, startingWhy, foldedLine, sendTitle, approveTitle, countNote, goesText,
     submitButton, sendNowTitle, MEDIA, MEDIA_WORDS, isMedia, spotPixels, clockText, spotLabel, frameLabel, mediaPlace, DOC, isDoc, isLines, KIND_PLAN, KIND_CODE,
     KIND_MEDIA, KIND_REPORTS, KINDS, KIND_WORDS, KIND_ON, PLAN_WORDS, CODE_WORDS, REPORTS_WORDS, commentKind, docPlace, docLabel,
     GH_COMMENT, GH_APPROVE, GH_REQUEST_CHANGES, githubRef, isGitHubDraft, githubGroups, githubStart, githubEvents, githubPRPlan, githubCountText,

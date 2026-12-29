@@ -200,7 +200,9 @@ body > .modal-back:has(~ .modal.wm), body > .modal.wm ~ .modal-back { background
 :root .modal.wm .dc-end-mark { width: 14px; color: var(--g-7e); }
 :root .modal.wm .dc-end .dc-note { display: inline; color: var(--g-8a); font-size: var(--fs-md, 12.5px); }
 :root .modal.wm .form .dc-check { display: flex; align-items: flex-start; gap: 10px; padding: 5px 8px; margin: 0 -8px; border-radius: var(--wm-r-btn); color: var(--wm-ink-row); font-size: var(--fs-base, 13px); cursor: default; }
-:root .modal.wm .form .dc-check.off { color: var(--text-disabled); }
+/* an option off for a reason its label says (End sessions with no terminal session: "No terminal
+   sessions for KEY"): its box is off, its words read, dim (w132c: --text-disabled was 1.63:1) */
+:root .modal.wm .form .dc-check.off { color: var(--wm-dim); }
 :root .modal.wm .form .dc-check input { margin: 2px 0 0; }
 :root .modal.wm .dc-opts { gap: 1px; margin: 0; }
 :root .modal.wm .dc-opts:not(:has(.dc-check:not(.hidden))) { display: none; }

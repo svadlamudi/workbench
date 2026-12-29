@@ -287,8 +287,17 @@
    before it (r14fable-2): the place's cap leaves it room (above), the tag's reviewer part goes under
    the cols tier (opened, the comment says it), then the tag is cut first and the place next, at its
    file, its line number kept; the word at the end stays whole. */
-.pa-cr > .tp-cr > .tp-tx { min-width: 55%; }
-.pa-cr > .tp-cr > .tp-tx:has(~ .pa-av):has(~ .pa-tag):has(~ .tp-ev) { min-width: 50%; } /* an agent's tagged row with its word: the avatar too */
+/* Where even that leaves the row's end no room (a docked pane under ~400px; 228 in a 380 window), the
+   end moves under, never past the row: the row wraps, its avatar and state word on a second line at
+   its right, the words taking the first line after the place (w132d: the word sat 60-66px past a 228px
+   row, never drawn). Only a row with no tag shown wraps: a tag gives way first, to its dot and then to
+   nothing (pane.js fitTags, which reads the row unwrapped), so a row that fits on one line, with or
+   without its tag, is laid out as it was. The words' floor stays under what the glyph and the place at
+   its 12ch (of its 11px code font) leave them, so they keep the first line. One line keeps the row's
+   26px; two have 3px over and under. */
+.pa-cr > .tp-cr:not(:has(> .pa-tag:not(.pa-tag-gone))) { flex-wrap: wrap; justify-content: flex-end; height: auto; min-height: var(--h-row-lg, 26px); padding-block: 3px; }
+.pa-cr > .tp-cr > .tp-tx { min-width: min(55%, calc(100% - 7.2 * var(--fs-2xs, 11px) - 31px)); }
+.pa-cr > .tp-cr > .tp-tx:has(~ .pa-av):has(~ .pa-tag):has(~ .tp-ev) { min-width: min(50%, calc(100% - 7.2 * var(--fs-2xs, 11px) - 31px)); } /* an agent's tagged row with its word: the avatar too */
 .pa-cr > .tp-cr > .pa-pl { flex: 0 1 auto; min-width: min(12ch, calc(var(--pa-pl, 17) * 1ch + 1px)); }
 .pa-cr > .tp-cr > .pa-tag { flex: 0 12 auto; min-width: 0; }
 .pa-cr > .tp-cr > .tp-ev { flex: none; }

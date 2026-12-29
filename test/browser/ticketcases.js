@@ -67,6 +67,13 @@
     check('no More button, no Copy split, no refresh button: one ⋯', [$all('.dd-copy, [data-act="more"], [data-act="dd-reload"], .dd-acts').length, $all('.tp-head [data-act="tp-menu"]').length], [0, 1]);
   }
 
+  // textEdges are the left edges, to the pixel, where the words of an open menu's rows start (T2-B,
+  // Z6-16: one, the layout items' icons in the menu's column and not in their words)
+  const textEdges = () => [...new Set([...document.querySelectorAll('#menu .cb-mi .cb-mlabel')].map(l => {
+    const t = document.createTreeWalker(l, NodeFilter.SHOW_TEXT, { acceptNode: n => (n.textContent.trim() ? NodeFilter.FILTER_ACCEPT : NodeFilter.FILTER_SKIP) }).nextNode(), r = document.createRange();
+    r.selectNodeContents(t);
+    return Math.round(r.getClientRects()[0].left);
+  }))];
   async function menu() {
     const slot = ['left', 'right', 'bottom'].find(sl => CB.panes.active(sl) === 'ticket');
     const headMenu = document.querySelector(`.pane-head[data-slot="${slot}"] [data-act="menu"]`);
@@ -80,6 +87,8 @@
     check('the ticket\'s items end with Copy ticket, Copy key and Refresh, each with its id', items.filter(([id]) => ['copy-ticket', 'copy-key', 'copy-link', 'open-jira', 'refresh'].includes(id)).slice(-3), [['copy-ticket', 'Copy ticket'], ['copy-key', 'Copy key'], ['refresh', 'Refresh']]);
     check('it holds what the ticket offers: Start session…', items.some(([id]) => id === 'start-session'), true);
     check('it has no Details…', items.some(([, label]) => /^Details/.test(label)), false);
+    check('T2-B: the one menu starts every row\'s words at one left edge, its layout items with the ticket\'s', [textEdges().length, all.some(l => /^Move to/.test(l))], [1, true]);
+    check('T2-B: the layout items keep the ids the user\'s order holds them by, their words as a slug', items.filter(([, label]) => /^(Move to|Layout for|Reset)/.test(label)).map(([id, label]) => id === label.toLowerCase().replace(/[^a-z0-9]+/g, '-')), items.filter(([, label]) => /^(Move to|Layout for|Reset)/.test(label)).map(() => true));
     check('the menu is the list menu.ticket', document.querySelector('#menu').dataset.order, 'menu.ticket');
     const calls = CALLS.length;
     [...document.querySelectorAll('#menu .mi')].find(m => m.dataset.mid === 'refresh').click();

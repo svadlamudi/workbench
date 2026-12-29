@@ -286,6 +286,12 @@ test('queuedWhy is the one line a queued round shows in Rounds and Comments', ()
   assert.equal(R.queuedWhy(R.roundPhase({ n: 4, queuedAt: '2026-01-01T00:00:00Z' })), 'goes when the agent is idle');
   assert.equal(R.queuedWhy(R.roundPhase({ n: 4, queuedAt: '2026-01-01T00:00:00Z', lastError: 'no conversation to resume' })), 'last try: no conversation to resume');
   assert.equal(R.queuedWhy(R.roundPhase({ n: 4, queuedAt: '2026-01-01T00:00:00Z', lastError: 'no-session: no conversation of PROJ-12 to resume' })), 'last try: no conversation of PROJ-12 to resume', 'the server\'s reason code is not for reading');
+  // Z7-09: an agent not registered yet is no failed try: words, no code, no session id, no "last try"
+  const starting = R.queuedWhy(R.roundPhase({ n: 4, queuedAt: '2026-01-01T00:00:00Z', lastError: 'busy: claude in PROJ-12-2 has not registered yet' }));
+  assert.equal(starting, 'waits for the agent to start, then goes by itself');
+  assert.equal(R.queuedWhy({ error: 'busy: claude in PROJ-12-2 has not registered yet' }), starting);
+  const tip = R.roundsTip({ rounds: [{ n: 4, verdict: 'changes', queuedAt: '2026-01-01T00:00:00Z', lastError: 'busy: claude in PROJ-12-2 has not registered yet' }] });
+  assert.ok(/waits for the agent to start/.test(tip) && !/busy:|PROJ-12-2|last try/.test(tip), tip);
 });
 
 test('a round held for its Undo window says where it goes, and Undo says the drafts are drafts again', () => {
@@ -499,6 +505,11 @@ test('Send now while the agent is still starting: off with its reason, and the r
   assert.strictEqual(r.sendNowWhy({ n: 3, queuedAt: 'x', lastError: '' }), '');
   const o = r.sendNowOutcome({ round: 3, conflict: { error: 'busy', name: 'PROJ-12-2', detail: 'claude in PROJ-12-2 has not registered yet' } }, 200, { key: 'PROJ-12' });
   assert.deepStrictEqual([o.ok, o.queued, o.text, /PROJ-12-2/.test(o.text)], [false, true, 'Round 3 stays queued: the agent is still starting, and it goes by itself once the agent is up', false]);
+  // the send that queues behind it says so, and why Send now waits, before the state lists the round
+  const q = r.submitOutcome({ round: 3, queued: true, conflict: { error: 'busy', name: 'PROJ-12-2', detail: 'claude in PROJ-12-2 has not registered yet' } }, 200, { key: 'PROJ-12', verdict: 'changes' });
+  assert.deepStrictEqual([q.ok, q.queued, q.sendNow, q.why, q.text, /PROJ-12-2/.test(q.text)],
+    [true, true, true, r.sendNowWhy(held), 'Queued: the agent is still starting, and the round goes by itself once it is up', false]);
+  assert.strictEqual(r.submitOutcome({ round: 3, queued: true, conflict: { error: 'busy', name: 'PROJ-12-2', detail: 'it works' } }, 200, { key: 'PROJ-12', verdict: 'changes' }).why, '');
 });
 
 test('a draft left out goes with no round: Send round counts the rest and says how many are left out (A2-17)', () => {
@@ -508,5 +519,13 @@ test('a draft left out goes with no round: Send round counts the rest and says h
   const p = r.submitPlan(st);
   assert.deepStrictEqual([p.open, p.drafts, p.left], [13, 1, 1]);
   assert.strictEqual(r.goesText(p.open, p.drafts, p.left), '13 comments go with it: your 1 draft and 12 sent before that are still open · 1 left out:');
+  // folded, Details says it by its parts, never cut inside one: "left out" kept, no count cut from its noun
+  assert.strictEqual(r.foldedLine(r.goesText(p.open, p.drafts, p.left)), '13 comments go with it · 1 left out');
+  assert.strictEqual(r.foldedLine(r.goesText(2, 1, 1)), '2 comments go with it · 1 left out');
+  assert.strictEqual(r.foldedLine(r.goesText(12, 7)), '12 comments go with it: your 7 drafts and 5 sent before that are still open', 'what fits stays whole');
+  assert.strictEqual(r.foldedLine('No comments are open in what this round covers, and outdated ones ask for nothing alone: the summary goes alone.'),
+    'No comments are open in what this round covers, and outdated ones ask for…');
+  assert.strictEqual(r.foldedLine('Round 3 is held until 12 of the 14 comments of the 2 repos it covers have reached the agent'), 'Round 3 is held until 12 of the 14 comments of the 2 repos it covers have…');
+  assert.strictEqual(r.foldedLine(`${'word '.repeat(14)}12 comments`), `${'word '.repeat(14).trim()}…`, 'a count is never the last word left before its noun');
   assert.strictEqual(r.submitPlan(st, { approve: true }).left, 0, 'an approval resolves them all');
 });

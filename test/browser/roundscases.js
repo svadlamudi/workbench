@@ -119,6 +119,21 @@
         [rb(2).dataset.st, stackOf(rb(2).querySelector('.rd-bar')), words(rb(2).querySelector('.pa-lbl')), rb(2).querySelectorAll('.rd-dbar, .pa-ck').length, /Changes requested/.test(rb(2).textContent), words(rb(2).querySelector('.rd-queued')), words(rb(2).querySelector('.rd-rh .pa-q'))],
         ['open', [['wait', '2']], '2 queued', 0, false, 'Queued · last try: claude is busy', '']);
       check('a queued round offers Send now beside what it waits for', [words(rb(2).querySelector('.rd-qrow [data-rd="sendnow"]')), rb(2).querySelector('.rd-qrow [data-rd="sendnow"]').dataset.n], ['Send now', '2']);
+      // Z7-09: queued behind an agent not registered yet: what it waits for in words (no code, no
+      // session id, no "last try"), Send now off with the reason Comments gives
+      {
+        const was = REVIEW.rounds[1].lastError;
+        REVIEW.rounds[1].lastError = 'busy: claude in ACME-12-2 has not registered yet';
+        await CB.reviews.load(SPACE, { maxAge: 0 });
+        await until(() => /start/.test(words(rb(2).querySelector('.rd-queued'))), 3000);
+        const b = rb(2).querySelector('.rd-qrow [data-rd="sendnow"]'), line = words(rb(2).querySelector('.rd-queued'));
+        check('Z7-09: behind an agent not registered yet the queued line says so in words, Send now off with why',
+          [line, /busy:|ACME-12-2|last try/.test(line), words(b), b.disabled, b.title],
+          ['Queued · waits for the agent to start, then goes by itself', false, 'Send now', true, reviewutil.sendNowWhy(REVIEW.rounds[1])]);
+        REVIEW.rounds[1].lastError = was;
+        await CB.reviews.load(SPACE, { maxAge: 0 });
+        await until(() => words(rb(2).querySelector('.rd-queued')) === 'Queued · last try: claude is busy', 3000);
+      }
       await answered();
       check('the changes after it were read up to now, through the shared read', [CALLS.filter(c => c.startsWith('GET /api/reviews/rounds/changes?') && c.includes('from=2&to=now')).length > 0, shared.includes('2-now')], [true, true]);
       check('round 1, answered: fixed and the time it took, and nothing that says only "not recorded"',

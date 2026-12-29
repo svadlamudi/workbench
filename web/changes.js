@@ -353,8 +353,9 @@
 
   // queuedToast says a round went to the queue, with Send now (off with its reason while the agent
   // starts) and Undo, which takes it back with its summary (Z7-04).
-  function queuedToast(root, text, round) {
-    const why = R.sendNowWhy(((CB.reviews.state(root) || {}).rounds || []).find(x => x.n === round));
+  // why is the send's own answer's (submitOutcome's), read before the state lists the round.
+  function queuedToast(root, text, round, why = '') {
+    why = why || R.sendNowWhy(((CB.reviews.state(root) || {}).rounds || []).find(x => x.n === round));
     queuedUndo(root, text, round, why ? null : { label: 'Send now', run: () => sendNow(root, round) });
   }
 
@@ -990,7 +991,10 @@
     const wrap = footEl.querySelector('.cm-submit'), ws = wrap ? getComputedStyle(wrap) : null, inset = ws ? parseFloat(ws.paddingLeft) + parseFloat(ws.paddingRight) : 0;
     return ctx.measureText(label).width + pad <= room - inset ? label : U.shortFoot(label);
   }
-  if (typeof ResizeObserver === 'function') new ResizeObserver(() => { if (footShown) paintFoot(); }).observe(footEl);
+  // the label refit on the next frame: a redraw inside the observer's delivery can change the foot's
+  // height (a reason gone since the last draw), resizing the list beside it after its observers were
+  // told, the loop error (w132e)
+  if (typeof ResizeObserver === 'function') { let fitting = 0; new ResizeObserver(() => { if (footShown && !fitting) fitting = requestAnimationFrame(() => { fitting = 0; if (footShown) paintFoot(); }); }).observe(footEl); }
   // helpersBtn is the foot's helper button (bg-hold-approve): beside Approve while the session's
   // helpers would hold a round, a neutral spinner named for them; a click lists them (helpersPop).
   const helpersBtn = hs => {
@@ -1428,7 +1432,7 @@
     const paintDetails = () => {
       const d = $('.rs-details', m), lines = [...planEl.children], places = planEl.querySelectorAll('li').length;
       d.classList.toggle('hidden', !lines.length);
-      $('.wm-disc-r', d).textContent = lines.length && !d.open ? lines[0].textContent.replace(/[:.]\s*$/, '').slice(0, 80) + (places ? ` · ${plural(places, 'place')}` : '') : '';
+      $('.wm-disc-r', d).textContent = lines.length && !d.open ? R.foldedLine(lines[0].textContent) + (places ? ` · ${plural(places, 'place')}` : '') : '';
     };
     $('.rs-details', m).addEventListener('toggle', () => paintDetails());
     const dressed = CB.modal?.adopt(m, { size: 'l', icon: 'send', sub: () => title.textContent, reason: () => ok.title, close: () => dismiss() });
@@ -1634,7 +1638,7 @@
           close();
           keptSummary.delete(root);
           if (o.start || R.stranded(RV.state(root))) await sendNow(root, made);
-          else queuedToast(root, o.text, made);
+          else queuedToast(root, o.text, made, o.why);
           return;
         }
         if (o.answer) offer('Copy answer', () => copyText(o.answer, 'the answer: paste it as your answer to the question'));
@@ -1891,8 +1895,9 @@
   }
 
   // pullDialog is Pull in latest main for a ticket's workspace (path). It fetches origin main in each
-  // of its repos (GET /api/workspace/main-status: read-only, with a timeout) and shows a card per repo
-  // with something to pull in, those up to date in one line after them (wbutil.freshLine): its branch,
+  // of its repos (GET /api/workspace/main-status: read-only, with a timeout) and shows a card per repo,
+  // one layout for every repo, so that a fetch's answer changes words and what is off, never the
+  // dialog's height (W132 walk): a repo up to date has its choices off, saying so (FRESH_WHY): its branch,
   // once in the subtitle where every repo shares it, its commits ahead and behind, its uncommitted files, whether it was pushed and its PR,
   // merged once it is (wbutil.repoFacts); the strategies offered it, its choice starting on the queued
   // pull's, else the one remembered for the workspace while what the repo is offered and starts on has
@@ -1910,8 +1915,15 @@
   async function pullDialog(path) {
     const key = ticketSpace(path);
     if (!key) { toast('Pull in latest main is for a ticket\'s workspace'); return; }
-    document.querySelector('.modal.pm-dialog')?.remove();
     const back = $('#modalBack'), opener = document.activeElement, kept = 'pullChoices.' + path;
+    // the dialog opens on the click (w132g): on the rows kept of path, else a card per repo the board
+    // names for its ticket, reading (readingRows), each in the layout its answer keeps. Only with
+    // neither does it wait for the first status to answer (L-3): the fetch it starts is look's, and its
+    // answer, when it came first, is drawn before the dialog shows (W132 walk).
+    const last = lags.get(path), kept0 = last && last.repos && last.repos.length ? last : null, named = kept0 ? null : readingRows(key);
+    let started = kept0 || named ? null : inFlight(path, () => request('workspace/main-status', { workspace: path }));
+    let answered = started ? await firstRows(path, started) : null;
+    document.querySelector('.modal.pm-dialog')?.remove();
     const m = document.createElement('div');
     m.className = 'modal pm-dialog';
     m.setAttribute('data-own-keys', '');
@@ -1919,12 +1931,15 @@
     m.setAttribute('aria-modal', 'true');
     m.setAttribute('aria-labelledby', 'pmHead');
     m.innerHTML = `<div class="form"><h2 id="pmHead">Pull in latest main</h2><div class="dc-title">${esc(key)} · ${esc(tildePath(path))}</div>
-      <div class="pm-repos"></div><div class="pm-note hidden"></div>
+      <div class="pm-repos"></div><div class="pm-note wclip tip-host hidden"></div>
       <div class="rs-out"></div>
       <div class="row-btns"><button class="btn cancel">Cancel</button><button class="btn alt hidden"></button><button class="btn primary ok" disabled>Pull in</button></div></div>`;
     document.body.appendChild(m);
     back.classList.remove('hidden');
     const [titleEl, reposEl, noteEl, out, ok, alt, cancel] = ['.dc-title', '.pm-repos', '.pm-note', '.rs-out', '.ok', '.alt', '.cancel'].map(s => $(s, m));
+    // its lines cut where a word ends, given their words back as the dialog's width changes (fitLines)
+    if (window.wordclip) wordclip.watch(m);
+    if (window.ResizeObserver) new ResizeObserver(() => fitLines()).observe(m);
     // the repos as the last look read them, each one's choice by name, the pull queued, the ticket's
     // session, the branch every repo is on ('' where they differ); sent once the command went, which
     // locks the rows
@@ -1953,35 +1968,53 @@
     // the strategies offered it when it has a choice, with Push when done where the branch was pushed
     // before; and what will happen, then why a choice was refused.
     const rowHTML = (x, i) => {
-      const files = (x.uncommitted.join('\n') + (x.more ? `\n… and ${x.more.toLocaleString()} more` : '')).trim(), facts = wbutil.repoFacts(x);
-      const choice = x.offers.length < 2 ? '' : `<div class="pm-choice"><span class="pm-seg" role="radiogroup" aria-label="${esc(`What Pull in does with ${x.repo}`)}">`
-        + x.offers.map(o => `<label title="${esc(wbutil.STRATEGIES[o.strategy][1])}"><input class="seg-in" type="radio" name="pm-s-${i}" value="${o.strategy}"><span>${esc(wbutil.STRATEGIES[o.strategy][0])}</span></label>`).join('')
-        + '</span>' + (x.offers.some(o => o.push) ? '<label class="pm-push"><input type="checkbox"><span class="pm-push-label"></span></label>' : '') + '</div>';
+      const files = (x.uncommitted.join('\n') + (x.more ? `\n… and ${x.more.toLocaleString()} more` : '')).trim(), facts = x.reading ? READING_FACTS : wbutil.repoFacts(x);
+      // every card has its choices' row, one offer or many, so that it keeps one layout (w132g)
+      const choice = `<div class="pm-choice"><span class="pm-seg tip-host" role="radiogroup" aria-label="${esc(`What Pull in does with ${x.repo}`)}">`
+        + x.offers.map(o => `<label title="${esc(wbutil.STRATEGIES[o.strategy][1])}"><input class="seg-in" type="radio" name="pm-s-${i}" value="${o.strategy}">${strategyWords(o.strategy)}</label>`).join('')
+        + '</span>' + (x.offers.some(o => o.push) ? '<label class="pm-push"><input type="checkbox"><span class="pm-push-label wclip"></span></label>' : '') + '</div>';
       return `<li class="pm-row${x.note ? ' pm-skip' : ''}" data-i="${i}"><div class="pm-head"><span class="pm-name">${esc(x.repo)}</span>${x.branch && !branch ? `<span class="pm-branch">${esc(x.branch)}</span>` : ''}`
-        + (facts ? `<span class="pm-facts"${files ? ` title="${esc(files)}"` : ''}>${esc(facts)}</span>` : '')
-        + (x.fetchError ? `<span class="pm-warn">origin main not fetched (${esc(x.fetchError)}): as the last fetch left it</span>` : '')
-        + `</div>${choice}<div class="pm-line"></div><div class="pm-why hidden"></div></li>`;
+        + (facts ? `<span class="pm-facts wclip tip-host"${files ? ` data-files="${esc(files)}"` : ''}>${esc(facts)}</span>` : '')
+        + (x.fetchError ? `<span class="pm-warn wclip tip-host">origin main not fetched (${esc(x.fetchError)}): as the last fetch left it</span>` : '')
+        + `</div>${choice}<div class="pm-line wclip tip-host"></div><div class="pm-why hidden"></div></li>`;
     };
+    // SHORT_WORDS are the strategies' words for a narrow dialog where their whole ones are long
+    const SHORT_WORDS = { squash: 'One commit', update: 'Update' };
+    // strategyWords is a strategy's words in its pill: its short ones too where it has them (SHORT_WORDS),
+    // which every card shows in their place when one card's whole words run past its edge (fitLines)
+    const strategyWords = v => (SHORT_WORDS[v] ? `<span class="pm-words">${esc(wbutil.STRATEGIES[v][0])}</span><span class="pm-short">${esc(SHORT_WORDS[v])}</span>` : `<span>${esc(wbutil.STRATEGIES[v][0])}</span>`);
+    // pillTip is a pill's tooltip: its whole words while it shows its short ones, then what it does or why it is off
+    // (data-pm-tip). Each tooltip here is a title, its parts kept apart from data-tip, which tips.js
+    // takes as a tip someone else shows: so the app's popover shows it (w132i)
+    const pillTip = el => { const whole = reposEl.dataset.words === 'short' && el.querySelector('.pm-words'); el.title = [whole ? whole.textContent : '', el.dataset.pmTip || ''].filter(Boolean).join('\n\n'); };
     const rowOf = i => reposEl.querySelector(`.pm-row[data-i="${i}"]`);
-    const carded = i => !wbutil.upToDate(repos[i]);
+    // FRESH_WHY is why a repo up to date offers no choice; ALL_FRESH why Pull in is off when every one is
+    const FRESH_WHY = 'Already up to date with origin/main: nothing to pull in', ALL_FRESH = 'Every repo is already up to date: nothing to pull in';
+    // a card reading its status (readingRows) says so where its facts go, its choices off till then
+    const READING_FACTS = 'Reading it against origin/main…', READING = 'Reading the repos against origin/main', READING_NOTE = 'Reading each repo against origin/main: the cards fill in as it answers.';
 
     // renderRow sets a row's controls to its choice, off while sending or once sent, and says what
     // will happen.
     const renderRow = i => {
       const x = repos[i], c = choices[x.repo], row = rowOf(i), o = x.offers.find(f => f.strategy === c.strategy), box = $('.pm-push input', row);
+      const fresh = !x.reading && wbutil.upToDate(x), why = x.reading ? READING : fresh ? FRESH_WHY : x.note ? `Left alone: ${x.note}` : '', seg = $('.pm-seg', row);
+      // its choices off with why: on the group too, which a pointer over an option that is off reaches
+      if (seg) seg.title = why;
       for (const r of row.querySelectorAll('.pm-seg input')) {
         r.checked = r.value === c.strategy;
-        r.disabled = sending || sent || looking;
+        r.disabled = sending || sent || looking || !!why;
+        r.closest('label').dataset.pmTip = why || wbutil.STRATEGIES[r.value][1];
+        pillTip(r.closest('label'));
       }
       if (box) {
         const label = box.closest('label'), force = !!(o && o.push === 'force');
         box.checked = !!(o && o.push && c.push);
-        box.disabled = !(o && o.push) || sending || sent || looking;
-        label.title = wbutil.pushTip(x, c);
+        box.disabled = !(o && o.push) || sending || sent || looking || fresh;
+        label.dataset.pmTip = why || wbutil.pushTip(x, c);
         label.classList.toggle('force', force && box.checked);
         $('.pm-push-label', label).textContent = wbutil.pushLabel(x, c);
       }
-      const line = wbutil.choiceLine(x, c), cut = line.indexOf(wbutil.FORCE), el = $('.pm-line', row);
+      const line = x.reading ? '' : wbutil.choiceLine(x, c), cut = line.indexOf(wbutil.FORCE), el = $('.pm-line', row);
       if (cut < 0) el.textContent = line;
       else {
         const mark = document.createElement('span');
@@ -1990,20 +2023,52 @@
         el.replaceChildren(line.slice(0, cut), mark, line.slice(cut + wbutil.FORCE.length));
       }
     };
-    const renderRows = () => repos.forEach((_, i) => { if (carded(i)) renderRow(i); });
+    const renderRows = () => repos.forEach((_, i) => renderRow(i));
 
     // renderTotals words Pull in for the rows' choices, off while they do nothing, and, with note, says
     // under the rows what it types and where: while a pull is queued, Send Now stands in for Pull in as
     // long as the rows keep its choices.
+    // A card's line and the note keep their two lines, its facts one (workbench.css: their room, and no more): one cut
+    // there, its last words given up where a word ends (wordclip), has its whole words as its tooltip,
+    // the note's before what it already says there (noteTip). fitLines sets them after each draw and as
+    // the dialog's width changes.
+    let noteTip = '';
+    const cutOf = el => el.getClientRects().length > 0 && (el.scrollHeight > el.clientHeight + 1 || el.scrollWidth > el.clientWidth + 1);
+    const fitLines = () => {
+      // the strategies in their short words on every card at once, where one card's whole words run past
+      // its edge (a narrow dialog: Rebase into one commit and Skip past a card at 412, W132 walk), so
+      // that no card's choices' row nor height turns on what it offers; their whole words in their tooltip
+      const over = () => [...reposEl.querySelectorAll('.pm-choice')].some(c => c.scrollWidth > c.clientWidth + 1);
+      if (reposEl.dataset.words === 'short') { delete reposEl.dataset.words; if (over()) reposEl.dataset.words = 'short'; } else if (over()) reposEl.dataset.words = 'short';
+      reposEl.querySelectorAll('.pm-seg label').forEach(pillTip);
+      for (const el of reposEl.querySelectorAll('.pm-line, .pm-warn')) el.title = cutOf(el) ? el.textContent : '';
+      // a card's facts and its Push when done: their words when cut, then what their tooltip says (data-files:
+      // its uncommitted files; data-pm-tip: what Push when done does, or why it is off)
+      for (const el of reposEl.querySelectorAll('.pm-facts')) el.title = [cutOf(el) ? el.textContent : '', el.dataset.files || ''].filter(Boolean).join('\n\n');
+      for (const el of reposEl.querySelectorAll('.pm-push')) { const w = el.querySelector('.pm-push-label'); el.title = [w && cutOf(w) ? w.textContent : '', el.dataset.pmTip || ''].filter(Boolean).join('\n\n'); }
+      noteEl.title = [cutOf(noteEl) ? noteEl.textContent : '', noteTip].filter(Boolean).join('\n\n');
+    };
     const renderTotals = (note = true) => {
+      totals(note);
+      fitLines();
+    };
+    const totals = note => {
+      if (repos.some(r => r.reading)) {
+        noteEl.textContent = READING_NOTE;
+        noteTip = '';
+        noteEl.classList.toggle('hidden', !note);
+        primary('Pull in', () => pull(false), READING);
+        ok.disabled = true;
+        return;
+      }
       const v = wbutil.pullView(repos), b = wbutil.pullButton(repos, choices), cmd = wbutil.pullCommand(key, repos, choices), again = !!queued && queued.prompt === cmd;
       const picked = wbutil.pullRepos(repos, choices);
       noteEl.textContent = queued ? wbutil.queuedText(queued, key, b.can ? cmd : '', picked) : b.can ? wbutil.pullNote(key, repos, choices)
         : v.can ? 'Every repo behind origin/main is skipped: choose what to do with one.' : v.note;
-      noteEl.title = queued ? `Queued: ${wbutil.pullText(key, queued.prompt, queued.repos)}` : b.can ? wbutil.pullNoteTip(key, session, cmd, picked) : '';
+      noteTip = queued ? `Queued: ${wbutil.pullText(key, queued.prompt, queued.repos)}` : b.can ? wbutil.pullNoteTip(key, session, cmd, picked) : '';
       noteEl.classList.toggle('hidden', !note);
       if (again) primary('Send now', () => pull(true), queued.error === 'waiting' ? `${queued.session || 'Its claude'} is waiting for you: answer it, and the pull goes once it is idle` : SEND_NOW);
-      else primary(b.label, () => pull(false), b.can ? b.title : v.can ? 'Every repo behind origin/main is skipped' : v.note);
+      else primary(b.label, () => pull(false), b.can ? b.title : v.can ? 'Every repo behind origin/main is skipped' : repos.length && repos.every(wbutil.upToDate) ? ALL_FRESH : v.note);
       ok.disabled = !b.can || (again && queued.error === 'waiting');
     };
 
@@ -2030,8 +2095,7 @@
       branch = wbutil.sharedBranch(repos);
       choices = wbutil.pullChoices(repos, { remembered: store.get(kept, null), queued: queued && queued.repos });
       titleEl.textContent = [key, branch, j.title || tildePath(path)].filter(Boolean).join(' · ');
-      const fresh = wbutil.freshLine(repos), cards = repos.map((x, i) => (carded(i) ? rowHTML(x, i) : '')).join('');
-      reposEl.innerHTML = (cards ? `<ul class="pm-list" data-wm-fit="block">${cards}</ul>` : '') + (fresh.text ? `<div class="pm-fresh" title="${esc(fresh.tip)}">${esc(fresh.text)}</div>` : '');
+      reposEl.innerHTML = repos.length ? `<ul class="pm-list" data-wm-fit="block">${repos.map(rowHTML).join('')}</ul>` : '';
       renderRows();
       renderTotals();
     }
@@ -2058,11 +2122,19 @@
         // the rows kept while their fetch runs wear the loading bar (CB.load.bar): nothing resizes
         if (CB.load) CB.load.bar(reposEl, true);
       };
-      const last = lags.get(path);
-      if (last && last.repos && last.repos.length) hold(last);
-      else {
-        reposEl.innerHTML = '<span class="ld-spin"></span>Fetching origin main in each repo…';
-        request('workspace/main-status', { workspace: path, fetch: '0' }).then(k => {
+      const last = lags.get(path), first = started, answer = answered, kept = last && last.repos && last.repos.length ? last : null;
+      started = answered = null;
+      // the fetch answered before the dialog showed: its rows are drawn now, in this task, so the
+      // dialog is first laid out on them, never on the spinner (the height it would ease from)
+      if (answer) { show(answer); return; }
+      // else the rows kept; else a card per repo the board names, reading, which the kept status (fetch=0)
+      // and the fetch fill in place; with neither, the spinner
+      const named = kept ? null : readingRows(key);
+      if (kept) hold(kept);
+      else if (named) hold(named);
+      else reposEl.innerHTML = '<span class="ld-spin"></span>Fetching origin main in each repo…';
+      if (!kept) {
+        if (!first) request('workspace/main-status', { workspace: path, fetch: '0' }).then(k => {
           if (fetched || closed || !k.ok) return;
           const l = { at: Date.now(), repos: wbutil.mainRepos(k.json), queued: wbutil.mainQueued(k.json), title: String((k.json && k.json.title) || ''), none: false, pending: false };
           if (!l.repos.length) return;
@@ -2070,8 +2142,13 @@
           hold(l);
         });
       }
-      const r = await inFlight(path, () => request('workspace/main-status', { workspace: path }));
+      const r = await (first || inFlight(path, () => request('workspace/main-status', { workspace: path })));
       fetched = true;
+      show(r);
+    }
+
+    // show draws what the fetch answered (r), or why it could not.
+    function show(r) {
       looking = false;
       if (CB.load) CB.load.bar(reposEl, false);
       if (closed) return;
@@ -2153,6 +2230,34 @@
     look();
   }
 
+  // readingRows are the cards Pull in latest main opens on before any status of the workspace is read
+  // (w132g): one per repo the board's ticket (key) names, in the status's order (by name), reading,
+  // with its branch and the ticket's title: {repos, title, queued}; null while the board names none.
+  function readingRows(key) {
+    const arr = v => (Array.isArray(v) ? v : []);
+    const t = arr(((CB.dash && typeof CB.dash.data === 'function' && CB.dash.data()) || {}).tickets).find(x => x && x.key === key);
+    const named = arr(t && t.repos).filter(r => r && r.name).sort((a, b) => (a.name < b.name ? -1 : a.name > b.name ? 1 : 0));
+    if (!named.length) return null;
+    const repos = named.map(r => ({ repo: String(r.name), branch: String(r.branch || ''), ahead: 0, merges: 0, behind: 0, uncommitted: [], more: 0, pushed: false, pr: '', prMerged: false,
+      granular: false, offers: [{ strategy: 'skip', push: '' }], def: 'skip', note: '', fetchError: '', reading: true }));
+    return { repos, title: String(t.title || ''), queued: null };
+  }
+
+  // firstRows waits for the first of path's statuses to answer, the dialog opening on it: the kept one
+  // (main-status fetch=0, which fetches nothing), its rows kept (lags) for look to hold under the
+  // loading bar while the fetch runs (null); else fetching's, the fetch's answer itself.
+  function firstRows(path, fetching) {
+    let fetched = false;
+    const done = fetching.then(r => { fetched = true; return r; });
+    const kept = request('workspace/main-status', { workspace: path, fetch: '0' }).then(k => {
+      const l = k.ok && { at: Date.now(), repos: wbutil.mainRepos(k.json), queued: wbutil.mainQueued(k.json), title: String((k.json && k.json.title) || ''), none: false, pending: false };
+      if (fetched || !l || !l.repos.length) return done;
+      lags.set(path, l);
+      return null;
+    });
+    return Promise.race([kept, done]);
+  }
+
   // tildePath shortens a home directory to ~.
   const tildePath = p => String(p).replace(/^\/(Users|home)\/[^/]+/, '~');
 
@@ -2219,7 +2324,7 @@
     if (term() && !(o.ok && !o.queued && !o.answer)) term().starting(root, '');
     if (o.answer) copyAnswer(o.answer, R.answerCopied(o.rounds || [], waiting || `${st.key}'s Claude session`));
     else if (o.queued && round && o.start) return (await sendNow(root, round)) || o; // no session: start one with the round, one action (Z7-03)
-    else if (o.queued && round) queuedToast(root, `${o.text}${R.renumbered(+st.round || 0, round)}`, round);
+    else if (o.queued && round) queuedToast(root, `${o.text}${R.renumbered(+st.round || 0, round)}`, round, o.why);
     else if (o.ok) await sentToast(root, o, r.json, +st.round || 0);
     else if (sent.state === 'done') CB.notify.fail({ key: st.key || '', place: { view: 'rounds' }, text: o.text }); // a send that failed is said by its hold
     readBoard();

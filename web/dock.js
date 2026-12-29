@@ -140,25 +140,26 @@
   const setOwn = on => change(dockutil.setOwn(state, here().key, on));
 
   const esc = s => String(s).replace(/[&<>"]/g, c => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;' }[c]));
-  const row = (icon, text) => `<span class="dock-mi">${icon ? CB.icon(icon, 12) : '<span class="dock-mi-gap"></span>'}${esc(text)}</span>`;
 
   // menu is a pane head's menu: where the pane can move, the layout's scope and its resets.
-  // menuItems are a pane head's layout items: where the pane can move, the layout's scope and resets.
+  // menuItems are a pane head's layout items: where the pane can move, the layout's scope and resets,
+  // each {label, icon, checked}: the menu puts the icons and the check in its own columns, so every
+  // row's words, a pane's own items' with them, start at one left edge (T2-B)
   function menuItems(id) {
     const { place, key } = here(), items = [];
     if (place === 'editor' && id) {
       const { title } = specOf(id);
       for (const t of dockutil.targets(slotOf(id, place, key))) {
-        items.push({ html: row(SLOT_ICONS[t.slot], `Move to ${t.label.toLowerCase()}`), title: `Docks ${title} in the ${t.slot} slot; its strip icon moves with it`, action: () => move(id, t.slot) });
+        items.push({ label: `Move to ${t.label.toLowerCase()}`, icon: SLOT_ICONS[t.slot], title: `Docks ${title} in the ${t.slot} slot; its strip icon moves with it`, action: () => move(id, t.slot) });
       }
       items.push('sep');
       if (key.startsWith('ws:')) {
         const own = dockutil.hasOwn(state, key);
-        items.push({ html: row(own ? 'check' : '', 'Layout for this workspace only'), title: own ? 'This workspace keeps its own layout. Click to use the one every workspace shares' : 'Moves made here stay in this workspace; the others keep the shared layout', action: () => setOwn(!own) });
+        items.push({ label: 'Layout for this workspace only', checked: own, title: own ? 'This workspace keeps its own layout. Click to use the one every workspace shares' : 'Moves made here stay in this workspace; the others keep the shared layout', action: () => setOwn(!own) });
       }
-      if (dockutil.moved(state, key)) items.push({ html: row('refresh', 'Reset layout'), title: 'Every pane goes back to its own slot', action: reset });
+      if (dockutil.moved(state, key)) items.push({ label: 'Reset layout', icon: 'refresh', title: 'Every pane goes back to its own slot', action: reset });
     }
-    items.push({ html: row('', 'Reset pane sizes'), title: 'Left, right and bottom go back to their default sizes', action: resetSizes });
+    items.push({ label: 'Reset pane sizes', title: 'Left, right and bottom go back to their default sizes', action: resetSizes });
     return items;
   }
 
@@ -167,10 +168,13 @@
   const headMenus = new Map();
 
   // first are the head's own controls folded into it while it is too narrow for them (app.js
-  // foldedActs): {icon, text, title, action}, above the layout items
+  // foldedActs): {icon, text, title, action}, above the layout items. Each item's id is its words
+  // as a slug, the id a menu the user orders keeps it by (dashboard.js paneItemId: menu.ticket).
+  const idOf = label => label.toLowerCase().replace(/[^a-z0-9]+/g, '-').replace(/^-|-$/g, '');
   function menu(anchor, id, first = []) {
     const own = headMenus.get(id);
-    const items = [...first.map(f => ({ html: row(f.icon, f.text), title: f.title, action: f.action })), ...(first.length ? ['sep'] : []), ...menuItems(id)];
+    const items = [...first.map(f => ({ label: f.text, icon: f.icon, title: f.title, action: f.action })), ...(first.length ? ['sep'] : []), ...menuItems(id)]
+      .map(it => (it === 'sep' ? it : { id: idOf(it.label), ...it }));
     if (own && own(anchor, items) !== false) return;
     showMenu(anchor, items);
   }

@@ -18,6 +18,13 @@
   async function until(fn, ms = 20000, label) { const t0 = performance.now(); while ((frame(), !fn())) { if (performance.now() - t0 > ms) { if (label !== false) check(`a wait timed out after ${ms}ms: ${label || String(fn).replace(/\s+/g, ' ').slice(0, 140)}`, 'timed out', 'true'); return false; } await sleep(20); } frame(); return true; }
   const $1 = (s, r = document) => r.querySelector(s);
   const $all = (s, r = document) => [...r.querySelectorAll(s)];
+  // textEdges are the left edges, to the pixel, where the words of an open menu's rows start (T2-B,
+  // Z6-16: one, the folded controls' and layout items' icons in the menu's column and not in their words)
+  const textEdges = () => [...new Set($all('#menu .cb-mi .cb-mlabel').map(l => {
+    const t = document.createTreeWalker(l, NodeFilter.SHOW_TEXT, { acceptNode: n => (n.textContent.trim() ? NodeFilter.FILTER_ACCEPT : NodeFilter.FILTER_SKIP) }).nextNode(), r = document.createRange();
+    r.selectNodeContents(t);
+    return Math.round(r.getClientRects()[0].left);
+  }))];
   const part = async fn => { try { await fn(); } catch (err) { check(`no error: ${String(err).slice(0, 160)}`, String(err), ''); } };
   const G = () => window.BUSYGUARD;
   const NARROW = 380, NARROW_WIN = window.NARROW;
@@ -214,6 +221,7 @@
         $1('[data-act="menu"]', head).click();
         if (await until(() => $1('#menu:not(.hidden) .cb-mi'), 3000, 'the bottom pane\'s menu opens')) {
           check(`the bottom pane's menu in a ${W}px window offers Maximize and Minimize first`, $all('#menu .cb-mi').slice(0, 2).map(r => r.textContent.trim()), ['Maximize', 'Minimize']);
+          check(`T2-B: the bottom pane's menu in a ${W}px window starts every row's words at one left edge, the folded controls' with the rest`, [textEdges().length, $all('#menu .cb-mi .cb-mic svg').length >= 2], [1, true]);
           $1('#menu .cb-mi').click();
           await until(() => $1('#app.pane-max-bottom'), 3000, 'Maximize from the menu maximizes the bottom pane');
           await sleep(300);

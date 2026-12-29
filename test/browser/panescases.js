@@ -131,6 +131,22 @@
       const menuItems = [...document.querySelectorAll('#menu .mi')].map(m => m.textContent.trim());
       check('the pane head\'s menu moves the pane and resets the layout', ['Move to left', 'Move to bottom', 'Reset layout'].map(t => menuItems.includes(t)), [true, true, true]);
       [...document.querySelectorAll('#menu .mi')].find(m => m.textContent.trim() === 'Reset layout').click();
+      // T2-B: Layout for this workspace only, on, is checked in the menu's check column, its words
+      // at the one left edge every row's start at (not a check icon inside its words)
+      {
+        const rowOf = t => [...document.querySelectorAll('#menu .mi')].find(m => (m.querySelector('.cb-mlabel') || m).textContent.trim() === t);
+        const edges = () => [...new Set([...document.querySelectorAll('#menu .cb-mi .cb-mlabel')].map(l => {
+          const t = document.createTreeWalker(l, NodeFilter.SHOW_TEXT, { acceptNode: n => (n.textContent.trim() ? NodeFilter.FILTER_ACCEPT : NodeFilter.FILTER_SKIP) }).nextNode(), r = document.createRange();
+          r.selectNodeContents(t);
+          return Math.round(r.getClientRects()[0].left);
+        }))];
+        const own = () => { $1('.pane-head[data-slot="right"] [data-act="menu"]').click(); const r = rowOf('Layout for this workspace only'); const c = r && r.querySelector('.cb-mcheck'); return [!r ? 'no row' : c ? c.textContent : 'no check column', r ? r.querySelectorAll('.cb-mlabel svg').length : -1, edges().length]; };
+        const off = own();
+        rowOf('Layout for this workspace only').click();
+        const on = own();
+        rowOf('Layout for this workspace only').click();
+        check('T2-B: Layout for this workspace only shows on as a ✓ in the menu\'s check column, every row\'s words at one left edge, off or on', [off, on], [['no check column', 0, 1], ['✓', 0, 1]]);
+      }
       check('Reset layout: every pane back in its own slot', [hostOf('agent'), hostOf('terminal'), stripOf('agent'), stripOf('terminal'), CB.dock.layout()], ['bpanel', 'bpanel', 'toolstrip', 'toolstrip', {}]);
       const open = slot => !$1({ left: '#sidebar', right: '#rpanel', bottom: '#bpanel' }[slot]).classList.contains('hidden');
       CB.panes.show('agent');

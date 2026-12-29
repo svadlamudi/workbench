@@ -866,9 +866,6 @@ body.docking * { cursor: grabbing !important; }
 .dock-zone.on .dock-zone-label { color: var(--text-strong); }
 .dock-ghost { position: fixed; left: 0; top: 0; z-index: 901; pointer-events: none; display: inline-flex; align-items: center; gap: 6px; height: var(--h-row-lg, 26px); padding: 0 10px 0 8px; border-radius: 6px; background: var(--popup-bg); color: var(--text-strong); font-size: var(--fs-sm, 12px); box-shadow: 0 6px 18px color-mix(in srgb, var(--shadow) 50%, transparent); }
 .vstrip[data-dock="left"], .vstrip[data-dock="right"], .vstrip[data-dock="bottom"] { box-shadow: inset 0 0 0 1px color-mix(in srgb, var(--overlay) 50%, transparent); background: color-mix(in srgb, var(--overlay) 6%, transparent); }
-.dock-mi { display: inline-flex; align-items: center; gap: 8px; }
-.dock-mi svg.ic { width: 12px; height: 12px; color: var(--text-dim); }
-.dock-mi-gap { width: 12px; }
 /* A pane behind a maximized one is not shown: its strip icon drops the selected fill and keeps a
    faint hairline, so the icon that brings it back can still be told */
 :root #app .vstrip .vs-btn.active.covered { background: none !important; box-shadow: inset 0 0 0 1px color-mix(in srgb, var(--overlay) 8%, transparent) !important; }

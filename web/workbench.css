@@ -143,26 +143,39 @@ body.ws-dragging, body.ws-dragging * { cursor: grabbing !important; }
 .pm-list { display: grid; gap: 6px; margin: 0; padding: 0; list-style: none; }
 .pm-row { display: grid; gap: 5px; padding: 7px 9px; border: 1px solid var(--border); border-radius: 6px; }
 .pm-row.pm-refused { border-color: var(--fail); }
-.pm-head { display: flex; flex-wrap: wrap; align-items: baseline; gap: 2px 10px; }
+/* a card's head is one line whatever its facts say (w132g): its name and branch whole, its facts and a
+   failed fetch cut where a word ends (wordclip), their words whole in their tooltip */
+.pm-head { display: flex; align-items: baseline; gap: 2px 10px; min-width: 0; }
+.pm-head > .pm-name, .pm-head > .pm-branch { flex: none; }
+.pm-head > .pm-facts, .pm-head > .pm-warn { min-width: 0; overflow: hidden; white-space: nowrap; text-overflow: ellipsis; }
 .pm-name { color: var(--text); font-weight: 600; }
 .pm-branch { color: var(--text-dim); font: var(--fs-sm, 12px) var(--code-font); }
 .pm-warn, .pm-skip .pm-line { color: var(--warn); }
-.pm-choice { display: flex; flex-wrap: wrap; align-items: center; gap: 4px 14px; }
+/* the choices' row is one line too (w132g): the strategies whole words (their short ones on a narrow
+   dialog, w132h), Push when done's words cut where a word ends with its "…", whole in its tooltip */
+.pm-choice { display: flex; align-items: center; gap: 4px 14px; min-width: 0; }
 .pm-seg { flex: none; display: inline-flex; flex-wrap: wrap; gap: 1px; padding: 1px; border: 1px solid var(--border); border-radius: 12px; }
 .pm-dialog .form .pm-seg label { position: relative; display: inline-flex; align-items: center; height: var(--h-pill, 20px); padding: 0 9px; border-radius: 10px; color: var(--text-dim); font-size: var(--fs-sm, 12px); white-space: nowrap; cursor: pointer; }
+/* a strategy's short words (Rebase into one commit: One commit) take its whole words' place on every card
+   while one card's whole words run past its edge (fitLines, w132h) */
+.pm-dialog .form .pm-seg .pm-short, .pm-repos[data-words="short"] .pm-seg .pm-words { display: none; }
+.pm-repos[data-words="short"] .pm-seg .pm-short { display: inline; }
 .pm-dialog .form .pm-seg label:hover { color: var(--text); }
 .pm-dialog .form .pm-seg label:has(input:checked) { background: color-mix(in srgb, var(--accent) 18%, transparent); color: var(--text); }
 .pm-dialog .form .pm-seg label:has(input:focus-visible) { box-shadow: 0 0 0 1px var(--focus); }
 .pm-dialog .form .pm-seg input { position: absolute; width: 1px; height: 1px; margin: 0; padding: 0; pointer-events: none; }
-.pm-dialog .form .pm-push { display: inline-flex; align-items: center; gap: 6px; color: var(--text); font-size: var(--fs-md, 12.5px); cursor: pointer; }
+.pm-dialog .form .pm-push { display: inline-flex; align-items: center; gap: 6px; min-width: 0; color: var(--text); font-size: var(--fs-md, 12.5px); cursor: pointer; }
+.pm-dialog .form .pm-push-label { min-width: 0; overflow: hidden; white-space: nowrap; text-overflow: ellipsis; }
 .pm-dialog .form .pm-push:has(input:disabled) { color: var(--text-dimmer); cursor: default; }
 .pm-dialog .form .pm-push input { flex: none; width: 13px; height: 13px; margin: 0; padding: 0; accent-color: var(--accent); }
 .pm-dialog .form .pm-push.force, .pm-force { color: var(--warn); }
 .pm-force { font-weight: 600; }
-.pm-line { color: var(--text); line-height: 1.45; overflow-wrap: anywhere; }
+/* a card's line and the note under the cards keep two lines' room whatever they say, and no more (a
+   longer one is cut where a word ends, wordclip, its words whole in its tooltip), so neither a fetch's
+   answer nor the dialog's width changes the dialog's height (w132f, w132g) */
+.pm-line { min-height: 2.9em; color: var(--text); line-height: 1.45; overflow-wrap: anywhere; display: -webkit-box; -webkit-box-orient: vertical; -webkit-line-clamp: 2; overflow: hidden; }
 .pm-why { color: var(--fail); line-height: 1.45; }
-.pm-fresh { margin-top: 8px; color: var(--text-dimmer); font-size: var(--fs-sm, 12px); line-height: 1.45; }
-.pm-note { color: var(--text-dim); font-size: var(--fs-md, 12.5px); line-height: 1.5; overflow-wrap: anywhere; }
+.pm-note { min-height: 3em; color: var(--text-dim); font-size: var(--fs-md, 12.5px); line-height: 1.5; overflow-wrap: anywhere; display: -webkit-box; -webkit-box-orient: vertical; -webkit-line-clamp: 2; overflow: hidden; }
 .cv-list { flex: 1; min-height: 0; overflow: auto; outline: none; padding: 2px 0 20px; }
 .cv-list:focus .trow.sel { background: var(--sel); color: var(--sel-text); }
 .cv-msg { padding: 10px 16px; color: var(--text-dim); }

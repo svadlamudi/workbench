@@ -323,7 +323,9 @@
   }
   // a queued round says what it waits for and offers to send it now where it is read
   // (Comments has Edit and Cancel round beside it)
-  const queuedHTML = s => (s.queued ? `<div class="rd-qrow"><div class="rd-queued">Queued · ${h(R.queuedWhy(s.phase))}</div><button class="tp-link" data-rd="sendnow" data-n="${s.n}" title="Interrupts the agent and sends the round now">Send now${P.ic('arrow', 11)}</button></div>` : '');
+  const queuedHTML = s => (s.queued ? `<div class="rd-qrow"><div class="rd-queued">Queued · ${h(R.queuedWhy(s.phase))}</div>${sendNowHTML(s)}</div>` : '');
+  // Send now is off, with why, while the round's agent has not registered yet (Z7-09)
+  const sendNowHTML = s => { const why = R.sendNowWhy({ lastError: s.phase.error }); return `<button class="tp-link" data-rd="sendnow" data-n="${s.n}"${why ? ` disabled title="${h(why)}"` : ' title="Interrupts the agent and sends the round now"'}>Send now${P.ic('arrow', 11)}</button>`; };
   function stoppedHTML(ws, s) {
     if (!s.stopped) return '';
     const p = CB.shell && CB.shell.primary && has(CB.shell.primary, 'current') ? CB.shell.primary.current(ws) : null;

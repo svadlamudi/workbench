@@ -43,8 +43,10 @@
       SUBMITS.push(body.verdict);
       const a = SUBMIT_ANSWER || { ok: true, round: REVIEW.round, delivered: 'typed', session: 'ACME-12-claude' };
       SUBMIT_ANSWER = null;
-      // a round queued is on the queue with its summary until it goes (Z7-02, Z7-04)
-      if (a.queued && !REVIEW.rounds.some(r => r.n === a.round)) REVIEW.rounds.push(round(a.round, { summary: body.summary || '', delivered: '', deliveredAt: '', queuedAt: iso(Date.now()) }));
+      // a round queued is on the queue with its summary until it goes (Z7-02, Z7-04); behind an agent not
+      // registered yet it keeps that reason, as reviews.go records it (Z7-09)
+      const starting = a.queued && a.conflict && / has not registered yet$/.test(a.conflict.detail || '') ? `${a.conflict.error}: ${a.conflict.detail}` : '';
+      if (a.queued && !REVIEW.rounds.some(r => r.n === a.round)) REVIEW.rounds.push(round(a.round, { summary: body.summary || '', delivered: '', deliveredAt: '', queuedAt: iso(Date.now()), lastError: starting }));
       return new Response(JSON.stringify(a), { status: 200, headers: { 'Content-Type': 'application/json' } });
     }
     if (method === 'POST' && u.pathname === '/api/reviews/rounds/unqueue') {
@@ -159,6 +161,29 @@
         await until(() => !!foot() && !foot()[1], 3000);
         check('a comment being written turns the foot off with why, and saving or dropping it turns it back on', [during, foot()],
           [['Approve & open draft PRs…', true, 'Save or cancel the comment being written first'], ['Approve & open draft PRs…', false, '']]);
+      }
+      // w132e: the foot drawn with a reason that is gone by the next frame (a comment box opened and
+      // dropped in one task): the foot's observer, told of the taller foot, must not redraw it inside
+      // its own delivery, where the foot shrinking resizes the list beside it, whose observers that
+      // delivery has already told ("ResizeObserver loop completed with undelivered notifications")
+      {
+        let writing = false;
+        CB.docComments.writer(k => (writing && k === 'ACME-12' ? [{ name: 'PLAN.md', focus() {} }] : []));
+        await to('approve');
+        const footEl = q('#cvPane .cvp-foot'), list = q('#cvPane .cv-list');
+        const frame = () => new Promise(r => requestAnimationFrame(() => r()));
+        for (let i = 0; i < 3; i++) await frame();
+        const was = [footEl.offsetHeight, list.offsetHeight], errsWas = ERRORS.length;
+        writing = true;
+        CB.emit('reviews');
+        await Promise.resolve();
+        const drawn = foot();
+        void footEl.offsetHeight;
+        writing = false;
+        for (let i = 0; i < 4; i++) await frame();
+        check('w132e a reason drawn and gone before the next frame: the foot shows it, then settles back without a ResizeObserver loop, the foot and the list their heights again',
+          [drawn, ERRORS.slice(errsWas).filter(e => /ResizeObserver loop/.test(e)), foot(), [footEl.offsetHeight, list.offsetHeight]],
+          [['Approve & open draft PRs…', true, 'Save or cancel the comment being written first'], [], ['Approve & open draft PRs…', false, ''], was]);
       }
       // the header's Approve: not offered while the agent is at work on the round (r32: the chip's
       // state); off with the foot's reason as its tooltip, not another primary, while a comment is
@@ -455,6 +480,23 @@
         const why = reviewutil.sendNowWhy({ n: 2, lastError: 'busy: claude in ACME-12-claude has not registered yet' });
         check('Z7-09: while the agent registers, Send now says why it waits', /still starting/.test(why), true);
       }
+      // Z7-09: Send round queueing behind an agent not registered yet closes to a toast that says so,
+      // with no Send now while it starts (the send's own answer, before the state lists the round)
+      {
+        await to('drafts');
+        await shut();
+        SUBMIT_ANSWER = { ok: false, round: 2, queued: true, conflict: { error: 'busy', detail: 'claude in ACME-12-claude has not registered yet', name: 'ACME-12-claude' }, session: 'ACME-12-claude' };
+        CB.changes.submitDialog(SPACE);
+        await until(() => !!q('.modal.rv-submit .ok'));
+        q('.modal.rv-submit textarea').value = 'Look at the retry cap.';
+        q('.modal.rv-submit textarea').dispatchEvent(new Event('input', { bubbles: true }));
+        q('.modal.rv-submit .ok').click();
+        const queuedToast = () => qa('#toast > .nb').find(t => /^Queued: the agent is still starting/.test(words(t.querySelector('.nb-t'))));
+        await until(() => !dlg() && !!queuedToast(), 5000);
+        const t = queuedToast(), btns = t ? [...t.querySelectorAll('button')].filter(b => !b.disabled).map(b => words(b.firstChild)) : [];
+        check('Z7-09: queued behind an agent still starting, the toast says so plainly, no session id, and offers Undo but no Send now',
+          [!!t && words(t.querySelector('.nb-t')), btns.includes('Send now'), btns.includes('Undo')], ['Queued: the agent is still starting, and the round goes by itself once it is up', false, true]);
+      }
       // A2-17, CX-01, CX-03: a draft left out is no comment the round sends; with nothing checked the
       // primary and title still follow the verdict; Esc keeps a typed summary, asking nothing
       {
@@ -465,6 +507,9 @@
         await sleep(100);
         const okNow = () => words(q('.modal.rv-submit .ok')).replace(/\s*⌘.*$/, ''), headNow = () => words(q('.modal.rv-submit h2'));
         check('A2-17: Send round counts what goes, a draft left out apart', [okNow(), /2 comments go with it: your 1 draft and 1 sent before that is still open · 1 left out:/.test(words(dlg()))], ['Send round 2 · 2', true]);
+        const det = q('.modal.rv-submit .rs-details');
+        check('A2-17: Details folded says it by whole parts: "1 left out" kept, no count cut from its noun',
+          [det.open, words(det.querySelector('.wm-disc-r')).replace(/ · \d+ places?$/, '')], [false, '2 comments go with it · 1 left out']);
         const radio = v => q(`.modal.rv-submit input[name="rs-verdict"][value="${v}"]`);
         radio('approve').click();
         await sleep(60);

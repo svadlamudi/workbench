@@ -48,6 +48,13 @@
   const repos = () => qa('#cvList .cvp-repo').map(r => [words(r.querySelector('.cvp-rn')), words(r.querySelector('.n'))]);
   const menu = () => qa('.cb-menu [role="menuitem"], .cb-menu .mi, #menu:not(.hidden) > div:not(.msep)').map(words).filter(Boolean);
   const closeMenus = () => { if (CB.menu.isOpen()) CB.menu.close(); hideMenu(); };
+  // textEdges are the left edges, to the pixel, where the words of an open menu's rows start (T2-B,
+  // Z6-16: one, the layout items' icons in the menu's column and not in their words)
+  const textEdges = () => [...new Set([...document.querySelectorAll('#menu .cb-mi .cb-mlabel')].map(l => {
+    const t = document.createTreeWalker(l, NodeFilter.SHOW_TEXT, { acceptNode: n => (n.textContent.trim() ? NodeFilter.FILTER_ACCEPT : NodeFilter.FILTER_SKIP) }).nextNode(), r = document.createRange();
+    r.selectNodeContents(t);
+    return Math.round(r.getClientRects()[0].left);
+  }))];
   const shownPath = () => (CB.groups.activeKind() === 'review' ? String(CB.groups.activePath()).split('/').pop() : '');
   // spill names what runs past the pane's edges and is not cut by a box inside it: nothing may
   const spill = () => {
@@ -313,8 +320,9 @@
       const headMenu = menu();
       closeMenus();
       q('#lpHead [data-act="menu"]').click();
-      const slotMenu = menu();
+      const slotMenu = menu(), edges = textEdges();
       closeMenus();
+      check('T2-B: the slot head\'s ⋯ starts every row\'s words at one left edge, its layout items with the pane\'s', [edges.length, slotMenu.some(t => /^Move to/.test(t)), slotMenu.includes('Refresh')], [1, true, true]);
       check('the head\'s menu picks the base; the slot head\'s ⋯ holds Refresh, the folds and Pull above the layout\'s items', [headMenu, ['Refresh', 'Expand all', 'Collapse all', 'Pull in latest main…'].map(t => slotMenu.includes(t)), slotMenu.some(t => /^Move to/.test(t))],
         [['Compare with another branch…'], [true, true, true, true], true]);
 
@@ -334,9 +342,9 @@
       }
 
       // the Pull in latest main dialog of eight repos, four behind and four up to date: the one dialog
-      // layout, its footer as Send round's with nothing under the buttons; a card per repo behind, its
-      // line a sentence; the repos up to date in one dim line; the branch once, in the subtitle; the
-      // note in plain words, the command in its tooltip
+      // layout, its footer as Send round's with nothing under the buttons; a card per repo, its line a
+      // sentence, one layout for all (w132f): one up to date has its choices off, saying why; the
+      // branch once, in the subtitle; the note in plain words, the command in its tooltip
       {
         const foot = sel => { const m = q(sel), ft = m.querySelector('.row-btns'), mr = m.getBoundingClientRect(), fr = ft.getBoundingClientRect(), br = ft.querySelector('.btn.ok, [data-wm="action"]').getBoundingClientRect();
           return { h: fr.height, below: mr.bottom - fr.bottom, btnBelow: fr.bottom - br.bottom }; };
@@ -350,13 +358,15 @@
         CHG.pull = { title: 'Export invoices as CSV', repos: eight };
         CB.pullMain.open(SPACE);
         await until(() => qa('.pm-dialog .pm-row').length > 0 && !!q('.pm-dialog.wm .row-btns [data-wm="action"]'), 5000);
-        const pm = foot('.pm-dialog'), note = q('.pm-dialog .pm-note'), fresh = q('.pm-dialog .pm-fresh');
+        const pm = foot('.pm-dialog'), note = q('.pm-dialog .pm-note');
+        const card = n => qa('.pm-dialog .pm-row').find(r => words(r.querySelector('.pm-name')) === n);
+        const off = n => [...card(n).querySelectorAll('.pm-seg input')].map(i => i.disabled), tips = n => [...new Set([...card(n).querySelectorAll('.pm-seg label')].map(l => l.title))];
         check('Pull in latest main: its footer measures as Send round\'s within 1px, with nothing under the buttons',
           [Math.abs(pm.h - ref.h) <= 1, Math.abs(pm.below - ref.below) <= 1, pm.below <= 1, Math.abs(pm.btnBelow - ref.btnBelow) <= 1], [true, true, true, true]);
-        check('Pull in latest main: a card per repo behind, its line a sentence; the four up to date in one dim line with no toggles, each one\'s uncommitted files in its tooltip',
-          [qa('.pm-dialog .pm-row .pm-name').map(words), words(qa('.pm-dialog .pm-line')[0]), qa('.pm-dialog .pm-seg').length, words(fresh), fresh.title],
-          [['api', 'cli', 'docs', 'infra'], 'Moves the branch to origin/main (10 behind), keeps 6 uncommitted files, resolves any conflicts and commits nothing.', 4,
-            'sdk, site, web and worker are up to date', 'sdk: 2 uncommitted files\nsite: nothing uncommitted\nweb: 5 uncommitted files\nworker: 1 uncommitted file']);
+        check('Pull in latest main, w132f: a card per repo, its line a sentence; one up to date is the same card, its choices off with why, on Skip',
+          [qa('.pm-dialog .pm-row .pm-name').map(words), words(qa('.pm-dialog .pm-line')[0]), qa('.pm-dialog .pm-seg').length, off('api'), off('sdk'), tips('sdk'), words(card('sdk').querySelector('.pm-line')), !!q('.pm-dialog .pm-fresh')],
+          [['api', 'cli', 'docs', 'infra', 'sdk', 'site', 'web', 'worker'], 'Moves the branch to origin/main (10 behind), keeps 6 uncommitted files, resolves any conflicts and commits nothing.', 8,
+            [false, false], [true, true], ['Already up to date with origin/main: nothing to pull in'], 'Already up to date.', false]);
         check('Pull in latest main: the branch every repo shares shows once, in the subtitle, and on no card',
           [words(q('.pm-dialog .wm-sub')), qa('.pm-dialog .pm-branch').length], ['ACME-12 · me/ACME-12 · Export invoices as CSV', 0]);
         check('Pull in latest main: the note says in plain words what happens; the command is only in its tooltip',

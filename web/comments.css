@@ -52,6 +52,16 @@
 .cm-also .tp-tx { flex: 1; min-width: 0; overflow: hidden; text-overflow: ellipsis; color: var(--g-cf); }
 /* the row's ⋯ sits on a fade in the room its row keeps for it (pane.css), over no word */
 .cm .pa-cr > .pa-more { background: linear-gradient(90deg, transparent, var(--g-2a) 35%); width: 34px; justify-items: end; padding-right: 5px; border-radius: 0 6px 6px 0; }
+/* While the ⋯ shows (hover, open, focus) the row keeps it its room, 34px at 4px from the right (not
+   pane.css's 32), and its words' floor (pane.css: 55% of the row, 50% on an agent's tagged row, each
+   capped by what the glyph and place leave) comes down by just what the row loses to the ⋯, 26px over
+   the 12 it keeps at rest: f(w + 26) - 26, and its cap with it. Showing the ⋯ never changes the row's
+   lines (pane.css w132d), and a state word on its first line ends where the ⋯ begins (w132c: the
+   floor held, it ran 6-17px under it). */
+.cm .pa-cr:hover > .tp-cr, .cm .pa-cr[data-open] > .tp-cr, .cm .pa-cr > .tp-cr:focus-visible { padding-right: 38px; }
+.cm .pa-cr:hover > .tp-cr > .tp-tx, .cm .pa-cr[data-open] > .tp-cr > .tp-tx, .cm .pa-cr > .tp-cr:focus-visible > .tp-tx { min-width: min(calc(55% - 11.7px), calc(100% - 7.2 * var(--fs-2xs, 11px) - 31px)); }
+.cm .pa-cr:hover > .tp-cr > .tp-tx:has(~ .pa-av):has(~ .pa-tag):has(~ .tp-ev), .cm .pa-cr[data-open] > .tp-cr > .tp-tx:has(~ .pa-av):has(~ .pa-tag):has(~ .tp-ev),
+  .cm .pa-cr > .tp-cr:focus-visible > .tp-tx:has(~ .pa-av):has(~ .pa-tag):has(~ .tp-ev) { min-width: min(calc(50% - 13px), calc(100% - 7.2 * var(--fs-2xs, 11px) - 31px)); }
 /* wide: the tabs are one bar, each part as wide as its count; the list reads at a line's length */
 .cm-band { flex: none; display: flex; align-items: stretch; gap: 3px; padding: 12px 14px 10px; border-bottom: 1px solid var(--pa-line); min-width: 0; overflow: hidden; }
 .cm .cm-bt { flex: 1 1 0; display: flex; flex-direction: column; gap: 6px; min-width: 96px; padding: 6px 8px 5px; border-radius: 6px; text-align: left; color: var(--g-9e); font-size: var(--fs-sm, 12px); white-space: nowrap; }

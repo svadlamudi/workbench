@@ -29,6 +29,42 @@
   const fold = id => q(`.cm-pane .pa-rf[data-fold="${id}"]`);
   const key = (k, more = {}) => (pane().contains(document.activeElement) ? document.activeElement : pane()).dispatchEvent(new KeyboardEvent('keydown', { key: k, bubbles: true, cancelable: true, ...more }));
   const picked = () => { const r = document.activeElement && document.activeElement.closest('.pa-cr'); return r ? r.dataset.id : ''; };
+  // w132c, w132d: a row shown its ⋯ by focus (hover's stand-in: a page cannot hover) keeps the lines it
+  // has at rest, its words on the first; its state word inside the row and clear of the ⋯ (their boxes
+  // do not meet); what is wrong, or [] (focus is left on the row)
+  const shownKeeps = async id => {
+    const cr = row(id).querySelector('.tp-cr'), ev = row(id).querySelector('.tp-ev'), more = row(id).querySelector('.pa-more');
+    const under = () => { const ps = [...cr.children].filter(e => getComputedStyle(e).display !== 'none'), top = ps[0].getBoundingClientRect().top; return ps.filter(e => e.getBoundingClientRect().top > top + 4).map(e => e.className.split(' ')[0]).join(',') || 'one line'; };
+    cr.blur();
+    await CB.pane.tagsSettled();
+    const rest = under();
+    cr.focus({ preventScroll: true });
+    await CB.pane.tagsSettled();
+    const shown = under(), bad = [];
+    if (!cr.matches(':focus-visible') || getComputedStyle(more).display === 'none') bad.push('no ⋯');
+    if (shown !== rest) bad.push(`at rest ${rest} under, shown the ⋯ ${shown}`);
+    if (/tp-tx/.test(shown)) bad.push('its words off the first line');
+    if (ev) {
+      const rg = document.createRange();
+      rg.selectNodeContents(ev);
+      const e = rg.getBoundingClientRect(), m = more.getBoundingClientRect(), b = cr.getBoundingClientRect();
+      if (e.right > m.left + 0.5 && e.left < m.right && e.bottom > m.top + 0.5 && e.top < m.bottom - 0.5) bad.push(`its word ${(e.right - m.left).toFixed(1)}px under the ⋯`);
+      if (e.right > b.right - parseFloat(getComputedStyle(cr).paddingRight) + 0.5) bad.push('its word past the row');
+    }
+    return bad.length ? [`${id}: ${bad.join('; ')}`] : [];
+  };
+  // dockTo sizes the docked right slot as a drag of its edge does (layoutSizes), the pane at most w
+  const dockTo = async w => {
+    want.right = w;
+    layoutSizes('right');
+    pane().style.maxWidth = w + 'px';
+    await until(() => { dispatchEvent(new Event('resize')); return Math.abs(Math.round(pane().getBoundingClientRect().width) - w) <= 30; }, 3000, `the pane docked at ${w}`);
+  };
+  const paneTo = async w => {
+    const tierNow = () => { const b = pane().getBoundingClientRect(); return CB.pane.util.tierOf(b.width, b.height); };
+    pane().style.maxWidth = w ? w + 'px' : '';
+    await until(() => { dispatchEvent(new Event('resize')); const b = Math.round(pane().getBoundingClientRect().width); return (w ? b <= w : b > 300) && pane().dataset.tier === tierNow(); }, 3000, `the pane at ${w || 'its own width'}`);
+  };
   const menu = () => qa('.cb-menu .cb-mi').map(m => [words(m.querySelector('.cb-mlabel')), words(m.querySelector('.cb-mkbd'))]);
   const width = async w => { setRightWidth(w); dispatchEvent(new Event('resize')); await sleep(400); };
   const spill = () => {
@@ -101,6 +137,24 @@
         [row('b').querySelector('.pa-g').dataset.st, words(row('b').querySelector('.pa-pl')), words(row('b').querySelector('.tp-tx')), !!row('b').querySelector('.pa-av.bot'), !!row('a').querySelector('.pa-av'), words(row('c').querySelector('.tp-ev'))],
         ['draft', 'backoff.go:20', 'Why not a ticker?', true, false, 'edited']);
       check('the nit is left out: struck, and said so', [outRows(), words(row('e').querySelector('.tp-ev'))], [['e'], 'left out']);
+      // w132c (Z6-21), w132d: a row not picked shows its ⋯ on hover or focus (pane.css: the same rule keeps
+      // it room), on the room it keeps: the ⋯ is 34px at 4px from the right (comments.css), so the row
+      // keeps 38 and its state word ends before the ⋯ begins (it ran 6px under it, the words' floor
+      // holding it 13px further). Showing the ⋯ never changes the row's lines: from the pane's width
+      // down to 228px, a row on one line stays on one, one with its end under keeps it under, the words
+      // on the first line. Focus goes back where it was.
+      {
+        const back = document.activeElement, here = [], bad = [];
+        for (const id of ['c', 'e']) here.push(...await shownKeeps(id));
+        for (let w = 380; w >= 228; w -= 4) {
+          await paneTo(w);
+          for (const id of ['c', 'e']) for (const x of await shownKeeps(id)) bad.push(`${w}: ${x}`);
+        }
+        if (back && back.focus) back.focus({ preventScroll: true }); else document.activeElement.blur();
+        await paneTo(0);
+        check('w132c a row shown its ⋯ (hover, focus) keeps its state word clear of it', here, []);
+        check('w132d shown its ⋯, a row keeps its lines and its words the first, from 380px down to 228', bad, []);
+      }
       check('no foot, no key strip, no refresh button: the header chip owns the send', [qa('.cm-pane .cm-foot').length, qa('.cm-pane .cm-keys').length, qa('.cm-pane [data-act="scope"]').length], [0, 0, 0]);
       check('the Changes pane and its repos have no Submit button of their own', [qa('#viewChanges [data-act="submit"]').length, qa('#viewChanges .cv-rsub').length], [0, 0]);
       check('the strip badge counts the drafts, orange while one needs you', CB.panes.get('comments').count(), { n: 5, you: true, tip: '5 drafts · 2 need you' });
@@ -607,6 +661,33 @@
           check(`docked at ${w}px a place keeps its name's tail and its line whole ("…g.yaml:120"), and no tag chip is cut`,
             [words(pl.querySelector('.ft')) + words(pl.querySelector('.n')), cut(pl.querySelector('.ft')) || cut(pl.querySelector('.n')), pl.getBoundingClientRect().width >= 11.5 * ch,
               tags.filter(t => getComputedStyle(t).display !== 'none' && !t.classList.contains('pa-tag-dot-only')).some(cut), tags.length > 0], ['g.yaml:120', false, true, false, true]);
+        }
+        // w132c, w132d: an agent's tagged row (its avatar, its tag, its word: pane.css's 50% floor), its
+        // tag shown or gone, keeps its lines and its word clear of the ⋯ too, docked from 540px down
+        {
+          const back = document.activeElement, tg = REVIEW.comments.find(c => c.id === 'tg1'), bad = [];
+          tg.author = 'reviewer-agent';
+          await CB.reviews.load(SPACE);
+          await until(() => row('tg1') && row('tg1').querySelector('.pa-av'), 3000, 'tg1 drawn as an agent\'s');
+          const has = ['.pa-av', '.pa-tag', '.tp-ev'].map(k => !!row('tg1').querySelector(k)), rightWas = want.right, leftWas = CB.panes.visible('left') && CB.panes.active('left');
+          // the left slot hidden so the window has room for the right one this wide (as the r20 case below)
+          CB.panes.hide('left');
+          for (let w = 540; w >= 400; w -= 4) {
+            await dockTo(w);
+            for (const x of await shownKeeps('tg1')) bad.push(`${w}: ${x}`);
+          }
+          if (leftWas) CB.panes.show(leftWas);
+          want.right = rightWas;
+          layoutSizes('right');
+          for (let w = 380; w >= 228; w -= 8) {
+            await paneTo(w);
+            for (const x of await shownKeeps('tg1')) bad.push(`${w}: ${x}`);
+          }
+          if (back && back.focus) back.focus({ preventScroll: true }); else document.activeElement.blur();
+          delete tg.author;
+          await CB.reviews.load(SPACE);
+          await until(() => row('tg1') && !row('tg1').querySelector('.pa-av'), 3000, 'tg1 drawn as before');
+          check('w132c an agent\'s tagged row shown its ⋯ keeps its lines and its word clear of it, docked from 540px down to 228', [has, bad], [[true, true, true], []]);
         }
         // r20 ruling: a chip with no room for its words is its kind's colour dot, its words in its
         // tooltip and name; it goes only where even the dot has no room. Long names at 422 and at

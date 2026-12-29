@@ -672,9 +672,40 @@
     }
   }
 
+  // w132c (L-1): Clean up of a ticket with no terminal session draws End sessions off, its label the one
+  // place the reason is said ("No terminal sessions for SBX-54"): the box stays off and the label reads,
+  // 4.5:1 at least on the dialog (lens.js pair), where it was 1.63:1 (--text-disabled)
+  async function noSessions() {
+    const t = DASHBOARD.tickets.find(x => x.key === 'SBX-54'), was = t.sessions;
+    t.sessions = [];
+    try {
+      await CB.dash.refresh();
+      CB.dash.cleanWorkspace('/ws/SBX-54');
+      await until(() => dialog() && $('.dc-kill', dialog()), 8000, "SBX-54's Clean up");
+      const row = $('.dc-kill', dialog()), label = $('.dc-kill-label', row), box = $('.kill', row);
+      check('w132c with no terminal session End sessions is off: its box off and unticked, its label saying why', [row.classList.contains('off'), box.disabled, box.checked, text(label)],
+        [true, true, false, 'No terminal sessions for SBX-54']);
+      const root = document.documentElement, theme = root.getAttribute('data-theme'), reads = [];
+      for (const th of ['material-darker', 'new-ui-dark']) {
+        root.setAttribute('data-theme', th);
+        __lens.reset();
+        const ratio = __lens.pair(getComputedStyle(label).color, label);
+        reads.push([th, ratio >= 4.5 ? 'ok' : `${ratio}:1`]);
+      }
+      if (theme == null) root.removeAttribute('data-theme'); else root.setAttribute('data-theme', theme);
+      __lens.reset();
+      check('w132c the off row\'s label reads, 4.5:1 at least on the dialog, in each theme', reads, [['material-darker', 'ok'], ['new-ui-dark', 'ok']]);
+      dialog().dispatchEvent(new KeyboardEvent('keydown', { key: 'Escape', bubbles: true }));
+      await until(() => !dialog());
+    } finally {
+      t.sessions = was;
+      await CB.dash.refresh();
+    }
+  }
+
   const write = () => { document.getElementById('out').textContent = JSON.stringify({ ...OUT, passed: `${OUT.cases.filter(c => c.ok).length} of ${OUT.cases.length}` }, null, 1); };
   try {
-    for (const phase of [takeOverIssue, board, laneDialog, moveAndClean, notMoved, justMove, cancel, closedWhileMoving, finishedMeanwhile, bare, done, archived, blockers, backBlocked, fromWorkspace, localWorkspace, ticketWorkspace, noTicketTool]) {
+    for (const phase of [noSessions, takeOverIssue, board, laneDialog, moveAndClean, notMoved, justMove, cancel, closedWhileMoving, finishedMeanwhile, bare, done, archived, blockers, backBlocked, fromWorkspace, localWorkspace, ticketWorkspace, noTicketTool]) {
       OUT.phase = phase.name;
       await phase();
       write();

@@ -345,7 +345,14 @@ test('the PR announcement\'s button and toast: its label, its tooltip the messag
   P.set(ON);
   assert.deepStrictEqual(u.announcementButton(ticket, text()), { label: 'Copy for chat', title: `Copy the PR links for chat, in merge order:\n\n${text()}`, disabled: false });
   assert.deepStrictEqual(u.announcementButton({ ...ticket, ticket: false }, ''), { label: 'Copy for chat', title: "Copy for chat lists a ticket's PRs: this workspace is no ticket's", disabled: true });
-  assert.deepStrictEqual(u.announcementButton(ticket, ''), { label: 'Copy for chat', title: "No PRs yet: PROJ-1003's ledger entry records none", disabled: true });
+  const none = u.toolOf({ ...ticketWS([]), prs: [] });
+  assert.deepStrictEqual(u.announcementButton(none, ''), { label: 'Copy for chat', title: "No PRs yet: PROJ-1003's ledger entry records none", disabled: true });
+  // a PR GitHub lists (the head's "1 pull request") the ledger does not record: never "No PRs yet" beside it
+  assert.deepStrictEqual(u.announcementButton(ticket, ''), { label: 'Copy for chat', disabled: true,
+    title: 'Its pull request is on GitHub but not recorded on PROJ-1003 yet: Copy for chat copies the PRs its ledger entry records, which its session records as it opens them' });
+  const two = u.toolOf({ ...ticketWS([]), prs: [ghPR('web', 253), ghPR('api', 190)] });
+  assert.match(u.announcementButton(two, '').title, /^Its 2 pull requests are on GitHub but not recorded on PROJ-1003 yet: /);
+  assert.doesNotMatch(u.announcementButton(two, '').title, /No PRs/);
   assert.deepStrictEqual([u.announcementToast(1, 'PROJ-1003'), u.announcementToast(5, 'PROJ-1003')], ['the PR link of PROJ-1003 for chat', '5 PR links of PROJ-1003 for chat']);
   P.set(OFF);
   assert.deepStrictEqual(u.announcementButton(ticket, text()), { label: 'Copy PR list', title: `Copy the PR links:\n\n${text()}`, disabled: false });

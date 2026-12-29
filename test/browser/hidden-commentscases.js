@@ -17,6 +17,13 @@
   // menuRows are a menu's rows as [label, off, its second line, its tooltip]
   const menuRows = sel => qa(`${sel} .cb-mi`).map(r => [words(r.querySelector('.cb-mlabel')), r.classList.contains('disabled'), words(r.querySelector('.cb-mdesc')), r.title || '']);
   const closeMenus = async () => { if (CB.menu) CB.menu.close(); if (typeof hideMenu === 'function') hideMenu(); await until(() => !q('.cb-menu') && (!q('#menu') || q('#menu').classList.contains('hidden') || !q('#menu .cb-mi')), 3000, 'the menus close'); };
+  // textEdges are the left edges, to the pixel, where the words of an open menu's rows start (T2-B,
+  // Z6-16: one, the layout items' icons in the menu's column and not in their words)
+  const textEdges = () => [...new Set([...document.querySelectorAll('#menu .cb-mi .cb-mlabel')].map(l => {
+    const t = document.createTreeWalker(l, NodeFilter.SHOW_TEXT, { acceptNode: n => (n.textContent.trim() ? NodeFilter.FILTER_ACCEPT : NodeFilter.FILTER_SKIP) }).nextNode(), r = document.createRange();
+    r.selectNodeContents(t);
+    return Math.round(r.getClientRects()[0].left);
+  }))];
   const headMenu = async () => {
     const b = q('.pane-head[data-slot="right"] [data-act="menu"]') || q('#rpHead [data-act="menu"]');
     b.click();
@@ -50,6 +57,7 @@
 
       // ---- the slot head's ⋯ with drafts going: Send round… and Copy drafts as text on
       const live = await headMenu();
+      check('T2-B: the slot head\'s ⋯ starts every row\'s words at one left edge, its layout items with the pane\'s', [textEdges().length, live.some(r => /^Move to/.test(r[0])), live.some(r => r[0] === 'Refresh')], [1, true, true]);
       check('with drafts going, the head\'s ⋯ has Send round 2 · 4 comments… (it threw: goingIn was never defined) and Copy drafts as text on', live.filter(r => /^Send round|^Copy drafts/.test(r[0])).map(r => [r[0], r[1]]), [['Send round 2 · 4 comments…', false], ['Copy drafts as text', false]]);
       await closeMenus();
 

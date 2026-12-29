@@ -22,8 +22,10 @@ if (typeof module !== 'undefined') module.exports = tiputil;
 
 if (typeof document !== 'undefined') (() => {
   const U = tiputil;
-  // CONTROL is what a tip belongs to: the control the pointer is on
-  const CONTROL = 'button, a[href], summary, label, select, input:not([type=hidden]), textarea, .cb-mi, [role="button"], [role="tab"], [role="radio"], [role="checkbox"], [role="switch"], [role="option"], [role="link"], [tabindex]:not([tabindex="-1"])';
+  // CONTROL is what a tip belongs to: the control the pointer is on, or words marked tip-host whose
+  // title is a tip of their own though they are no control (a line cut short, its whole words; a
+  // group of options off, why: Pull in latest main's cards, w132i)
+  const CONTROL = 'button, a[href], summary, label, select, input:not([type=hidden]), textarea, .cb-mi, [role="button"], [role="tab"], [role="radio"], [role="checkbox"], [role="switch"], [role="option"], [role="link"], [tabindex]:not([tabindex="-1"]), .tip-host';
   // OWN keep their own tooltips: Monaco's hovers, xterm's, and the strip and pane heads' popover
   const OWN = '.monaco-editor, .monaco-diff-editor, .xterm';
   let cur = null; // {el, title, named}: the control whose title is away while the pointer is on it
