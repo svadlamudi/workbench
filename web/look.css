@@ -43,7 +43,9 @@ body { font-size: var(--ui-size); }
   --hit-text: var(--text-strong); /* a search match is bold and bright, not orange */
 }
 
-/* rows, tabs, strip buttons, chips and segments */
+/* rows, tabs, strip buttons, chips and segments; an option that can be picked and off at once (Stats'
+   periods with nothing shipped, the Review board's Card and Rows without Jira) is picked here only while
+   live, so a picked one that is off reads as its off siblings do (w133a) */
 :root :is(
   .wn-row.active, .wn-dash.active, .wsj-row[aria-selected="true"], .cm-row.sel,
   .set-navbtn[aria-current="true"], .hp-nav button[aria-current="true"], .sw-stepbtn[data-st="cur"], .pal-row.on, .mi.sel,
@@ -53,11 +55,11 @@ body { font-size: var(--ui-size); }
   .pane-head .pane-tabs button[aria-selected="true"], .af-tab[aria-selected="true"], .one-tab[aria-selected="true"],
   .term-tab.active, .vs-btn[aria-pressed="true"], .vs-btn.active, .rail-home[data-cur],
   .kd[aria-selected="true"], .kd.sel, .ov-chip.on, .bd-chip[aria-pressed="true"], .ns-chip[aria-pressed="true"], .wn-chip.on,
-  .ov-view[aria-selected="true"], .bd-mode-opt[aria-checked="true"], .rb-opt[aria-pressed="true"],
+  .ov-view[aria-selected="true"], .bd-mode-opt[aria-checked="true"], .rb-opt[aria-pressed="true"]:not(:disabled),
   .ps-seg button[aria-selected="true"], .af-seg button[aria-pressed="true"], .dn-mode button[aria-checked="true"],
   .dn-levels button[aria-checked="true"], .cb-rv-btn.on, .cb-rv-seg button.on, .cb-rv-mode.on, .md-modes button.on, .cv-rd-btn.on,
   .ag-agent-opt.on, .wn-stack.on, .ws-stack.on, .cb-find-opt[aria-pressed="true"], .pl-head .icon-btn[aria-pressed="true"],
-  .af-lb-top .tbtn[aria-pressed="true"], .ws-scope[aria-selected="true"], .sx-seg button.on, .cv-seg button.on,
+  .af-lb-top .tbtn[aria-pressed="true"], .ws-scope[aria-selected="true"], .sx-seg button.on:not(:disabled), .cv-seg button.on,
   .cv-chip.on, .fx-chip[aria-pressed="true"], .qs-chip[aria-pressed="true"], .ws-grid.active, .st-by.on, .pal-chip:not(.pal-crumb),
   .is-sel
 ) {

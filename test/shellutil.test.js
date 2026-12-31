@@ -162,3 +162,24 @@ test('pageName: a top tab\'s name, a workspace\'s key, else its project\'s; titl
   assert.deepStrictEqual(['Home', ''].map(u.titleOf), ['Home – Workbench', 'Workbench']);
   assert.deepStrictEqual([u.mainOf('home'), u.mainOf('board', true), u.mainOf('reviews', true), u.mainOf('settings'), u.mainOf('ws'), u.mainOf('map'), u.mainOf('')], ['tabview', 'dash', 'dash', 'tabview', 'center', 'overview', 'center']);
 });
+
+test('popAt: its side when it fits, else the other, else above or below (beside), else the most room; inside the window', () => {
+  const box = (left, top, w = 40, h = 24) => ({ left, top, right: left + w, bottom: top + h });
+  const cases = [
+    // [what, control, popover w × h, side, window, want]
+    ['right with room', box(2, 300), [200, 40], 'right', [360, 800], { side: 'right', x: 50, y: 300 }],
+    ['left with room', box(318, 300), [200, 40], 'left', [360, 800], { side: 'left', x: 110, y: 300 }],
+    ['right at the right edge: left', box(318, 300), [200, 40], 'right', [360, 800], { side: 'left', x: 110, y: 300 }],
+    ['left at the left edge: right', box(2, 300), [200, 40], 'left', [360, 800], { side: 'right', x: 50, y: 300 }],
+    ['right with no room either side: below, kept inside', box(160, 300), [352, 40], 'right', [360, 800], { side: 'bottom', x: 4, y: 330 }],
+    ['left with no room either side, at the foot: above', box(160, 774), [352, 40], 'left', [360, 800], { side: 'top', x: 4, y: 728 }],
+    ['bottom at the foot: above', box(160, 774), [200, 40], 'bottom', [360, 800], { side: 'top', x: 156, y: 728 }],
+    ['top at the top edge: below', box(160, 2), [200, 40], 'top', [360, 800], { side: 'bottom', x: 156, y: 32 }],
+    ['bottom too tall above and below: beside, on the right', box(2, 380), [200, 760], 'bottom', [360, 800], { side: 'right', x: 50, y: 36 }],
+    ['beside, near the foot: kept inside along the edge', box(2, 774), [200, 100], 'right', [360, 800], { side: 'right', x: 50, y: 696 }],
+    ['nowhere fits: the side with the most room (beside, its own first on a tie), inside', box(160, 380), [352, 760], 'right', [360, 800], { side: 'right', x: 4, y: 36 }],
+    ['nowhere fits, below the least short: below, inside', box(160, 100), [352, 760], 'right', [360, 800], { side: 'bottom', x: 4, y: 36 }],
+    ['an unknown side reads as bottom', box(160, 300), [100, 40], 'under', [360, 800], { side: 'bottom', x: 160, y: 330 }],
+  ];
+  for (const [what, r, [w, h], side, [vw, vh], want] of cases) assert.deepStrictEqual(u.popAt(r, w, h, side, vw, vh), want, what);
+});

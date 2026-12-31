@@ -345,6 +345,7 @@
       updateStatusBar();
       await until(() => !q('#tbBranch').classList.contains('hidden'), 5000, 'the branch is set');
       if (window.NARROW) await narrow(); else await wide();
+      check('w133c: every titled element shown at the end shows its tooltip in the app popover', await tipSweep(document), []);
       check('the page threw no error', window.ERRORS || [], []);
     } catch (err) { OUT.error = String((err && err.stack) || err); } finally {
       OUT.passed = `${OUT.cases.filter(c => c.ok).length} of ${OUT.cases.length}`;

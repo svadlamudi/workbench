@@ -83,6 +83,7 @@
       check('it opens on what is left: read after the making', [gets().pop(), dlg().dataset.after], ['GET /api/stacks/breakup?' + new URLSearchParams({ ws: SPACE, after: job }), job]);
       check('one quiet line at the top says what is made already', [leftLine(), !!btn('Break up all the changes'), q('.bk-leftline').compareDocumentPosition(q('.bk-modes')) & Node.DOCUMENT_POSITION_FOLLOWING ? 'above the mode' : 'below'],
         ['G11 is made already · breaking up what is left', true, 'above the mode']);
+      check('w133c: that line shows its tooltip in the app popover', await tipEach('.bk-leftline .dn-hint'), [true, []]);
       check('the mode is the making\'s, the other off with why', [modes(), q('.bk-mode-hint').textContent, q('[data-mode="separate"]').title],
         [[['stacked', 'true', false], ['separate', 'false', true]], 'G11 was made stacked: what is left breaks up stacked too', 'G11 was made stacked: what is left breaks up stacked too']);
       q('[data-mode="separate"]').click();

@@ -375,6 +375,7 @@
       check('short: the convergence is one line on the list column, a round one line with its small bar, no band', [getComputedStyle(q('#rpRounds .rd-vl')).display, Math.round(box(q('#rpRounds .rd-vl')).height), /→/.test(q('#rpRounds .rd-vl').textContent), getComputedStyle(q('#rpRounds .pa-drill-list .rd-conv')).display, getComputedStyle(vb()).display,
         qa('#rpRounds .rd-rb').map(r => getComputedStyle(r.querySelector('.rd-in')).display), getComputedStyle(rb(2).querySelector('.rd-mini')).display, Math.round(box(q('#rpRounds .pa-drill-list')).width)],
         ['flex', 30, false, 'none', 'none', ['none', 'none'], 'block', 320]);
+      check('w133c: the one-line convergence and a round\'s small bar show their tooltips in the app popover', [await tipEach('#rpRounds .rd-vl'), await tipEach('#rpRounds .rd-mini')], [[true, []], [true, []]]);
       const inCol = () => { const l = box(q('#rpRounds .pa-drill-list')); return [getComputedStyle(q('#rpRounds .rd-vl')).overflowX, [q('#rpRounds .rd-vl'), ...q('#rpRounds .rd-vl').children].every(x => box(x).right <= l.right + 1)]; };
       check('the line is clipped to the list column: nothing of it paints over the detail\'s head', inCol(), ['hidden', true]);
       check('beside it the picked round and its comments, in the slot, no back line', [cols().length, getComputedStyle(crumb()).display, box(q('#rpRounds .pa-drill')).bottom <= slot.bottom + 1, words(q('#rpRounds .rd-dt .rd-dn'))], [2, 'none', true, 'Round 2']);
@@ -761,6 +762,7 @@
           [same, REVIEW_ANSWERS.at(-1), CB.reviews.state(SPACE).comments.some(c => c.id === 'c9'), heard.includes(SPACE)], [[[304], true, 0], 200, true, true]);
         await CB.reviews.load(SPACE);
       }
+      check('w133c: every titled element shown at the end shows its tooltip in the app popover', await tipSweep(document), []);
       check('the page threw no error', ERRORS, []);
     } catch (err) { OUT.error = String((err && err.stack) || err); } finally {
       OUT.passed = `${OUT.cases.filter(c => c.ok).length} of ${OUT.cases.length}`;

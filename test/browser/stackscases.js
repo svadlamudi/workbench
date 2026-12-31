@@ -219,9 +219,11 @@
         const fits = r.getBoundingClientRect().right <= v.getBoundingClientRect().right + 0.5;
         check('W118a: a Folder too long for its row keeps its end and gives up its middle ("~/…/spaces/nt-make-the-csv-export-page"), whole in its title',
           [/^(~\/)?…\/(.+\/)?nt-make-the-csv-export-page$/.test(shown), shown.length < LONG.length, v.title, fits, v.dataset.wclip || ''], [true, true, LONG, true, 'path']);
+        check('w133c: that Folder\'s whole path shows in the app popover', await tipRest(v), 'popover');
         v.textContent = '~/ws/ACME-12';
         await until(() => wordclip.settled(pane), 4000, 'the Folder put back');
         check('W118a: a Folder short enough is whole: no title of wordclip\'s, no mark', [v.textContent, v.hasAttribute('title'), v.dataset.wclip || ''], ['~/ws/ACME-12', false, '']);
+        check('w133c: and it is no tip host then', v.classList.contains('tip-host'), false);
         host.remove();
       }
       if (!window.WIDE) await HEADFRAMES.run(check, pane, 'Stacks');
@@ -905,6 +907,7 @@
         CB.groups.forget = forgetWas;
         delete EXTRA_ROUTES['DELETE /api/projects'];
       }
+      check('w133c: every titled element shown at the end shows its tooltip in the app popover', await tipSweep(document), []);
       check('the page threw no error', ERRORS, []);
     } catch (err) { OUT.error = String((err && err.stack) || err); } finally {
       OUT.passed = `${OUT.cases.filter(c => c.ok).length} of ${OUT.cases.length}`;

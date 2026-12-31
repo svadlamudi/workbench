@@ -1567,7 +1567,7 @@
   // its tooltip (tip and the local time) come from updateTimes.
   function time(t, fmt = 'rel', tip = '', cls = '') {
     if (!t || Number.isNaN(Date.parse(t))) return '';
-    return `<span class="dash-time${cls ? ' ' + cls : ''}" data-t="${h(t)}" data-fmt="${fmt}"${tip ? ` data-tip="${h(tip)}"` : ''}></span>`;
+    return `<span class="dash-time${cls ? ' ' + cls : ''}" data-t="${h(t)}" data-fmt="${fmt}"${tip ? ` data-time-tip="${h(tip)}"` : ''}></span>`;
   }
   const fmtTime = (t, fmt) => (fmt === 'ago' ? dashutil.ago(t) : dashutil.relTime(t));
 
@@ -1577,7 +1577,7 @@
   function updateTimes(root = el) {
     for (const t of root.querySelectorAll('[data-t]')) {
       if (t.closest('[data-own-times]')) continue;
-      const v = t.dataset.t, text = fmtTime(v, t.dataset.fmt), tip = (t.dataset.tip ? t.dataset.tip + ' ' : '') + when(v);
+      const v = t.dataset.t, text = fmtTime(v, t.dataset.fmt), tip = (t.dataset.timeTip ? t.dataset.timeTip + ' ' : '') + when(v);
       if (t.textContent !== text) t.textContent = text;
       if (t.title !== tip) t.title = tip;
     }
@@ -7142,6 +7142,8 @@
     // the views: the one shown, 'today', 'board' or 'queue'; a switch, {filter, key}; the host of
     // the Queue for queue.js (null before the frame exists); the Review mode's badge
     view: () => view, setView, queueHost: () => (queueEl && el.contains(queueEl) ? queueEl : null), badge,
+    // the ages under root moved along, as the board's are: for a view of the board's data drawn outside it
+    updateTimes: root => updateTimes(root),
     // the Board's mode, 'implementation' or 'review', and a switch to one, which shows the Board; the
     // host of the review board for reviewboard.js (null before the frame exists)
     boardMode: mode, setBoardMode, reviewBoardHost: () => (rbEl && el.contains(rbEl) ? rbEl : null),

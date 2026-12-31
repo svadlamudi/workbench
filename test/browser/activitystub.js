@@ -8,11 +8,15 @@
 // CB.notify.hold(...), a 5 s hold
 // kept by the server's rules (section 3: its clock, 30 s of pause in all, Undo racing the send).
 // ACT.add puts a record in, ACT.end ends one as the server's next read would tell it, ACT.calls is
-// every call the bell made, ACT.latency the time a hold takes to be made (a server's round trip).
+// every call the bell made, ACT.latency the time a hold takes to be made (a server's round trip),
+// ACT.refuse(id, answer) has the server refuse that record's next retry with answer ({status, error}),
+// as activityutil's client answers; a retry taken answers {status: 202}. ACT.change(id, extra) changes
+// a record as a later read would tell it, ending nothing.
 (() => {
   const CB = window.CB;
   const recs = [];
   const calls = [];
+  const refusals = new Map();
   let n = 0;
   const find = id => recs.find(r => r.id === id) || null;
   const ENDED = ['done', 'failed', 'stopped'];
@@ -84,7 +88,14 @@
       if (go && go.view === 'workspace') CB.ws.open(go.args.path);
     },
     stop(id) { calls.push(['stop', id]); const r = find(id); if (r) { Object.assign(r, { state: 'stopped', text: 'Stopped: ' + r.text, ended: Date.now(), seen: true }); tell([id], [r]); } },
-    retry(id) { calls.push(['retry', id]); const r = find(id); if (r) { Object.assign(r, { state: 'running', also: '', ended: 0, at: Date.now() }); tell([id]); } },
+    retry(id) {
+      calls.push(['retry', id]);
+      const no = refusals.get(id);
+      if (no) { refusals.delete(id); return Promise.resolve({ ...no }); }
+      const r = find(id);
+      if (r) { Object.assign(r, { state: 'running', also: '', ended: 0, at: Date.now(), changed: Date.now() }); tell([id]); }
+      return Promise.resolve({ status: 202 });
+    },
     undo(id) {
       calls.push(['undo', id]);
       const r = find(id);
@@ -144,7 +155,10 @@
       Object.assign(r, { state, ended: Date.now(), changed: Date.now(), ...extra });
       tell([id], [r]);
     },
-    reset() { for (const r of recs) clearTimeout(timers.get(r.id)); recs.length = 0; calls.length = 0; tell([]); },
+    refuse(id, answer) { refusals.set(id, answer); },
+    // change changes a record as a later read tells it, nothing ending (its seen arriving, say)
+    change(id, extra) { Object.assign(find(id), extra); tell([id]); },
+    reset() { for (const r of recs) clearTimeout(timers.get(r.id)); recs.length = 0; calls.length = 0; refusals.clear(); tell([]); },
     writes: () => calls.filter(c => c[0] !== 'pause' && c[0] !== 'open'),
   };
 })();

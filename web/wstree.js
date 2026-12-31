@@ -77,7 +77,7 @@
       <div class="wn-making hidden" role="group" aria-label="Being made"></div>
       <div class="wn-body" role="tree" aria-label="Workspaces"></div>
       <div class="wn-foot" role="toolbar" aria-label="Panes">
-        <button class="ib" data-act="strip" data-strip="[data-lpane=&quot;find&quot;]" title="${wbutil.keyTip('Find: usages, history, blame (Ctrl+Shift+F)')}">${icon('search')}</button>
+        <button class="ib" data-act="strip" data-strip="[data-lpane=&quot;find&quot;]" title="${wbutil.keyTip('Find: usages, history, blame (Mod+Shift+F)')}">${icon('search')}</button>
         <span class="spacer"></span>
         <button class="ib" data-act="strip" data-strip="[data-bpane=&quot;agent&quot;]" title="Agent">${icon('bot')}</button>
         <button class="ib" data-act="strip" data-strip="[data-bpane=&quot;terminal&quot;]" title="${wbutil.keyTip('Terminals (Alt+F12)')}">${icon('terminal')}</button>

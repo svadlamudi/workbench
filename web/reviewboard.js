@@ -550,6 +550,8 @@
   // ---- mounting
 
   // ADD_TIP is Add PRs' tooltip; with the profile's slack the same box takes a Slack message's link too
+  // FILTERS_TIP is the Filters button's tooltip; renderBar adds the picks that are off (u.offPicks)
+  const FILTERS_TIP = 'Teams, CI, drafts, unreviewed, and how the cards and rows are laid out';
   const ADD_TIP = 'Start a card from a message announcing PRs, as the PR announcement copies one, and start their review; pasting one on the board opens it too';
   const ADD_SLACK_TIP = '. A Slack message\'s link works too: Claude reads it through your Slack tools, and it gets a reaction to say you are looking';
 
@@ -569,7 +571,7 @@
       '<input class="bd-search-in rb-search-in" role="searchbox" spellcheck="false" autocomplete="off" enterkeyhint="search" placeholder="Search reviews" aria-label="Search the review board">' +
       `<button type="button" class="bd-search-x rb-search-x hidden" data-rb="clear" title="Clear the search (Esc)" aria-label="Clear the search">${ICON.x}</button></label>` +
       '<span class="rb-chips" role="group" aria-label="Teams"></span>' +
-      '<span class="rb-filters"><button type="button" class="tbtn rb-fbtn" data-rb="filters" aria-expanded="false" aria-haspopup="true" title="Teams, CI, drafts, unreviewed, and how the cards and rows are laid out">Filters</button><span class="rb-fpop">' +
+      '<span class="rb-filters"><button type="button" class="tbtn rb-fbtn" data-rb="filters" aria-expanded="false" aria-haspopup="true" title="' + FILTERS_TIP + '">Filters</button><span class="rb-fpop">' +
       '<span class="rb-chips rb-popchips" role="group" aria-label="Teams"></span>' +
       seg('ci', 'CI', ci) +
       '<label class="rb-check" title="Show every draft PR; without it only those asking your review, held by a space or kept"><input type="checkbox" class="rb-drafts"><span>Drafts</span></label>' +
@@ -641,9 +643,16 @@
     if (st.fitHeld && bar && !busyIn(bar.closest('.bd-head') || bar)) fitBar();
   }) : null;
   const watchBusy = root => { if (busyWatch) busyWatch.observe(root, { subtree: true, attributes: true, attributeFilter: ['aria-busy', 'class'] }); };
+  // fitBar fits the bar to its room (fitSteps), then puts the Filters popover, if open, back inside its
+  // room: the Filters button moves as the bar refits, which its observer does a frame after a resize.
   function fitBar() {
+    if (!fitSteps()) return;
+    if (st.parts.filters.classList.contains('open')) placeFilters();
+  }
+  // fitSteps answers whether the bar is on the page, and fitted.
+  function fitSteps() {
     const bar = st.parts && st.parts.bar;
-    if (!bar || !bar.isConnected) return;
+    if (!bar || !bar.isConnected) return false;
     // the header's own steps (Ask, the mode switch, the tabs) read its rb-fit-N, not a :has() of the bar
     const head = bar.closest('.bd-head');
     const set = n => { for (let i = 1; i <= FIT_STEPS; i++) { bar.classList.toggle('fit-' + i, i <= n); if (head) head.classList.toggle('rb-fit-' + i, i <= n); } };
@@ -657,7 +666,7 @@
       st.fitHeld = true;
       for (let i = 1; i <= FIT_STEPS && over(); i++) if (!bar.classList.contains('fit-' + i)) { bar.classList.add('fit-' + i); if (head) head.classList.add('rb-fit-' + i); }
       st.barW = bar.clientWidth;
-      return;
+      return true;
     }
     st.fitHeld = false;
     let fit = 0;
@@ -672,6 +681,7 @@
       for (const n of [9, 8, 6, 3]) { bar.classList.remove('fit-' + n); if (rows() > had) bar.classList.add('fit-' + n); }
     }
     st.barW = bar.clientWidth;
+    return true;
   }
 
   // sync draws the board as it shows, reading the list when it has none or it is a minute old (else
@@ -706,7 +716,7 @@
     renderShown(a);
     const spot = focusSpot(box), now = Date.now(), narrow = u.narrowed(st.prefs);
     const cols = st.lanes.map(l => (l.folded ? 'var(--strip-w)' : 'minmax(var(--lane-min), 1fr)')).join(' ');
-    const rows = u.rowsOf(st.lanes, { by: st.prefs.rows, answer: a, folds: st.rowFolds });
+    const rows = u.rowsOf(st.lanes, { by: u.inEffect(st.prefs, a).rows, answer: a, folds: st.rowFolds });
     const html = !rows ? st.lanes.map(l => laneHTML(l, a, now, narrow)).join('')
       : rows.length ? rows.map(r => rowHTML(r, cols, a, now)).join('') : `<div class="rb-empty">${narrow ? 'Nothing matches the filters.' : 'Nothing to review.'}</div>`;
     const draw = () => { box.classList.toggle('rb-swim', !!rows); box.style.gridTemplateColumns = rows ? '' : cols; if (box._html !== html) { box._html = html; morph(box, html); } };
@@ -775,13 +785,14 @@
     for (const b of st.parts.bar.querySelectorAll('.rb-opt')) {
       b.setAttribute('aria-pressed', String(p[b.dataset.rb] === b.dataset.v));
       const off = noJira && ((b.dataset.rb === 'card' && b.dataset.v === 'parent') || (b.dataset.rb === 'rows' && b.dataset.v === 'epic'));
-      b.dataset.tip = b.dataset.tip || b.title;
+      b.dataset.rbTip = b.dataset.rbTip || b.title;
       b.disabled = off;
-      b.title = off ? `${b.dataset.tip} (needs Jira with its team field, jira_fields.team)` : b.dataset.tip;
+      b.title = off ? `${b.dataset.rbTip} (needs Jira with its team field, jira_fields.team)` : b.dataset.rbTip;
     }
     st.parts.drafts.checked = p.drafts;
     st.parts.unreviewed.checked = p.unreviewed;
-    st.parts.fbtn.textContent = u.filtersText(p);
+    st.parts.fbtn.textContent = u.filtersText(p, a);
+    st.parts.fbtn.title = [FILTERS_TIP, u.offPicks(p, a)].filter(Boolean).join('\n\n');
     if (document.activeElement !== st.parts.search && st.parts.search.value !== p.ticket) st.parts.search.value = p.ticket;
     st.parts.searchX.classList.toggle('hidden', !p.ticket);
     // the chips in the row and, the same, with the filters: a narrow header's row keeps the pressed ones alone
@@ -1067,13 +1078,38 @@
   }
 
   // showFilters opens or shuts the filters a narrow header keeps behind its Filters button; a press
-  // outside them or Esc shuts them.
+  // outside them or Esc shuts them. Open, they keep inside the window (placeFilters), placed again each
+  // time the bar fits itself to its room (fitBar), as the window or the Board resizes.
   function showFilters(open) {
     st.parts.filters.classList.toggle('open', open);
     st.parts.fbtn.setAttribute('aria-expanded', String(open));
     document.removeEventListener('pointerdown', outsideFilters, true);
     document.removeEventListener('keydown', escFilters, true);
     if (open) { document.addEventListener('pointerdown', outsideFilters, true); document.addEventListener('keydown', escFilters, true); }
+    placeFilters();
+  }
+  // placeFilters keeps the open popover inside the room it is drawn in (filtersRoom): moved left by as
+  // much as it reaches past the room's right edge, never past its left one, and no taller than the room
+  // below its top, its choices scrolling inside it (shut, or laid out in the bar's row, it has no box).
+  const FILTERS_EDGE = 8;
+  function placeFilters() {
+    const pop = st.parts.filters.querySelector('.rb-fpop');
+    pop.style.left = pop.style.maxHeight = '';
+    const r = pop.getBoundingClientRect(), room = filtersRoom(pop), over = r.right - (room.right - FILTERS_EDGE);
+    if (over > 0) pop.style.left = `${-Math.max(0, Math.min(over, r.left - (room.left + FILTERS_EDGE)))}px`;
+    if (r.bottom > room.bottom - FILTERS_EDGE) pop.style.maxHeight = `${Math.max(0, room.bottom - FILTERS_EDGE - r.top)}px`;
+  }
+  // filtersRoom is the window less what clips the popover: the inside of each box around it that does
+  // not let its content overflow (the Board's scroller, the app).
+  function filtersRoom(pop) {
+    const room = { left: 0, right: innerWidth, bottom: innerHeight };
+    for (let p = pop.parentElement; p && p !== document.documentElement; p = p.parentElement) {
+      const cs = getComputedStyle(p);
+      if (cs.overflowX === 'visible' && cs.overflowY === 'visible') continue;
+      const b = p.getBoundingClientRect(), left = b.left + p.clientLeft, top = b.top + p.clientTop;
+      Object.assign(room, { left: Math.max(room.left, left), right: Math.min(room.right, left + p.clientWidth), bottom: Math.min(room.bottom, top + p.clientHeight) });
+    }
+    return room;
   }
   function outsideFilters(e) { if (!st.parts.filters.contains(e.target)) showFilters(false); }
   function escFilters(e) { if (e.key === 'Escape') { e.preventDefault(); e.stopPropagation(); showFilters(false); st.parts.fbtn.focus(); } }

@@ -313,6 +313,7 @@
       await until(() => !cleanBox().querySelector('.ok').disabled);
       check('with nothing at work it is one sentence and one button, the Force tick off (w127d)', [words(cleanBox().querySelector('.dn-hint')), cleanBox().querySelectorAll('.dn-hint').length, words(cleanBox().querySelector('.ok')), cleanBox().querySelector('.as-force').disabled],
         ['Removes this review space from your machine. Your clones under ~/code and their branches stay.', 1, 'Clean up', true]);
+      check('w133c: the clean-up\'s sentence shows its tooltip in the app popover', await tipEach('.dn-hint'), [true, []]);
       cleanBox().querySelector('.cancel').click();
       await until(() => !q('#asCleanHead'));
       // a3-59: a session that only waits for you is named once and ends without a Force tick

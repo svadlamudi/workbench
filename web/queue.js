@@ -64,8 +64,9 @@
   const shown = () => !!st.host && st.host.isConnected && st.host.contains(st.page) &&
     (st.host === ext ? !ext.closest('.hidden') : viewIsQueue() && !!(CB.dash && CB.dash.visible && CB.dash.visible()));
 
-  // time is an age that keeps itself current, as the board's: the board's updateTimes fills it in.
-  const time = (t, fmt = 'rel', tip = '') => (t && !Number.isNaN(Date.parse(t)) ? `<span class="dash-time" data-t="${h(t)}" data-fmt="${fmt}"${tip ? ` data-tip="${h(tip)}"` : ''}></span>` : '');
+  // time is an age that keeps itself current, as the board's: updateTimes fills it in, wherever the page
+  // is (the Environments tab hosts it outside the board), at each draw and each poll that changed nothing.
+  const time = (t, fmt = 'rel', tip = '') => (t && !Number.isNaN(Date.parse(t)) ? `<span class="dash-time" data-t="${h(t)}" data-fmt="${fmt}"${tip ? ` data-time-tip="${h(tip)}"` : ''}></span>` : '');
 
   // request sends a change as JSON: {ok, status, json, text}, json null for a plain message.
   async function request(path, body) {
@@ -77,6 +78,9 @@
     return { ok: res.ok, status: res.status, json, text: text.trim() || res.statusText };
   }
   const failed = err => ({ ok: false, status: 0, json: null, text: err.message });
+
+  // updateTimes moves the page's ages along, by the board's own rule.
+  const updateTimes = () => { if (st.page && CB.dash && typeof CB.dash.updateTimes === 'function') CB.dash.updateTimes(st.page); };
 
   // ---- mounting
 
@@ -205,6 +209,7 @@
       moveList(p.parked, v.parked.map(parkedItem));
       p.told.classList.toggle('hidden', !v.notices.length);
       moveList(p.notices, v.notices.map(n => { const l = u.noticeLine(n); return { id: `n:${n.session}:${n.at}`, html: `<li class="q-notice" data-id="${h(`n:${n.session}:${n.at}`)}" data-tone="${h(l.tone)}">${h(l.text)}</li>` }; }));
+      updateTimes(); // its ages written in the draw, so the rows have their height when CB.motion.list measures them
     }, partOf);
   }
 
@@ -670,6 +675,7 @@
   CB.on('dash-view', () => sync());
   CB.on('dash', () => sync());
   CB.on('dashboard', () => sync());
+  CB.on('dashboard-same', () => { if (shown()) updateTimes(); });
   CB.on('dashboard-failed', () => sync());
   addEventListener('mouseup', () => {
     if (!st.pointerDown) return;

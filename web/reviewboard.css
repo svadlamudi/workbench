@@ -43,6 +43,8 @@
 .rb-teamsnote { display: inline-flex; align-items: center; gap: 6px; color: var(--text-dim); font-size: var(--fs-sm, 12px); white-space: nowrap; }
 .rb-teamsnote.hidden { display: none; }
 .rb-filters.open .rb-fpop { display: flex; flex-direction: column; align-items: flex-start; gap: 10px; position: absolute; top: calc(100% + 6px); left: 0; z-index: 20; padding: 12px; border: 1px solid var(--border-strong); border-radius: 8px; background: var(--menu-bg); box-shadow: 0 12px 32px color-mix(in srgb, var(--shadow) 55%, transparent); animation: rb-fpop-in var(--motion-fast) var(--motion-ease); }
+/* capped to the room below it in a short window (placeFilters), its choices scroll inside it */
+.rb-filters.open .rb-fpop { overflow-y: auto; }
 @keyframes rb-fpop-in { from { opacity: 0; transform: translateY(-4px); } }
 @media (prefers-reduced-motion: reduce) { .rb-filters.open .rb-fpop { animation: none; } }
 @container bd-head (min-width: 1900px) {
@@ -61,7 +63,7 @@
 .rb-seg-l { padding: 0 6px 0 5px; color: var(--text-dim); font-size: var(--fs-xs, 11.5px); }
 .rb-opt { height: var(--h-row, 22px); padding: 0 9px; border-radius: 5px; color: var(--text-dim); font-size: var(--fs-sm, 12px); white-space: nowrap; }
 .rb-opt:hover { color: var(--text); }
-.rb-opt[aria-pressed="true"] { background: var(--card-bg); color: var(--text-strong); box-shadow: 0 0 0 1px var(--border-soft); }
+.rb-opt[aria-pressed="true"]:not(:disabled) { background: var(--card-bg); color: var(--text-strong); box-shadow: 0 0 0 1px var(--border-soft); }
 .rb-opt:disabled { opacity: .45; cursor: default; }
 .rb-opt:focus-visible, .rb-link:focus-visible, .rb-row-fold:focus-visible { outline: 1px solid var(--accent); outline-offset: 1px; }
 .rb-check { flex: none; display: inline-flex; align-items: center; gap: 6px; color: var(--text); font-size: var(--fs-md, 12.5px); white-space: nowrap; cursor: pointer; }

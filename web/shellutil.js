@@ -255,11 +255,27 @@ const shellutil = (() => {
     return legacy ? 'dash' : 'tabview';
   }
 
+  // popAt is where a popover w × h goes by its control's box r in a window vw × vh (CB.shell.pop):
+  // on its side when it fits there, else on the other side, else above or below it (beside it, for one
+  // asked above or below), else on the side with the most room; m inside the window along its edge,
+  // so it is never pushed back over its control while a side has room (W133e). {side, x, y}
+  const GAP = { right: 8, left: 8, top: 6, bottom: 6 };
+  const NEXT = { right: ['right', 'left', 'bottom', 'top'], left: ['left', 'right', 'bottom', 'top'], top: ['top', 'bottom', 'right', 'left'], bottom: ['bottom', 'top', 'right', 'left'] };
+  function popAt(r, w, h, side, vw, vh, m = 4) {
+    const order = NEXT[side] || NEXT.bottom;
+    const spare = s => (s === 'right' ? vw - m - r.right - GAP.right - w : s === 'left' ? r.left - GAP.left - m - w : s === 'top' ? r.top - GAP.top - m - h : vh - m - r.bottom - GAP.bottom - h);
+    const at = order.find(s => spare(s) >= 0) || order.reduce((a, b) => (spare(b) > spare(a) ? b : a));
+    const x = at === 'right' ? r.right + GAP.right : at === 'left' ? r.left - GAP.left - w : r.left;
+    const y = at === 'top' ? r.top - GAP.top - h : at === 'bottom' ? r.bottom + GAP.bottom : r.top;
+    const clamp = (v, hi) => Math.max(m, Math.min(hi, v));
+    return { side: at, x: clamp(x, vw - w - m), y: clamp(y, vh - h - m) };
+  }
+
   return {
     STATES, STATE_WORDS, BUILD_STEPS, REVIEW_STEPS, PREFS, NAVS, PARK_DAYS,
     stateOf, initials, shortName, stageOf, nextOf, dotHTML, avatarHTML, stepperHTML, nextHTML, sameStep, badgeHTML,
     sortAsks, prefValue, migrateNav, inventoryOf, isOpenAsk,
-    PAGES, pageName, titleOf, mainOf,
+    PAGES, pageName, titleOf, mainOf, popAt,
   };
 })();
 

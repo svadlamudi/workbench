@@ -269,10 +269,28 @@ const reviewboardutil = (() => {
 
   // narrowed reports whether the search box or CI narrows the board, which the bar counts and an
   // empty lane says.
-  // filtersText says the filters and the layout that are not as they start, in words, for the button
-  // that holds them on a narrow header: 'Filters' with none, else 'Filters: CI failing, drafts'.
-  function filtersText(prefs) {
+  // JIRA_PICKS are the layout picks that read Jira, a ticket's parent and its epic: with Jira unread
+  // (answer.jira false) they are off, and the board lays out as their defaults do (w133n).
+  const JIRA_PICKS = [['card', 'parent', 'Card: Parent'], ['rows', 'epic', 'Rows: Epic']];
+  const jiraOff = (answer, name, value) => !!answer && answer.jira === false && JIRA_PICKS.some(([n, v]) => n === name && v === value);
+  // inEffect is the prefs the board lays out by: a pick that is off (jiraOff) as its default.
+  function inEffect(prefs, answer = null) {
     const p = ru.prefsOf(prefs), d = ru.prefsOf(null);
+    for (const [name] of JIRA_PICKS) if (jiraOff(answer, name, p[name])) p[name] = d[name];
+    return p;
+  }
+  // offPicks names the picks kept that are off, for the Filters button's tooltip: 'Card: Parent and
+  // Rows: Epic are off until Jira is read', '' with none.
+  function offPicks(prefs, answer = null) {
+    const p = ru.prefsOf(prefs), off = JIRA_PICKS.filter(([n, v]) => p[n] === v && jiraOff(answer, n, v)).map(x => x[2]);
+    return off.length ? `${off.join(' and ')} ${off.length > 1 ? 'are' : 'is'} off until Jira is read` : '';
+  }
+
+  // filtersText says the filters and the layout in effect that are not as they start, in words, for
+  // the button that holds them on a narrow header: 'Filters' with none, else 'Filters: CI failing,
+  // drafts'. A pick that is off is not in effect (inEffect).
+  function filtersText(prefs, answer = null) {
+    const p = inEffect(prefs, answer), d = ru.prefsOf(null);
     const on = [p.ci !== d.ci && { pass: 'CI passing', fail: 'CI failing' }[p.ci], p.drafts && 'drafts', p.unreviewed && 'unreviewed',
       p.card !== d.card && `card per ${p.card}`, p.rows !== d.rows && `rows by ${p.rows}`].filter(Boolean);
     return on.length ? `Filters: ${on.join(', ')}` : 'Filters';
@@ -881,7 +899,7 @@ const reviewboardutil = (() => {
     return { fresh, join, held, groups: [...fresh, ...startCards.map(c => ({ key: upper(c.key), title: str(c.summary), urls: c.prs.map(p => p.url), request: request(c, true) }))] };
   }
 
-  return { filtersText, laneFolded,
+  return { filtersText, inEffect, offPicks, jiraOff, laneFolded,
     IMPLEMENTATION, REVIEW, MODES, MERGED_DAYS, LANES, PRECEDENCE, SECTIONS,
     modeOf, normURL, spacesOf, heldBy, holderOf, prLane, shownBy, onBoard, mergedShown, extraOf, extraAsk, boardOf, rowsOf, cardCount, allCards, narrowed, chipCounts, hiddenCount,
     trackedOf, track, untrack, trackState, removal, restore, pruneTracked, mergedText, openRequest, spaceTip, linksText,

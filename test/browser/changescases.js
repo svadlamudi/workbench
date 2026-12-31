@@ -818,6 +818,7 @@
         CHG.all.files.splice(-2);
         await loadChanges();
       }
+      check('w133c: every titled element shown at the end shows its tooltip in the app popover', await tipSweep(document), []);
       check('the page threw no error', ERRORS, []);
     } catch (err) { OUT.error = String((err && err.stack) || err); } finally {
       OUT.passed = `${OUT.cases.filter(c => c.ok).length} of ${OUT.cases.length}`;

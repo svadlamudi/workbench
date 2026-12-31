@@ -47,8 +47,80 @@
         check(`at ${W}: Review mode, every control of the header inside it, the window, and under nothing`,
           [controls(head).length > 5, outside(head, head), under(head)], [true, [], []]);
         check(`at ${W}: the lanes start below the header`, boxOf($1('#dash .rb-lanes')).top >= boxOf(head).bottom - 0.5, true);
+        // w133c2: Card, Rows and CI keep their words beside the title as data-rb-tip, not data-tip, which tips.js
+        // takes for a tip of the page's own and leaves to the browser
+        const fbtn = head.querySelector('.rb-fbtn');
+        if (!window.NARROW) {
+          fbtn.click();
+          await until(() => [...head.querySelectorAll('.rb-opt')].some(o => o.checkVisibility()), 5000, 'the Filters popover open');
+          const opts = [...head.querySelectorAll('.rb-opt')].filter(o => o.checkVisibility());
+          const rests = [];
+          for (const o of opts) rests.push(`${o.dataset.rb}:${o.dataset.v} ${await tipRest(o)}`);
+          fbtn.click();
+          await until(() => fbtn.getAttribute('aria-expanded') === 'false', 5000, 'the Filters popover shut');
+          check(`at ${W}: the Review board's Card, Rows and CI choices show their tips in the app's popover`,
+            [opts.length > 0, rests.filter(r => !r.endsWith(' popover'))], [true, []]);
+        }
         check(`at ${W}: Search, Add PRs, Clean up and Refresh are there to press`, ['.rb-search-in', '.rb-addprs', '.rb-cleanup', '.rb-refresh'].map(s => !!head.querySelector(s) && head.querySelector(s).checkVisibility()), [true, true, true, true]);
         if (window.NARROWGUARD) check(`at ${W}: no button of the header cut off`, NARROWGUARD.cut(head), []);
+        // w133p: the Filters popover lies inside the window, and each of its choices, scrolled to inside
+        // it (and nothing around it scrolled: the header clips), lies there too under nothing, at every
+        // width: none out of reach
+        const pop = head.querySelector('.rb-fpop');
+        const openFilters = async open => {
+          if ((fbtn.getAttribute('aria-expanded') === 'true') !== open) fbtn.click();
+          await until(() => fbtn.getAttribute('aria-expanded') === String(open), 5000, `the Filters popover ${open ? 'open' : 'shut'}`);
+          await settle();
+        };
+        // reach: [the popover inside the window (left, top, right, bottom), nothing around it scrolled,
+        // the choices out of reach]
+        const reach = () => {
+          const pr = boxOf(pop);
+          const around = () => { const at = []; for (let p = pop.parentElement; p; p = p.parentElement) at.push([p, p.scrollLeft, p.scrollTop]); return at; }, still = around();
+          const moved = () => around().filter(([p, l, t], i) => l !== still[i][1] || t !== still[i][2]).map(([p, l, t]) => `${p.tagName.toLowerCase()}.${String(p.className).split(' ')[0]} scrolled ${l},${t}`);
+          const choices = [...pop.querySelectorAll('.rb-opt, .rb-check, .rb-chip')].filter(o => o.checkVisibility());
+          const unreached = choices.flatMap(o => {
+            o.scrollIntoView({ block: 'nearest', inline: 'nearest' });
+            const r = boxOf(o), name = o.dataset.rb ? `${o.dataset.rb}:${o.dataset.v}` : nameOf(o);
+            if (r.left < pr.left - 0.5 || r.right > pr.right + 0.5 || r.top < pr.top - 0.5 || r.bottom > pr.bottom + 0.5) return [`${name}: outside the popover`];
+            if (r.left < -0.5 || r.top < -0.5 || r.right > innerWidth + 0.5 || r.bottom > innerHeight + 0.5) return [`${name}: past the window`];
+            const top = document.elementFromPoint(r.left + r.width / 2, r.top + r.height / 2);
+            return top && o.contains(top) ? [] : [`${name}: under ${top ? nameOf(top) : 'nothing'}`];
+          });
+          const scrolled = moved();
+          for (const [p, l, t] of still) { p.scrollLeft = l; p.scrollTop = t; }
+          return [choices.length > 6, [pr.left >= -0.5, pr.top >= -0.5, pr.right <= innerWidth + 0.5, pr.bottom <= innerHeight + 0.5], scrolled, unreached];
+        };
+        const REACHED = [true, [true, true, true, true], [], []];
+        if (fbtn.checkVisibility()) {
+          await openFilters(true);
+          check(`at ${W}: the Filters popover inside the window, and every choice in it there to press`, reach(), REACHED);
+          await openFilters(false);
+        }
+        // w133q: in a narrow window (its frame, which the page sizes): narrowed with the popover open, it
+        // moves back inside once the bar has fitted itself again; made 240 tall, the popover stops above
+        // the window's foot, its choices scrolling inside it, so every one is still there to press,
+        // whether it opened before the window shrank or after
+        const frame = window.NARROW && window.frameElement;
+        if (frame && fbtn.checkVisibility()) {
+          const size = (w, h) => { frame.style.width = `${w}px`; frame.style.height = `${h}px`; };
+          await openFilters(true);
+          // the resize reaches the frame's page on a frame of its own: the case waits for the popover's
+          // place to follow it, or for 20s
+          const placed = (w, h) => until(() => { const r = boxOf(pop); return innerWidth === w && innerHeight === h && r.right <= innerWidth - 7.5 && r.bottom <= innerHeight - 7.5; }, 20000, false);
+          size(W - 48, 900);
+          await placed(W - 48, 900);
+          check(`at ${W}: the window narrowed to ${W - 48} with the Filters popover open, it moves back inside`, reach(), REACHED);
+          size(W - 48, 240);
+          await placed(W - 48, 240);
+          check(`at ${W}: the window then made 240 tall, the popover stops above its foot and every choice scrolls into reach inside it`, [reach(), pop.scrollHeight > pop.clientHeight], [REACHED, true]);
+          await openFilters(false);
+          await openFilters(true);
+          check(`at ${W - 48} x 240: the Filters popover opened there, every choice scrolls into reach inside it`, [reach(), pop.scrollHeight > pop.clientHeight], [REACHED, true]);
+          await openFilters(false);
+          size(W, 900);
+          await settle();
+        }
         if (!window.NARROW) {
           // the Board narrowed with no resize of the window (its pane's width, as a split's drag sets it):
           // the bar's own observer fits it, its row of its own taken in one go, with no observer loop

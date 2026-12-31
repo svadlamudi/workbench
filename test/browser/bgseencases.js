@@ -2,7 +2,8 @@
 // bgseencases.js: a job's end once it was sent to the background, run in bgseen.html (CONTRACT 5,
 // the bgseen ruling). A make (a Create workspace job) about the workspace shown, its dialog open,
 // sent to the background with Run in background, then ended done while that workspace is still
-// shown: its end is unseen, its pill shows and the bell counts it. The same make ending while its
+// shown: its end is unseen, its pill shows and the bell lists it (in Ran without you: the bell's
+// number counts only what needs you, w133g). The same make ending while its
 // dialog is open is seen as it ends, no pill, the bell not counting it. It writes {cases: [{label,
 // ok, got, want}], error} into #out.
 (() => {
@@ -53,9 +54,10 @@
         await until(() => inTab('make-bg', 'done'), 3000, 'the end in the tab\'s list');
         await until(() => !!pill('make-bg'), 3000, false);
         await sleep(300);
-        check('a make sent to the background that ends done with its workspace shown: unseen, its pill shows, the bell counts it',
-          [S.pid, seen('make-bg'), !!pill('make-bg'), words(pill('make-bg') && pill('make-bg').querySelector('.nb-t')), before, counted()],
-          ['acme-12', false, true, 'Made its workspace: 2 worktrees', before, String((+before || 0) + 1)]);
+        const ran = () => bellutil.rowsOf(bellutil.triage(CB.activity.sections()).routine).map(r => r.id);
+        check('a make sent to the background that ends done with its workspace shown: unseen, its pill shows, the bell lists it in Ran without you; its number, of what needs you (w133g), stays',
+          [S.pid, seen('make-bg'), !!pill('make-bg'), words(pill('make-bg') && pill('make-bg').querySelector('.nb-t')), ran().includes('make-bg'), before, counted()],
+          ['acme-12', false, true, 'Made its workspace: 2 worktrees', true, before, before]);
         await CB.activity.seen(['make-bg']);
       });
 

@@ -481,6 +481,7 @@
       const tipLine = ($1('#pop') ? $1('#pop').textContent : '').split('\n')[0];
       check('the strip icon\'s tooltip is the collapsed line: the name once, then what the pane says', [tipLine.startsWith(paneutil.collapsedLine('Plan', CB.pane.summaryOf('plan'))) || !CB.pane.summaryOf('plan'), (tipLine.match(/Plan/g) || []).length <= 1 || !CB.pane.summaryOf('plan')], [true, true]);
       sb.dispatchEvent(new MouseEvent('mouseout', { bubbles: true }));
+      check('w133c: every titled element shown at the end shows its tooltip in the app popover', await tipSweep(document), []);
       check('no uncaught errors', ERRORS, []);
     } catch (e) {
       OUT.error = String(e && e.stack || e);

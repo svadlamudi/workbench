@@ -59,8 +59,8 @@ func TestRegisterTerminals_OnlyLoopbackUnlessAllowed(t *testing.T) {
 }
 
 // A stop waits for what registering the terminals starts, the first Ready writing the tmux config
-// under XDG_CACHE_HOME: once the server stopped nothing writes there, so a test's temp dir holding
-// the cache is removed whole.
+// under XDG_CACHE_HOME, however long a loaded machine stalls it: once the server stopped nothing
+// writes there, so a test's temp dir holding the cache is removed whole.
 func TestRegisterTerminals_StopWaitsForTheFirstReady(t *testing.T) {
 	if FindTmux() == "" {
 		t.Skip("no tmux")
@@ -68,8 +68,9 @@ func TestRegisterTerminals_StopWaitsForTheFirstReady(t *testing.T) {
 	cache := testkit.RealTempDir(t)
 	t.Setenv("XDG_CACHE_HOME", cache)
 	s := server.ServerWith(&configpkg.Config{Listen: "127.0.0.1:7878", TicketsDir: filepath.Join(cache, "tickets"), TmuxSocket: "cbt-stop-" + textx.RandomHex(6)})
+	StallStartup(t, s, 20*time.Second)
 	registerTerminals(s, http.NewServeMux())
-	s.StopFeatures(time.Now().Add(10 * time.Second))
+	testkit.StopFeatures(t, s.StopFeatures)
 	if _, err := os.Stat(tmuxConfPath(os.Getenv)); err != nil {
 		t.Errorf("the stop returned before the first Ready wrote the tmux config: %v", err)
 	}

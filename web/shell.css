@@ -118,8 +118,9 @@ svg.ic.ic12[data-ic] { width: var(--ic-s); height: var(--ic-s); vertical-align: 
 .tab .tab-badge { font-size: 10px; line-height: 14px; padding: 0 5px; border-radius: 7px; background: var(--g-3a); color: var(--g-cf); }
 .tab .tab-badge[data-you] { background: var(--you); color: var(--you-ink); font-weight: 700; }
 
-/* the popover layer */
-#pop { position: fixed; z-index: 5000; max-width: 360px; padding: 6px 9px; border-radius: 6px; background: var(--g-26); border: 1px solid var(--g-3a); color: var(--g-e0); font-size: var(--fs-sm, 12px); box-shadow: 0 8px 24px color-mix(in srgb, var(--shadow) 45%, transparent); pointer-events: none; }
+/* the popover layer: never wider than the window less its 4px margins, so near an edge it moves
+   whole (W133b) */
+#pop { position: fixed; z-index: 5000; max-width: min(360px, calc(100vw - 8px)); padding: 6px 9px; border-radius: 6px; background: var(--g-26); border: 1px solid var(--g-3a); color: var(--g-e0); font-size: var(--fs-sm, 12px); box-shadow: 0 8px 24px color-mix(in srgb, var(--shadow) 45%, transparent); pointer-events: none; }
 #pop.pop-interactive { pointer-events: auto; }
 
 /* top-tab views and the workspace header (their grid places are app.css's) */

@@ -239,6 +239,7 @@
           check(`at ${W}: the session head (waiting) keeps within the Agent's ${R}px, nothing scrolled, each control whole or cut at a word down to its icon, named whole`, headFit(), []);
           await working(true);
           check(`at ${W}: the session head (working, Stop) keeps within the Agent's ${R}px, nothing scrolled, each control whole or cut at a word down to its icon, named whole`, headFit(), []);
+          check(`w133c at ${W}: the session head\'s tabs, Stop and title show their tooltips in the app popover`, await tipEach('.af-head .af-tab, .af-head .af-stop:not(.mo-ghost), .af-head .af-title'), [true, []]);
           check(`at ${W}: the head gives its gaps, then its title's words, then "Open terminal" a word at a time`, cutsOf(), [['snug', 'no-state', 'no-word'], ['Feed', 'Chats', 'Open…', 'Stop']]);
           await working(false);
         });
@@ -255,7 +256,7 @@
             // a control disabled as it drops (its tabs are, with no session): its item is disabled, with its reason
             const term = afHead().querySelector('.af-tab[data-af="terminal"]'), why = 'No agent session in this workspace';
             term.disabled = true;
-            term.dataset.tip = why;
+            term.dataset.afTip = why;
             $1('#bpHead .pane-act[data-act="menu"]').click();
             await until(() => shown($1('#menu')), 3000, 'the slot head\'s menu open');
             const row = [...document.querySelectorAll('#menu .cb-mi')].find(r => r.querySelector('.cb-mlabel').textContent.trim() === 'Open terminal');
@@ -264,7 +265,7 @@
             CB.menu.close();
             await until(() => !shown($1('#menu')), 3000, 'the menu closed');
             term.disabled = false;
-            delete term.dataset.tip;
+            delete term.dataset.afTip;
           }
           await working(true);
           check(`at ${W}: beside the kept sidebar (${kept}px) the session head (working) drops for room only what its slot head's ⋯ offers, each item doing what the control does`,
@@ -310,6 +311,7 @@
           for (const [k, real] of hist) history[k] = (...a) => { try { real.apply(history, a); } catch (err) { if (err.name !== 'SecurityError') throw err; } };
           await CB.groups.open(README, { focus: false });
           await until(() => shown($1('#rpAgent .ag-ctx')), 3000, 'the file the editor shows over the text');
+          check('w133c: the file over the text shows its tooltip in the app popover', await tipEach('#rpAgent .ag-ctx'), [true, []]);
           ta.focus();
           await settle();
           {

@@ -1998,8 +1998,9 @@
     const renderRow = i => {
       const x = repos[i], c = choices[x.repo], row = rowOf(i), o = x.offers.find(f => f.strategy === c.strategy), box = $('.pm-push input', row);
       const fresh = !x.reading && wbutil.upToDate(x), why = x.reading ? READING : fresh ? FRESH_WHY : x.note ? `Left alone: ${x.note}` : '', seg = $('.pm-seg', row);
-      // its choices off with why: on the group too, which a pointer over an option that is off reaches
-      if (seg) seg.title = why;
+      // its choices off with why: on the group too, which a pointer over an option that is off reaches;
+      // the group says it is off, so its checked option reads off too (app.css, w133a)
+      if (seg) { seg.title = why; seg.setAttribute('aria-disabled', String(!!why)); }
       for (const r of row.querySelectorAll('.pm-seg input')) {
         r.checked = r.value === c.strategy;
         r.disabled = sending || sent || looking || !!why;

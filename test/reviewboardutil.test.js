@@ -511,6 +511,20 @@ test('the Filters button says in words which filters and layout are on', () => {
   assert.strictEqual(u.filtersText({ ci: 'pass', unreviewed: true, card: 'parent', rows: 'team' }), 'Filters: CI passing, unreviewed, card per parent, rows by team');
 });
 
+test('w133n: without Jira, Card Parent and Rows Epic are off: not in effect, the button says only what is', () => {
+  const u = require('../web/reviewboardutil.js'), off = { jira: false }, read = { jira: true };
+  const p = { drafts: true, card: 'parent', rows: 'epic' };
+  assert.strictEqual(u.filtersText(p, read), 'Filters: drafts, card per parent, rows by epic');
+  assert.strictEqual(u.filtersText(p, off), 'Filters: drafts');
+  assert.strictEqual(u.filtersText(p, null), 'Filters: drafts, card per parent, rows by epic', 'nothing read yet: as picked');
+  assert.strictEqual(u.filtersText({ rows: 'team' }, off), 'Filters: rows by team', 'Rows Team reads no Jira');
+  assert.deepStrictEqual([u.inEffect(p, off).card, u.inEffect(p, off).rows, u.inEffect(p, read).rows], ['ticket', 'none', 'epic']);
+  assert.strictEqual(u.offPicks(p, off), 'Card: Parent and Rows: Epic are off until Jira is read');
+  assert.strictEqual(u.offPicks({ rows: 'epic' }, off), 'Rows: Epic is off until Jira is read');
+  assert.strictEqual(u.offPicks(p, read), '');
+  assert.deepStrictEqual([u.jiraOff(off, 'card', 'parent'), u.jiraOff(off, 'rows', 'epic'), u.jiraOff(off, 'rows', 'team'), u.jiraOff(read, 'card', 'parent')], [true, true, false, false]);
+});
+
 test('slackFailure words a failed read', () => {
   for (const [r, want] of [
     [{ ok: false, status: 424, json: { error: 'x', mcp: { server: 'plugin:acme-ctx:ctx', status: 'needs-auth' } } },

@@ -167,6 +167,14 @@
       await until(() => !!q('.envs-qhost .q-parkedrow'));
       check('the dev env queue sits below with the waiters and the parked', [words(q('.envs-qhead .envs-sec')), qa('.envs-qhost .q-waiter').map(r => r.dataset.key), qa('.envs-qhost .q-parkedrow').map(r => r.dataset.key)],
         ['dev queue', ['ACME-20'], ['ACME-21']]);
+      // w133p: the queue here, outside the board, shows its ages, each with its tip, and moves them along
+      // at a poll that changed nothing (cb:dashboard-same), as the board does its own
+      const qtimes = () => qa('.envs-qhost .dash-time');
+      check('w133p: the queue\'s times show in the Environments tab, each with its words and its tip',
+        [qtimes().length > 0, qtimes().filter(t => !words(t) || !t.title).map(t => t.closest('[data-key], .q-card').className)], [true, []]);
+      for (const t of qtimes()) t.textContent = '';
+      CB.emit('dashboard-same', { data: CB.dash.data() });
+      check('w133p: a poll that changed nothing writes them again', qtimes().filter(t => !words(t)).length, 0);
       q('.envs-qhost [data-q="park"][data-key="ACME-20"]').click();
       check('Park on a waiter parks it', await posted(1), [{ path: '/api/devenv/queue/park', body: { key: 'ACME-20' } }]);
       await until(() => !q('.envs-qhost .q-parkedrow[aria-busy]'));
@@ -219,6 +227,7 @@
       check('two long builds then +2 fit their cell whole: nothing cut, every chip inside it',
         [[...cellB.querySelectorAll('.envs-build')].map(words), cellB.scrollWidth <= cellB.clientWidth, [...cellB.querySelectorAll('.envs-build')].every(c => c.getBoundingClientRect().right <= cb.right - pad + 0.5)],
         [['scheduler+ 1h ago', 'notifier 1h ago', '+2'], true, true]);
+      check('w133c: a build chip with no link, its uncommitted +, the +N and a row\'s no builds show their tooltips in the app popover', [await tipEach('#tabview span.envs-build:not(.envs-more)'), await tipEach('#tabview .envs-dirty'), await tipEach('#tabview .envs-more'), await tipEach('#tabview td .envs-dim')], [[true, []], [true, []], [true, []], [true, []]]);
       {
         const dirty = cellB.querySelector('.envs-dirty'), probe = document.createElement('span');
         probe.style.color = 'var(--text-dim)';
@@ -314,7 +323,7 @@
       ENVSALL.long = true;
       const longRows = () => rows().some(r => /Staging for the export retry/.test(words(r)));
       let waited = await reopen(longRows);
-      const eases = headMoves().map(a => a.effect.target.className), landed = await frames(() => [heads(), inBox()]);
+      const eases = headMoves().map(a => a.effect.target.classList[0]), landed = await frames(() => [heads(), inBox()]);
       check('W63-4: long words land in the columns the table stood in: no head moves in the first frame', landed[0][0].map(([x, w], i) => [x - waited[i][0], w - waited[i][1]]), Array(7).fill([0, 0]));
       check('W63-4: then Name, URL and Builds ease to the long words, the table inside its box in every frame',
         [['envs-h-name', 'envs-h-url', 'envs-h-builds'].every(c => eases.includes(c)), landed.every(([, ok]) => ok)], [true, true]);
@@ -459,6 +468,7 @@
       CB.stats.show('ACME-12');
       await until(() => !!q('#tabview .sx-ticket'));
       check('a ticket\'s stats name it', words(q('#tabview .sx-ticket .sx-sec')), 'ACME-12 · Retry the export uploads');
+      check('w133c: every titled element shown at the end shows its tooltip in the app popover', await tipSweep(document), []);
       check('the page threw no error', ERRORS, []);
     } catch (err) {
       OUT.error = String((err && err.stack) || err);

@@ -49,6 +49,7 @@
       q('[data-pp="refresh"]', pp()).click();
       await until(() => qa('.pp-pr', pp()).length === 1, 8000, 'Try again lists the PR');
       check('Try again: the pane lists the PR, the button on and counting it', [qa('.pp-pr', pp()).length, btn().disabled, why(), /^PRs: 1\b/.test(tip())], [1, false, '', true]);
+      check('w133c: every titled element shown at the end shows its tooltip in the app popover', await tipSweep(document), []);
       check('the page threw no error', ERRORS, []);
     } catch (err) {
       OUT.error = String((err && err.stack) || err);

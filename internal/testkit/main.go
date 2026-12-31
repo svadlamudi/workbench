@@ -91,14 +91,17 @@ func realGitFirst() {
 	os.Setenv("PATH", filepath.Dir(real)+string(os.PathListSeparator)+os.Getenv("PATH"))
 }
 
-// StopFeatures runs stop, a test server's StopFeatures, with a deadline 10s away, and fails t if it ran
-// to the deadline: a job the server's features wait on never ended, which a stand-in whose Cancel
-// does not end it (agentrun.StandInJob does) costs every test that has one.
-func StopFeatures(t testing.TB, stop func(deadline time.Time)) {
+// StopFeatures runs stop, a test server's StopFeatures, with the test binary's deadline, so that it
+// returns once the work the server's features started has ended, however long a loaded machine
+// makes that: the cleanups after it remove the folders that work writes in (the terminals' first
+// Ready writes the tmux config under HOME) and look for the server it holds. A deadline of its own
+// would be a guess, which a startup stalled past 10s has beaten; a job that never ends runs into the
+// binary's timeout, which dumps every goroutine.
+func StopFeatures(t *testing.T, stop func(deadline time.Time)) {
 	t.Helper()
-	deadline := time.Now().Add(10 * time.Second)
-	stop(deadline)
-	if !time.Now().Before(deadline) {
-		t.Error("the server's features stopped only at their deadline: a job they wait on never ended")
+	deadline, ok := t.Deadline()
+	if !ok {
+		deadline = time.Now().Add(24 * time.Hour)
 	}
+	stop(deadline)
 }

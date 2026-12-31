@@ -130,3 +130,19 @@ test('failed: the words toast() is handed that say something did not work', () =
 test('pauseLeft: 30 s of pause in all', () => {
   assert.deepStrictEqual([0, 12000, 30000, 45000].map(n.pauseLeft), [30000, 18000, 0, 0]);
 });
+
+test('noteOnly: a failure that can neither run again nor go anywhere, the failures the bell does not pin (bellutil.pinned turned round)', () => {
+  const b = require('../web/bellutil.js');
+  const cases = [
+    [{ state: 'failed', kind: 'fail', can: {} }, true],
+    [{ state: 'failed', kind: 'fail', can: {}, go: null }, true],
+    [{ state: 'failed', kind: 'fail', can: {}, go: { label: '', view: '' } }, true],
+    [{ state: 'failed', kind: 'fail', can: { retry: true } }, false],
+    [{ state: 'failed', kind: 'fail', can: {}, go: { label: 'Show on Board', view: 'board' } }, false],
+    [{ state: 'failed', kind: 'fail', can: {}, go: { view: 'board' } }, false],
+    [{ state: 'failed', kind: 'hold', can: { retry: true } }, false],
+    [{ state: 'done', kind: 'result', can: {} }, false],
+  ];
+  assert.deepStrictEqual(cases.map(([r]) => n.noteOnly(r)), cases.map(([, want]) => want));
+  assert.deepStrictEqual(cases.filter(([r]) => r.state === 'failed').map(([r]) => n.noteOnly(r)), cases.filter(([r]) => r.state === 'failed').map(([r]) => !b.pinned(r)));
+});

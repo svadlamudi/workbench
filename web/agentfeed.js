@@ -68,11 +68,11 @@
     const tabs = [['feed', 'Feed', !feed ? NO_SESSION : ''], ['chats', 'Chats', ''], ['terminal', 'Open terminal', !feed ? NO_SESSION : '']];
     const label = (icon, text) => `${CB.icon(icon, 12)}<span class="af-tab-l" data-whole="${esc(text)}">${esc(text)}</span>`;
     const working = !!(it && it.state === 'work' && feed), stopWhy = !feed ? NO_SESSION : "The agent isn't working: nothing to stop";
-    const stop = working ? `<button class="btn af-stop" data-af="stop" title="Interrupts the agent at once (Esc Esc)" data-tip="Interrupts the agent at once (Esc Esc)">${label('stop', 'Stop')}</button>`
-      : `<button class="btn af-stop" data-af="stop" disabled title="${esc(stopWhy)}" data-tip="${esc(stopWhy)}">${label('stop', 'Not running')}</button>`;
+    const stop = working ? `<button class="btn af-stop" data-af="stop" title="Interrupts the agent at once (Esc Esc)" data-af-tip="Interrupts the agent at once (Esc Esc)">${label('stop', 'Stop')}</button>`
+      : `<button class="btn af-stop" data-af="stop" disabled title="${esc(stopWhy)}" data-af-tip="${esc(stopWhy)}">${label('stop', 'Not running')}</button>`;
     // D-02: this line is the ticket session's, named so beside the chats: "Session · waiting"
     return `<span class="af-title" title="The workspace's agent session, not the chat below">${CB.icon('bot', 12)}<b>Session</b>${word ? ` <span class="af-state" data-st="${esc(it.state)}" data-mo="">${esc(word)}</span>` : ''}</span>`
-      + `<span class="af-switch" role="tablist">${tabs.map(([id, name, off]) => `<button class="af-tab" role="tab" data-af="${id}" aria-selected="${shown === id ? 'true' : 'false'}"${off ? ` disabled title="${esc(off)}" data-tip="${esc(off)}"` : ''}>${label(TAB_ICON[id], name)}</button>`).join('')}</span>`
+      + `<span class="af-switch" role="tablist">${tabs.map(([id, name, off]) => `<button class="af-tab" role="tab" data-af="${id}" aria-selected="${shown === id ? 'true' : 'false'}"${off ? ` disabled title="${esc(off)}" data-af-tip="${esc(off)}"` : ''}>${label(TAB_ICON[id], name)}</button>`).join('')}</span>`
       + `<span class="af-tools">${stop}</span>`;
   }
 
@@ -210,7 +210,7 @@
       if (bs.length !== bs0.length || !bs.every((b, i) => b.dataset.af === bs0[i].dataset.af)) { row0.innerHTML = row.innerHTML; return; }
       bs.forEach((b, i) => {
         const b0 = bs0[i];
-        for (const k of ['aria-selected', 'title', 'data-tip']) if (b.hasAttribute(k)) b0.setAttribute(k, b.getAttribute(k)); else b0.removeAttribute(k);
+        for (const k of ['aria-selected', 'title', 'data-af-tip']) if (b.hasAttribute(k)) b0.setAttribute(k, b.getAttribute(k)); else b0.removeAttribute(k);
         b0.disabled = b.disabled;
         const l0 = b0.querySelector('.af-tab-l');
         if (!l0 || l0.dataset.whole !== b.querySelector('.af-tab-l').dataset.whole) b0.innerHTML = b.innerHTML;
@@ -236,7 +236,7 @@
   function cutLabel(b, text) {
     const l = b.querySelector('.af-tab-l');
     if (!l) return;
-    const whole = l.dataset.whole, tip = b.dataset.tip || '', cut = text != null && text !== whole;
+    const whole = l.dataset.whole, tip = b.dataset.afTip || '', cut = text != null && text !== whole;
     if (l.textContent !== (cut ? text : whole)) l.textContent = cut ? text : whole;
     b.classList.toggle('bare', cut && !text);
     if (cut) { b.setAttribute('aria-label', whole); b.title = tip ? `${whole}: ${tip}` : whole; }
@@ -269,7 +269,7 @@
   // named whole with its icon, disabled with its reason as the control is, a click on it the
   // control's own; so a control drawn at 88px stays a click away at 68 (w126b).
   const droppedItems = () => (headEl && headEl.isConnected && !headEl.classList.contains('hidden') ? [...headEl.querySelectorAll('.af-tab.gone, .af-stop.gone')] : []).map(b => {
-    const whole = b.querySelector('.af-tab-l').dataset.whole, tip = b.dataset.tip || '';
+    const whole = b.querySelector('.af-tab-l').dataset.whole, tip = b.dataset.afTip || '';
     return { label: whole, icon: TAB_ICON[b.dataset.af] || b.dataset.af, disabled: b.disabled, desc: b.disabled ? tip : '', title: tip ? `${whole}: ${tip}` : whole, action: () => b.click() };
   });
   if (CB.dock && CB.dock.headMenu) CB.dock.headMenu('agent', (at, layout) => {

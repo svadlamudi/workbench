@@ -107,6 +107,7 @@
     check('Next: the item that needs you, then what the agent is on', texts('.tp-ov .tp-sec:first-child .tp-row .tp-who'), ['You', 'Agent']);
     check('the item that needs you names its criterion', /^Answer R-06: Retry a 503 with Retry-After too\?/.test(text('.tp-ov .tp-row .tp-t')), true);
     check('the progress bar, a segment per criterion', $all('.tp-segi').map(s => s.dataset.st), ['ok', 'ok', 'ok', 'ok', 'ok', 'you', 'ok', 'run', 'ok', 'open']);
+    check('w133c: each criterion\'s segment shows its tooltip in the app popover', await tipEach('.tp-segi'), [true, []]);
     check('N of M verified', text('.tp-sum'), '7 of 10 verified · 1 agent · 1 question · 1 open');
     check('the PRs with their checks, then the plan: the whole row goes there, an arrow and no "Open"', texts('.tp-pr, .tp-plan'), ['api #412 · Retry policy for every exporterCI passed', 'web #198 · Export form: no column tickedCI running', 'plan-v2']);
     {
@@ -139,6 +140,7 @@
     check('the hand-off is a section of the Overview: when it was written, the changes per repo, Walk the change; no run-on "What ships" beside the repos, no second criteria table',
       [/^Hand-off/.test(text('.tp-ho .tp-h')), !!$1('.tp-ho .tp-hwhen'), $all('.tp-repos tr').map(r => r.cells[0].textContent + ' ' + r.cells[1].textContent), !!$1('.tp-ships'), $all('#rpTicket .ho-acc, #rpTicket .qs-acc').length, text('.tp-ho [data-ho="walk"]')],
       [true, true, ['api 7 files', 'web 2 files'], false, 0, 'Walk the change']);
+    check('w133c: when the hand-off was written shows its tooltip in the app popover', await tipEach('.tp-ho .tp-hwhen'), [true, []]);
     {
       // a path the hand-off names: the file's name, a link that opens it beside the pane
       const cell = $1('.tp-repos td:last-child'), was = cell.innerHTML, openWas = window.openFile, opened = [];
@@ -465,6 +467,7 @@
       for (const phase of [head, menu, overview, jump, colours, answers, others, remembered, docks, retry]) { OUT.phase = phase.name; write(`stopped in ${phase.name} at ${Math.round(performance.now())} ms`); await phase(P); }
       delete OUT.phase;
     } catch (err) { OUT.error = String((err && err.stack) || err); } finally {
+      check('w133c: every titled element shown at the end shows its tooltip in the app popover', await tipSweep(document), []);
       check('the page threw no error', ERRORS, []);
       write(OUT.error);
     }

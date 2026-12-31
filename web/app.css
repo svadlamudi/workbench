@@ -135,6 +135,12 @@ input.seg-in { opacity: 0 !important; }
 label:has(> input.seg-in:disabled), input.seg-in:disabled { cursor: default !important; }
 label:not(.off):has(> input.seg-in:disabled:not(:checked)) { color: var(--text-disabled) !important; pointer-events: none !important; }
 label:not(.off) > input.seg-in:disabled:not(:checked) ~ *, label:not(.off) > input.seg-in:disabled:not(:checked) ~ * * { color: inherit !important; }
+/* A control off for a reason as a whole (its group aria-disabled="true": Pull in's choices on a repo up
+   to date, still reading or left alone) reads off in every option, the checked one too: the disabled
+   text, no fill, no ring, no pointer, so the group's tooltip says why. Only a live checked option looks
+   picked; a held one stays as it is (w133a). */
+[aria-disabled="true"] > label:has(> input.seg-in:disabled) { color: var(--text-disabled) !important; background: none !important; box-shadow: none !important; pointer-events: none !important; }
+[aria-disabled="true"] > label > input.seg-in:disabled ~ *, [aria-disabled="true"] > label > input.seg-in:disabled ~ * * { color: inherit !important; }
 
 /* .hit: a control drawn smaller than --hit-min still takes a --hit-min square of clicks around its
    middle (WCAG 2.5.8 target size), without moving anything; its ::after is the larger area, under

@@ -99,6 +99,7 @@
           check('maximized, the place column is the longest place, at most 380px, no name cut; the tag shows whole',
             [Math.max(...w) <= 380, new Set(w).size, pls.every(p => p.querySelector('.f').scrollWidth <= p.querySelector('.f').clientWidth + 1), q('.cm-pane .pa-cr[data-id="tgw"] .pa-tag').innerText.trim()],
             [true, 1, true, 'Disagreement · rules (worker .claude/rules/testing.md)']);
+          check('w133c: a comment\'s place shows its tooltip in the app popover', await tipEach('.cm-pane .cm-body .pa-pl'), [true, []]);
           REVIEW.comments.splice(REVIEW.comments.indexOf(tg), 1);
           await CB.reviews.load(ROUNDS.SPACE);
           await until(() => !q('.cm-pane .pa-cr[data-id="tgw"]'), 3000);
@@ -132,6 +133,7 @@
       check('where a comment is: the line number is its own part, never cut', qa('.cm-pane .cm-body .pa-pl > .n').filter(n => n.offsetParent).every(n => n.scrollWidth <= n.clientWidth + 1 && /^:\d/.test(n.textContent)), true);
       check('the drafts sit under the line of the round being written, which says where they go', [words(fold('d').querySelector('summary > b')), words(fold('d').querySelector('summary .m')), words(fold('d').querySelector('summary .pa-q')), fold('d').open, fold('d').querySelector('summary .pa-g').dataset.st],
         ['Round 2', '4 going · 1 left out', 'to the agent ⌘↵', true, 'draft']);
+      check('w133c: a round\'s line says where it is in the app popover', await tipEach('.cm-pane .pa-rf summary .m'), [true, []]);
       check('Needs you first, then by place; a sent comment is no draft; no triage headings', [rows(), qa('.cm-pane .cm-grp-h').length], [['b', 'a', 'd', 'c', 'e'], 0]);
       check('a row: its state glyph, where it is, its first words without the bot prefix, the bot on an agent\'s, edited by you',
         [row('b').querySelector('.pa-g').dataset.st, words(row('b').querySelector('.pa-pl')), words(row('b').querySelector('.tp-tx')), !!row('b').querySelector('.pa-av.bot'), !!row('a').querySelector('.pa-av'), words(row('c').querySelector('.tp-ev'))],
@@ -162,6 +164,7 @@
       await until(() => { dispatchEvent(new Event('resize')); return pane().dataset.tier === paneutil.tierOf(pane().getBoundingClientRect().width, pane().getBoundingClientRect().height); });
       check('the pane\'s tier is its own size\'s; its visual is one line: the rounds small, the newest round\'s bar and how far it is (queued: no fixed count)', [pane().dataset.tier === paneutil.tierOf(pane().getBoundingClientRect().width, pane().getBoundingClientRect().height), Math.round(q('.cm-pane .cm-vl').getBoundingClientRect().height), qa('.cm-pane .cm-vl b').length, !!q('.cm-pane .cm-vl .cm-vlb .pa-stack'), words(q('.cm-pane .cm-vl .pa-q')), /→/.test(q('.cm-pane .cm-vl').textContent), q('.cm-pane .cm-vl').scrollWidth <= q('.cm-pane .cm-vl').clientWidth + 1 || getComputedStyle(q('.cm-pane .cm-vl')).overflowX === 'hidden'],
         [true, 30, 0, true, 'Round 1 · queued', false, true]);
+      check('w133c: the one line\'s round bar and how far it is show their tooltips in the app popover', await tipEach('.cm-pane .cm-vl [title], .cm-pane .cm-vlb'), [true, []]);
       check('no row carries a tooltip that repeats it', qa('.cm-pane .pa-row .tp-cr[title]').length, 0);
       check('its collapsed line counts the drafts', CB.pane.summaryOf('comments'), '5 drafts');
 

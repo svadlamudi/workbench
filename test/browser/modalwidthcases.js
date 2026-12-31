@@ -168,6 +168,7 @@
         check(`${AT}: ${name} with 8 steps up from ${tier.toUpperCase()} to XL, its rows in ${split()} column${TWO ? 's' : ''}, its body not scrolled, its footer in view`,
           [look(m()), laid(list()), narrowCut(m())], [{ tier: 'xl', width: widthOf('xl'), scrolls: NOSCROLL, footer: true, spans: true, wide: false }, split(), []]);
         if (sub) check(`${AT}: ${name} says what it lists under its title`, $1('.wm-sub', m()) && $1('.wm-sub', m()).textContent, sub);
+        if (sub) check(`w133c ${AT}: ${name}\'s line under its title shows its tooltip in the app popover`, await tipEach('.wm-sub'), [true, []]);
         if (TWO) check(`${AT}: ${name}, 8 rows in two columns of 4: → and ← across, ↓ from the foot of the first on into the second`,
           walk(list(), rowSel, 3, ['ArrowRight', 'ArrowLeft', 'ArrowDown']), [7, 3, 4]);
         await shut(m(), sel);

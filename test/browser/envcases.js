@@ -91,6 +91,7 @@
           [await WORDCUT.fill(root, link, 'e7-web-preview.example.test.internal.acme-invoices.example.com/invoices/export?month=2026-11'),
             await WORDCUT.fill(root, dep, '4c1d9e2 + uncommitted changes to the invoice export and its tests')],
           [{ wclip: true, mid: [], cut: true }, { wclip: true, mid: [], cut: true }]);
+        check('w133c: a value cut where a token ends shows the whole of it in the app popover', await tipEach('#rpEnv .en-v'), [true, []]);
         const was = [...link.childNodes];
         link.textContent = '4c1d9e2f0b7a6c5d4e3f2a1b0c9d8e7f6a5b4c3d2e1f0a9b8c7d6e5f4a3b2c1d0e9f8a7b6c5d4e3f2a1b0';
         await until(() => wordclip.settled(root), 4000, 'the bare hash fitted');
@@ -474,6 +475,7 @@
         check('reach: every value to copy is at least 24px tall, and a button under 24px takes the clicks just above and below it',
           [vals.length > 0 && vals.every(v => v.getBoundingClientRect().height >= 24), !btn || !short || (at(r.top - 0.6) && at(r.bottom + 0.6))], [true, true]);
       }
+      check('w133c: every titled element shown at the end shows its tooltip in the app popover', await tipSweep(document), []);
       check('the page threw no error', ERRORS, []);
     } catch (err) {
       OUT.error = String((err && err.stack) || err);

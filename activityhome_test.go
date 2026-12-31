@@ -18,6 +18,8 @@ import (
 	"github.com/svadlamudi/workbench/internal/activity"
 	configpkg "github.com/svadlamudi/workbench/internal/config"
 	serverpkg "github.com/svadlamudi/workbench/internal/server"
+	"github.com/svadlamudi/workbench/internal/terminal"
+	"github.com/svadlamudi/workbench/internal/testkit"
 	"github.com/svadlamudi/workbench/internal/textx"
 )
 
@@ -43,10 +45,11 @@ func TestActivityStoreKeepsNoFileUnderTest(t *testing.T) {
 		t.Run(c.name, func(t *testing.T) {
 			activity.File = c.file
 			s := serverpkg.ServerWith(&configpkg.Config{Listen: "127.0.0.1:7878", TmuxSocket: "cbt-acthome-" + textx.RandomHex(6), TicketsDir: t.TempDir(), SpacesDir: t.TempDir()})
-			s.Routes(http.NewServeMux(), http.NotFoundHandler())
 			// the routes start work that writes under HOME (the terminals' tmux config): it ends before
-			// HOME goes
-			t.Cleanup(func() { s.StopFeatures(time.Now().Add(10 * time.Second)) })
+			// HOME goes, however long a loaded machine stalls it
+			terminal.StallStartup(t, s, 20*time.Second)
+			s.Routes(http.NewServeMux(), http.NotFoundHandler())
+			t.Cleanup(func() { testkit.StopFeatures(t, s.StopFeatures) })
 			a := activity.Of(s)
 			added := a.Note(activity.Record{Kind: activity.KindFail, Key: "PROJ-1", Text: "Not pushed: api: rejected"})
 			if _, _, ok := a.Get(added.ID); !ok {

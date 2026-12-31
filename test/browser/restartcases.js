@@ -131,6 +131,7 @@
         ['You 52m ago Run the full suite again and fix whatever the new paging test trips over, then show me the diff', 'Agent no reply written The restart cut it off 14 min into this turn, while it was running Bash.'],
         ['After Resume', 'It is told to carry on from where it stopped', 'Directory', '~/ws/PROJ-12/billing-api', 'Runs', 'claude --resume 3f2a9c1e…']]);
     check(`${AT}: C-a's foot says Not now leaves all 5 in Home; no word is cut inside`, [note(), WORDCUT.mid(m)], ['Not now leaves all 5 stopped in Home, each with its own Resume.', []]);
+    check(`w133c ${AT}: C-a\'s foot shows its tooltip in the app popover`, await tipEach('.wm-fnote'), [true, []]);
     const cut = el => { const shown = WORDCUT.shown(el); return [shown.endsWith('…'), el.textContent.startsWith(shown.slice(0, -1))]; };
     const edge = prev().getBoundingClientRect().left;
     check(`${AT}: C-a: every head and row stays in the list's column, left of the preview`, $all('.rs-gh, .rs-li', m).filter(el => el.getBoundingClientRect().right > edge).map(el => text(el)), []);

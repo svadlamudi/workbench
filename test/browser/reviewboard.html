@@ -12,6 +12,7 @@
      STARTED: the review spaces started without the dialog), POST /api/askspaces/cleanup answered a line per path from
      CLEANUP.preview (dryRun) or CLEANUP.run, the workspace tabs closed in CLOSED.
      reviewboardcases.js writes its findings as JSON into #out. -->
+<script src="clockpin.js"></script>
 <link rel="stylesheet" href="../../web/app.css">
 <link rel="stylesheet" href="../../web/shell.css">
 <link rel="stylesheet" href="../../web/dashboard.css">
@@ -59,9 +60,10 @@ function read(rel) {
   return x.responseText;
 }
 const ago = min => new Date(Date.now() - min * 60000).toISOString();
-// WED is a time it reads as "Wed HH:MM" whatever today is (paneutil.when names the day from 24h to 7
-// days back): Wed is the widest day name, so a merged card's age is at its widest (w128p, Z5-06)
-const WED = (() => { const d = new Date(Date.now() - 25 * 3600000); while (d.getDay() !== 3) d.setTime(d.getTime() - 86400000); return d.toISOString(); })();
+// WED is a time it reads as "Wed HH:MM" (paneutil.when names the day from 24h to 7 days back): the
+// Wednesday 3 days before the page's pinned clock (clockpin.js), whatever day it runs. Wed is the widest
+// day name, so a merged card's age is at its widest (w128p, Z5-06)
+const WED = new Date(2026, 11, 16, 10, 30).toISOString();
 const REVIEW_SPACE = '/home/you/code/spaces/review-abc-14';
 window.LIST = { ...JSON.parse(read('../../testdata/reviews/list.json')), merged: [{
   url: 'https://github.com/acme/web/pull/30', repo: 'acme/web', number: 30, title: 'PROJ-200: Cache the totals', author: 'erin', created: ago(9000), updated: ago(1440),

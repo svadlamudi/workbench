@@ -1,0 +1,29 @@
+<!doctype html>
+<html lang="en"><head><meta charset="utf-8"><title>Workbench: any titled element's tooltip in the app's popover, in a browser</title>
+<!-- W133j: tips.js takes the nearest titled element under the pointer, whatever its tag: a sample of
+     the titled words, marks and cells the views draw outside any control, a titled child inside a
+     titled control or row, a title the page writes or takes off while its tip shows, and what a
+     screen reader is given meanwhile. run.mjs runs it in headless Chrome; tipsanycases.js writes its
+     findings as JSON into #out: web/index.html as the app ships it, on overviewstub.js's workspaces,
+     with tiprest.js's rest. -->
+<base href="../../web/">
+<script src="../test/browser/overviewstub.js"></script>
+<script src="../test/browser/notifyfake.js"></script>
+<script src="../test/browser/activityfake.js"></script>
+<script>
+// INDEX is web/index.html as the app ships it, its web fonts left out: the page reaches no network.
+window.INDEX = (() => {
+  const x = new XMLHttpRequest();
+  x.open('GET', 'index.html', false);
+  x.send();
+  return x.responseText.replace(/<link[^>]*fonts\.(googleapis|gstatic)\.com[^>]*>\n?/g, '');
+})();
+const part = tag => INDEX.slice(INDEX.indexOf(`<${tag}>`) + tag.length + 2, INDEX.indexOf(`</${tag}>`));
+document.write(part('head'));
+</script>
+</head><body>
+<script>document.write(part('body'));</script>
+<pre id="out">pending</pre>
+<script src="../test/browser/tiprest.js"></script>
+<script src="../test/browser/tipsanycases.js"></script>
+</body></html>

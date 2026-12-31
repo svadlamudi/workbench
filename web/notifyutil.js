@@ -55,6 +55,11 @@ const notifyutil = (() => {
     return null;
   }
 
+  // noteOnly is a failure that can neither run again nor go anywhere (a note such as "Could not
+  // copy…"): the bell lists it ready for you, not pinned in Failed (bellutil.pinned, the same rule
+  // turned round), so its pill's ✕ is the owner reading it, and it is seen
+  const noteOnly = r => !!r && r.state === 'failed' && !(r.can && r.can.retry) && !(r.go && (r.go.label || r.go.view));
+
   // typing says whether ⌘Z belongs to where the keys go: an editor, a field or a terminal
   function typing(el) {
     if (!el || !el.closest) return false;
@@ -90,7 +95,7 @@ const notifyutil = (() => {
   // pauseLeft is the ms of pause a hold still has, of PAUSE_CAP in all
   const pauseLeft = used => Math.max(0, PAUSE_CAP - (used || 0));
 
-  return { LIFE, BAR_MAX, PAUSE_CAP, counting, leftOf, ring, bar, newestUndoable, pillFor, keyLead, typing, spoken, failed, pauseLeft };
+  return { LIFE, BAR_MAX, PAUSE_CAP, counting, leftOf, ring, bar, newestUndoable, pillFor, noteOnly, keyLead, typing, spoken, failed, pauseLeft };
 })();
 
 if (typeof module !== 'undefined') module.exports = notifyutil;

@@ -1,6 +1,7 @@
-/* bell.css: the bell at the navigation's foot and its list (bell.js; design/bell). Neutral throughout:
-   the ring, the number and the countdown are greys; red (--fail) marks a failure alone, the bell's
-   square and a row's; never orange (needs-you is Home's and the rail's). */
+/* bell.css: the bell at the navigation's foot and its list (bell.js; design/bell2, option A, the
+   triage). Neutral throughout: the ring, the number, the counts, the countdown and the progress are
+   greys; red (--fail) marks a failure alone, the bell's square, a card's, a failed pip and a failure's
+   words; never orange (needs-you is Home's and the rail's). */
 
 /* ---- the bell: three marks that combine, each drawn over the 20px icon */
 .bell[data-bell] { position: relative; }
@@ -21,56 +22,143 @@
 #wsnav.one .wn-head .wn-bell { display: none; }
 
 /* ---- the list: a popover beside the navigation, growing up from its foot */
-.bell-pop { position: fixed; z-index: 60; width: 400px; max-width: calc(100vw - 16px); max-height: 560px; display: flex; flex-direction: column; box-sizing: border-box;
+.bell-pop { position: fixed; z-index: 60; width: 600px; max-width: calc(100vw - 16px); max-height: 760px; display: flex; flex-direction: column; box-sizing: border-box;
   border-radius: 10px; background: var(--g-26); border: 1px solid var(--g-3a); box-shadow: 0 18px 44px color-mix(in srgb, var(--shadow) 60%, transparent);
-  color: var(--g-cf); font-size: var(--fs-md); outline: none; }
+  color: var(--g-cf); font-size: var(--fs-md); line-height: 1.4; outline: none; }
 .bell-pop[hidden] { display: none; }
 .bell-pop.bl-sheet { width: auto; right: 8px; }
-.bl-head { flex: none; display: flex; align-items: center; gap: 6px; height: 40px; padding: 0 8px 0 14px; border-bottom: 1px solid var(--g-30); }
-.bl-head b { color: var(--g-ff); font-size: var(--fs-base); font-weight: 600; }
 .bl-sp { flex: 1; }
-.bl-filter { display: inline-flex; padding: 2px; gap: 1px; border-radius: 6px; background: var(--g-1b); }
-.bl-filter > button { height: 20px; max-width: 120px; padding: 0 8px; border-radius: 4px; color: var(--text-dim); font-size: var(--fs-xs); overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
-.bl-filter > button[aria-checked="true"] { background: var(--g-35); color: var(--g-ff); }
-.bl-body { flex: 1; min-height: 0; overflow: auto; overscroll-behavior: contain; padding-bottom: 6px; scrollbar-width: thin; scrollbar-color: var(--g-44) transparent; }
-.bl-foot { flex: none; display: flex; gap: 12px; padding: 7px 14px 8px; border-top: 1px solid var(--g-30); color: var(--g-77); font-size: var(--fs-xs); }
-.bl-foot kbd { font: var(--fs-2xs) var(--ui-font, Inter, sans-serif); color: var(--g-99); }
-.bl-sec-h { position: sticky; top: 0; z-index: 2; display: flex; align-items: center; gap: 6px; height: 26px; box-sizing: border-box; padding: 6px 14px 0; background: var(--g-26); color: var(--g-8a); font-size: var(--fs-2xs); font-weight: 500; letter-spacing: .07em; text-transform: uppercase; }
-.bl-sec-h span { color: var(--g-6b); font-variant-numeric: tabular-nums; }
+
+/* its head: the name, the counts that sum it up (each a way to its section), Clear all */
+.bl-head { flex: none; display: flex; flex-wrap: wrap; align-items: center; gap: 6px 10px; min-height: 46px; box-sizing: border-box; padding: 8px 10px 8px 16px; border-bottom: 1px solid var(--g-30); }
+.bl-name { color: var(--g-ff); font-size: var(--fs-lg); font-weight: 600; white-space: nowrap; }
+.bl-tally { display: flex; gap: 6px; min-width: 0; }
+.bl-tl { display: inline-flex; align-items: center; gap: 6px; height: 24px; padding: 0 9px 0 8px; border-radius: 12px; background: var(--g-1e); color: var(--g-cf); font-size: var(--fs-xs); white-space: nowrap;
+  transition: background var(--motion-fast) var(--motion-ease), color var(--motion-fast) var(--motion-ease); }
+.bl-tl b { color: var(--g-ff); font-weight: 600; font-variant-numeric: tabular-nums; }
+.bl-tl:not(:disabled):hover { background: var(--g-30); color: var(--g-ff); }
+.bl-tl:disabled { color: var(--g-8a); cursor: default; }
+.bl-tl:disabled b { color: var(--g-99); }
+.bl-tl-mark { flex: none; display: inline-block; box-sizing: border-box; }
+.bl-tl[data-to="failed"] .bl-tl-mark { width: 8px; height: 8px; border-radius: 2px; background: var(--g-55); }
+.bl-tl[data-to="failed"][data-on] .bl-tl-mark { background: var(--fail); }
+.bl-tl[data-to="ready"] .bl-tl-mark { width: 7px; height: 7px; border-radius: 50%; background: var(--g-55); }
+.bl-tl[data-to="ready"][data-on] .bl-tl-mark { background: var(--g-ed); }
+.bl-tl[data-to="running"] .bl-tl-mark { width: 11px; height: 11px; border-radius: 50%; border: 1.5px solid var(--g-55); }
+.bl-tl[data-to="running"][data-on] .bl-tl-mark { border-color: color-mix(in srgb, var(--g-bd) 30%, transparent); border-top-color: var(--g-bd); }
+
+.bl-body { flex: 1; min-height: 0; overflow: auto; overscroll-behavior: contain; padding-bottom: 8px; scrollbar-width: thin; scrollbar-color: var(--g-44) transparent; }
+.bl-foot { flex: none; border-top: 1px solid var(--g-30); }
+.bl-hint { display: flex; align-items: center; gap: 12px; padding: 8px 16px; color: var(--g-77); font-size: var(--fs-xs); white-space: nowrap; }
+.bl-hint kbd { display: inline-block; min-width: 16px; padding: 0 4px; margin-left: 2px; border-radius: 4px; box-shadow: inset 0 0 0 1px var(--g-44); color: var(--g-a8); font: var(--fs-2xs) var(--ui-font, Inter, sans-serif); text-align: center; }
+.bell-pop.bl-holding .bl-hint { display: none; }
+.bl-holds:empty { display: none; }
+.bl-holds { padding: 4px 0; }
+
+/* a section: its name and count, what it says of itself, Ready's and Running's plain */
+.bl-sec-h { position: sticky; top: 0; z-index: 2; display: flex; align-items: center; gap: 8px; min-height: 34px; box-sizing: border-box; padding: 12px 16px 4px; background: var(--g-26); color: var(--g-8a); font-size: var(--fs-2xs); font-weight: 500; }
+.bl-sec-w { letter-spacing: .07em; text-transform: uppercase; white-space: nowrap; min-width: 0; overflow: hidden; text-overflow: ellipsis; }
+.bl-sec-w .bl-n { color: var(--g-6b); font-variant-numeric: tabular-nums; margin-left: 2px; }
+.bl-sec-w em { font-style: normal; text-transform: none; letter-spacing: 0; color: var(--g-6b); font-size: var(--fs-xs); margin-left: 6px; }
+.bl-these { margin-left: auto; text-transform: none; letter-spacing: 0; }
 .bl-empty { padding: 34px 24px 36px; text-align: center; color: var(--text-dim); }
 .bl-empty b { display: block; color: var(--g-da); font-weight: 600; font-size: var(--fs-base); margin-bottom: 4px; }
 
-/* a row: mark · key · what · when · one action, a failure's reason under it */
-.bl-row { position: relative; display: grid; grid-template-columns: 20px 70px minmax(0, 1fr) auto auto; align-items: center; column-gap: 8px; min-height: 32px; box-sizing: border-box; padding: 3px 8px 3px 14px; cursor: default; }
+/* a row: its job's icon, the ticket (its key whole, its title on up to two lines), its time (a ✕ in
+   its place on hover or focus), what happened, why or what else, and its one action to the right */
+.bl-row { position: relative; display: grid; grid-template-columns: 28px minmax(0, 1fr) auto; column-gap: 12px; row-gap: 2px; align-items: start; box-sizing: border-box; padding: 8px 10px 8px 16px; cursor: default;
+  transition: background var(--motion-fast) var(--motion-ease); }
 .bl-row:hover, .bl-row:focus-visible { background: var(--hover-bg); }
 .bl-row:focus-visible { outline: 1.5px solid var(--focus-ring); outline-offset: -2px; }
-.bl-mk { display: grid; place-items: center; width: 20px; height: 20px; }
-.bl-mk .ld-spin { margin: 0; }
-.bl-u { width: 6px; height: 6px; border-radius: 50%; background: var(--g-ed); }
-.bl-ok { color: var(--done); font-weight: 700; font-size: var(--fs-sm); line-height: 1; }
-.bl-fail-mark { width: 8px; height: 8px; border-radius: 2px; background: var(--fail); }
-.bl-au { color: var(--g-77); font-size: var(--fs-2xs); }
-.bl-k { color: var(--g-e6); font-weight: 600; font-size: var(--fs-sm); white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
-.bl-t { min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; color: var(--g-da); }
+.bl-row > .bl-kind { grid-column: 1; grid-row: 1 / span 2; display: inline-grid; place-items: center; width: 28px; height: 28px; border-radius: 7px; background: color-mix(in srgb, var(--overlay) 5%, transparent); color: var(--g-b0); }
+.bl-row > .bl-kind .ld-spin { margin: 0; color: var(--g-bd); }
+.bl-row > .bl-who { grid-column: 2; grid-row: 1; }
+.bl-row > .bl-w { grid-column: 3; grid-row: 1; justify-self: end; }
+.bl-row > .bl-t, .bl-row > .bl-why, .bl-row > .bl-meter, .bl-row > .bl-chips { grid-column: 2; }
+.bl-row > .bl-acts { grid-column: 3; grid-row: 2 / span 2; justify-self: end; align-self: start; }
+.bl-row.bl-nokey > .bl-t { grid-row: 1; }
+.bl-who { min-width: 0; color: var(--g-8c); font-size: var(--fs-md); overflow: hidden; display: -webkit-box; -webkit-line-clamp: 2; -webkit-box-orient: vertical; }
+.bl-k { color: var(--g-ed); font-weight: 600; white-space: nowrap; }
+.bl-tt { color: var(--g-8c); }
+.bl-t { min-width: 0; color: var(--g-da); overflow-wrap: anywhere; }
 .bl-t small { color: var(--text-dim); font-size: var(--fs-sm); }
-.bl-w { color: var(--g-77); font-size: var(--fs-xs); font-variant-numeric: tabular-nums; white-space: nowrap; }
-.bl-acts { display: inline-flex; gap: 4px; }
-.bl-why { grid-column: 3 / -1; color: var(--text-dim); font-size: var(--fs-xs); line-height: 1.35; margin-bottom: 3px; overflow: hidden; display: -webkit-box; -webkit-line-clamp: 2; -webkit-box-orient: vertical; }
-/* a fail's why is in its red words; the caveat of one that ended well is a note to read, neutral */
-.bl-row.bl-fail .bl-why { color: var(--fail-text); }
-.bl-row.bl-read .bl-k { color: var(--g-9e); font-weight: 500; }
+.bl-t b { color: var(--g-ff); font-weight: 600; }
+.bl-why { min-width: 0; color: var(--text-dim); font-size: var(--fs-sm); line-height: 1.4; overflow: hidden; display: -webkit-box; -webkit-line-clamp: 2; -webkit-box-orient: vertical; }
+.bl-w { position: relative; min-width: 22px; height: 20px; display: inline-flex; align-items: center; justify-content: flex-end; color: var(--g-77); font-size: var(--fs-xs); font-variant-numeric: tabular-nums; white-space: nowrap; }
+.bl-acts { display: inline-flex; align-items: center; gap: 14px; }
+.bl-meter { display: block; height: 4px; max-width: 240px; margin: 5px 0 2px; border-radius: 2px; background: var(--g-35); overflow: hidden; }
+.bl-meter > i { display: block; height: 100%; border-radius: 2px; background: var(--g-bd); transition: width var(--motion-page) var(--motion-ease); }
+/* seen: quieter, its action a link */
+.bl-row.bl-read .bl-k { color: var(--g-b0); font-weight: 500; }
 .bl-row.bl-read .bl-t { color: var(--g-99); }
-.bl-row.bl-fail .bl-k { color: var(--g-e6); font-weight: 600; }
-.bl-act { height: 22px; padding: 0 8px; border-radius: 5px; color: var(--g-bd); font-size: var(--fs-xs); font-weight: 500; white-space: nowrap; }
+.bl-row.bl-read > .bl-kind { color: var(--g-8a); }
+
+/* actions: what waits for you is a button; a place to go once nothing waits is a link */
+.bl-act { display: inline-flex; align-items: center; gap: 6px; height: 26px; padding: 0 10px; border-radius: 6px; color: var(--g-bd); font-size: var(--fs-sm); font-weight: 500; white-space: nowrap;
+  transition: background var(--motion-fast) var(--motion-ease), color var(--motion-fast) var(--motion-ease), box-shadow var(--motion-fast) var(--motion-ease); }
 .bl-act:hover { background: var(--hover-bg); color: var(--g-ff); }
-.bl-act:focus-visible, .bl-filter > button:focus-visible { outline: 1.5px solid var(--focus-ring); outline-offset: 1px; }
+.bl-act:focus-visible, .bl-tl:focus-visible, .bl-more:focus-visible, .bl-chip:focus-visible { outline: 1.5px solid var(--focus-ring); outline-offset: 1px; }
 .bl-act.bl-out { box-shadow: inset 0 0 0 1px var(--g-44); color: var(--g-e6); }
+.bl-act.bl-out:hover { box-shadow: inset 0 0 0 1px var(--g-6b); }
+.bl-act.bl-pri { background: var(--g-ed); color: var(--g-11); font-weight: 600; }
+.bl-act.bl-pri:hover { background: var(--g-ff); color: var(--g-11); }
+.bl-act.bl-lnk { height: 22px; padding: 0 4px; color: var(--g-bd); }
+.bl-act.bl-lnk:hover { background: none; color: var(--g-ff); text-decoration: underline; text-underline-offset: 3px; }
+.bl-act.bl-lnk:not(.bl-these)::after { content: " \2192"; color: var(--g-77); white-space: pre; }
 .bl-act:disabled { opacity: .4; cursor: default; }
-.bl-w { position: relative; min-width: 22px; text-align: right; }
-.bl-x { position: absolute; right: 0; top: 50%; translate: 0 -50%; width: 22px; padding: 0; opacity: 0; color: var(--g-da); }
+.bl-act:disabled:hover { background: none; text-decoration: none; }
+.bl-act.bl-pri:disabled:hover { background: var(--g-ed); }
+.bl-act svg.ic { flex: none; }
+.bl-clear { height: 24px; padding: 0 8px; font-size: var(--fs-xs); }
+/* the ✕ takes the time's place on hover or focus */
+.bl-x { position: absolute; right: -4px; top: 50%; translate: 0 -50%; width: 22px; height: 22px; padding: 0; justify-content: center; opacity: 0; color: var(--g-da); }
 .bl-row:hover .bl-x, .bl-row:focus-within .bl-x, .bl-row:focus-visible .bl-x { opacity: 1; }
+/* one off (a job still going) stays out of the time's way too, and shows dimmed with its row's focus */
+.bl-x:disabled { opacity: 0; }
+.bl-row:hover .bl-x:disabled, .bl-row:focus-within .bl-x:disabled, .bl-row:focus-visible .bl-x:disabled { opacity: .4; }
 .bl-row:hover .bl-wt, .bl-row:focus-within .bl-wt, .bl-row:focus-visible .bl-wt { visibility: hidden; }
-@media (hover: none) { .bl-w:has(.bl-x) { padding-right: 24px; } .bl-x { opacity: 1; } .bl-row:is(*, :hover, :focus-within, :focus-visible) .bl-wt { visibility: visible; } }
+@media (hover: none) { .bl-w:has(.bl-x) { padding-right: 24px; } .bl-x { opacity: 1; } .bl-x:disabled { opacity: .4; } .bl-row:is(*, :hover, :focus-within, :focus-visible) .bl-wt { visibility: visible; } }
+
+/* a failure: a card, its red square, what did not happen with its pips, why in red words, a button
+   that says what it runs again and its Open */
+.bl-row.bl-card { grid-template-columns: 16px minmax(0, 1fr) auto; column-gap: 10px; row-gap: 3px; margin: 0 10px 8px; padding: 11px 12px 12px; border-radius: 9px; background: var(--g-1e); box-shadow: inset 0 0 0 1px var(--g-33); }
+.bl-row.bl-card:hover, .bl-row.bl-card:focus-visible { background: color-mix(in srgb, var(--overlay) 3%, var(--g-1e)); }
+.bl-card > .bl-mk { grid-column: 1; grid-row: 1; display: grid; place-items: center; width: 16px; height: 20px; }
+.bl-card > .bl-t, .bl-card > .bl-why, .bl-card > .bl-acts { grid-column: 2 / -1; }
+.bl-card > .bl-t { color: var(--g-ff); font-weight: 500; }
+.bl-row.bl-card.bl-nokey > .bl-t { grid-column: 2; }
+.bl-card > .bl-why { color: var(--fail-text); font-size: var(--fs-md); -webkit-line-clamp: 3; }
+.bl-card > .bl-acts { grid-row: auto; justify-self: start; align-self: start; margin-top: 7px; flex-wrap: wrap; row-gap: 6px; }
+.bl-fail-mark { width: 9px; height: 9px; border-radius: 2px; background: var(--fail); }
+.bl-pips { display: inline-flex; gap: 3px; margin-left: 9px; vertical-align: 2px; }
+.bl-pips > i { width: 14px; height: 5px; border-radius: 2.5px; background: var(--g-8a); }
+.bl-pips > i.bad { background: var(--fail); }
+.bl-pips > i.todo { background: var(--g-3c); }
+
+/* what ran without you, folded: what they did, a chip a ticket */
+.bl-row.bl-fold > .bl-t { grid-row: 1; }
+.bl-chips { display: flex; flex-wrap: wrap; gap: 5px; margin-top: 4px; }
+.bl-chip { display: inline-flex; align-items: center; gap: 5px; height: 22px; padding: 0 8px; border-radius: 6px; background: color-mix(in srgb, var(--overlay) 6%, transparent); color: var(--g-da); font-size: var(--fs-xs); font-weight: 600; white-space: nowrap;
+  transition: background var(--motion-fast) var(--motion-ease), color var(--motion-fast) var(--motion-ease); }
+.bl-chip:hover { background: color-mix(in srgb, var(--overlay) 11%, transparent); color: var(--g-ff); }
+.bl-chip small { font-weight: 400; color: var(--g-77); font-size: var(--fs-2xs); }
+
+/* already seen: one line that opens to them */
+.bl-more { display: flex; align-items: center; gap: 8px; width: calc(100% - 20px); height: 32px; margin: 8px 10px 0; padding: 0 8px; box-sizing: border-box; border-radius: 7px; color: var(--g-99); font-size: var(--fs-sm); text-align: left;
+  transition: background var(--motion-fast) var(--motion-ease), color var(--motion-fast) var(--motion-ease); }
+.bl-more:hover { background: var(--hover-bg); color: var(--g-e6); }
+.bl-more .bl-n { color: var(--g-77); font-variant-numeric: tabular-nums; }
+.bl-more svg.ic { transition: rotate var(--motion-fast) var(--motion-ease); }
+.bl-more[aria-expanded="true"] svg.ic { rotate: 90deg; }
+.bl-seen { display: grid; grid-template-rows: 1fr; transition: grid-template-rows var(--motion-size) var(--motion-ease); }
+.bl-seen[data-shut] { grid-template-rows: 0fr; }
+.bl-seen-in { min-height: 0; overflow: hidden; }
+
+/* what goes out at 0, in the foot: its countdown, its words, Undo */
+.bl-row.bl-held { grid-template-columns: 20px minmax(0, 1fr) auto; align-items: center; padding: 6px 10px 6px 14px; }
+.bl-held > .bl-mk { display: grid; place-items: center; width: 20px; height: 20px; }
+.bl-held > .bl-t { grid-row: 1; }
+.bl-held > .bl-acts { grid-row: 1; }
 
 /* a hold's countdown: a ring that empties, its second in it; under reduced motion the number alone */
 .bl-cd { position: relative; flex: none; display: inline-grid; place-items: center; width: 20px; height: 20px; font: 600 10px var(--ui-font, Inter, sans-serif); color: var(--g-ed); font-variant-numeric: tabular-nums; }
@@ -80,5 +168,14 @@
 .bl-cd .bl-fg { stroke: var(--g-ed); stroke-linecap: round; }
 .bl-cd.bl-num { width: auto; font-size: var(--fs-xs); color: var(--g-cf); }
 
-/* under 640px the list is a sheet across the window's foot, the key column narrower */
-.bell-pop.bl-sheet .bl-row { grid-template-columns: 20px 60px minmax(0, 1fr) auto auto; }
+/* under 640px the list is a sheet across the window's foot: the counts on a line of their own, a
+   row's action under its words */
+.bell-pop.bl-sheet .bl-head { padding-left: 12px; }
+.bell-pop.bl-sheet .bl-tally { order: 3; flex: 1 1 100%; flex-wrap: wrap; }
+.bell-pop.bl-sheet .bl-sec-h { padding-left: 12px; padding-right: 10px; }
+.bell-pop.bl-sheet .bl-sec-w em, .bell-pop.bl-sheet .bl-keys { display: none; }
+.bell-pop.bl-sheet .bl-row { padding-left: 12px; column-gap: 10px; }
+.bell-pop.bl-sheet .bl-row.bl-card { margin: 0 8px 8px; padding-left: 10px; }
+.bell-pop.bl-sheet .bl-row:not(.bl-held) > .bl-acts { grid-column: 2 / -1; grid-row: auto; justify-self: start; margin-top: 6px; }
+.bell-pop.bl-sheet .bl-row.bl-card > .bl-acts { margin-top: 7px; }
+.bell-pop.bl-sheet .bl-hint { padding-left: 12px; }

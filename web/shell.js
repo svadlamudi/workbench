@@ -77,11 +77,11 @@
         if (typeof content === 'string') p.innerHTML = content; else { p.textContent = ''; if (content) p.appendChild(content); }
         p.classList.toggle('pop-interactive', !!interactive);
         p.classList.remove('hidden');
-        const r = anchor.getBoundingClientRect(), w = p.offsetWidth, h = p.offsetHeight;
-        let x = r.left, y = r.bottom + 6;
-        if (side === 'right') { x = r.right + 8; y = r.top; } else if (side === 'left') { x = r.left - w - 8; y = r.top; } else if (side === 'top') y = r.top - h - 6;
-        p.style.left = Math.max(4, Math.min(innerWidth - w - 4, x)) + 'px';
-        p.style.top = Math.max(4, Math.min(innerHeight - h - 4, y)) + 'px';
+        // measured at the window's corner, so its width is its own, not the room its last place left (W133b)
+        p.style.left = p.style.top = '0px';
+        const at = U.popAt(anchor.getBoundingClientRect(), p.offsetWidth, p.offsetHeight, side, innerWidth, innerHeight);
+        p.style.left = at.x + 'px';
+        p.style.top = at.y + 'px';
       };
       if (delay > 0) popTimer = setTimeout(put, delay); else put();
     },
@@ -790,7 +790,9 @@
   const toEl = el => (typeof el === 'string' ? document.querySelector(el) : el instanceof Element ? el : null);
   const slotOf = id => (panes.get(id) || {}).slot || apputil.slotOf(id);
   const stripBtn = id => document.querySelector(['rtool', 'view', 'lpane', 'bpane'].map(a => `.vstrip [data-${a}="${CSS.escape(id)}"]`).join(', '));
-  const keyOf = spec => (spec.shortcut ? (typeof actionutil !== 'undefined' && actionutil.kbdLabel ? safe(() => actionutil.kbdLabel(spec.shortcut), spec.shortcut) : spec.shortcut) : '');
+  // keyOf is a pane's shortcut as this machine writes it (wbutil.keyLabel: ⌘⇧F on a Mac, Ctrl+Shift+F elsewhere)
+  const KEYS_MAC = /Mac|iPhone|iPad/.test(navigator.platform || '');
+  const keyOf = spec => (spec.shortcut ? safe(() => wbutil.keyLabel(spec.shortcut, KEYS_MAC), spec.shortcut) : '');
 
   // A strip or pane-head button has one tooltip source, data-tip, shown by the popover: its native
   // title is moved there, and a script's later `b.title = …` writes data-tip, so no browser tooltip
@@ -899,7 +901,7 @@
   function tipOf(b) {
     const id = b.dataset.rtool || b.dataset.view || b.dataset.lpane || b.dataset.bpane, spec = id ? panes.get(id) : null;
     const [line, ...more] = (b.dataset.tip || '').split('\n');
-    const m = /\s*\(((?:Alt|Ctrl|Shift|Cmd|Mod|⌘|⌥)[^()]*)\)/.exec(line);
+    const m = /\s*\(((?:Alt|Ctrl|Shift|Cmd|Mod|Meta|⌘|⌥|⌃|⇧|F\d)[^()]*)\)/.exec(line); // a key as keyTip writes it, on any machine
     const key = m ? m[1] : spec ? keyOf(spec) : '', first = m ? (line.slice(0, m.index) + line.slice(m.index + m[0].length)).trim() : line;
     const count = b.dataset.count && !(b.dataset.tip || '').includes(b.dataset.count) ? b.dataset.count : '';
     // pa-scale (D43): a pane's collapsed line (CB.pane.summary) is its strip icon's tooltip, in place of the count

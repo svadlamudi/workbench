@@ -133,6 +133,7 @@
       }
       await until(() => chipText()[1] === '' && fileRows().length === 4);
       check('with every comment resolved the chip counts none and the list shows every file', [chipText(), chip().getAttribute('aria-pressed'), fileRows().length], [['Commented', ''], 'false', 4]);
+      check('w133c: every titled element shown at the end shows its tooltip in the app popover', await tipSweep(document), []);
       check('the page threw no error', ERRORS, []);
     } catch (err) { OUT.error = String((err && err.stack) || err); }
     OUT.passed = `${OUT.cases.filter(c => c.ok).length} of ${OUT.cases.length}`;

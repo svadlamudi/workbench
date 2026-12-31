@@ -5,7 +5,7 @@
 //        nothing has left yet: it goes out at 0, on the server's clock → Promise<{ state, answer }>
 //   undo({ key, place, text, undone, go, auto, undo: { method, url, body } | fn })   done already, 5 s of Undo
 //   result({ key, place, text, also, go, auto })      what an action ended with
-//   fail({ key, place, text, also, retry: { method, url, body } | fn, action })   it did not work; stays until dismissed
+//   fail({ key, place, text, also, retry: { method, url, body } | fn, action })   it did not work; stays until dismissed (✕ on a bare note: seen)
 //                                                     (a function retry is this tab's, its button named action)
 //   say(text)                                         a passing word, this tab only
 // Holds, undos, results and failures are records of the activity store, read through CB.activity and
@@ -192,6 +192,15 @@
   // 'go', 'dismiss' or 'close'), for a failure whose ✕ means more than the pill; close() takes the
   // pill down and nothing else (the record stays new); forget(), for a failure put right by another
   // path, takes the pill down and forgets its record, once the record exists
+  // dismissed is a failure's pill shut by its ✕: a note that can neither run again nor go anywhere
+  // is read, so seen (it holds the bell's number up no more); one whose record is not made yet is
+  // seen once it is. The rest stay new, pinned in the bell's Failed until acted on
+  function dismissed(p) {
+    if (!p.record) { p.dismissed = true; return; }
+    const S = store(), r = S.all().find(x => x.id === p.record.id) || p.record;
+    if (!r.seen && U.noteOnly(r)) S.seen([r.id]);
+  }
+
   function fail(o = {}) {
     raised.push({ kind: 'fail', key: o.key || '', text: o.text, at: Date.now() });
     let went;
@@ -199,7 +208,7 @@
     const it = pill({ kind: 'fail', key: o.key || '', text: o.text, also: o.also || '', retry: o.retry || null, action: o.retry ? o.action || '' : '', done: o.done || '', go: o.go || null, failNote: o, went, id: o.id ? 'fail-' + o.id : undefined });
     let forgetting = false;
     store().make('notes', { kind: 'fail', key: o.key || '', place: o.place || null, text: o.text, also: o.also || '', go: goOf(o.go), retry: reqOf(o.retry), seen: false })
-      .then(r => { it.record = r; if (forgetting) store().forget([r.id]); }).catch(() => {});
+      .then(r => { it.record = r; if (forgetting) store().forget([r.id]); else if (it.dismissed) dismissed(it); }).catch(() => {});
     desktop(o.text, o.key);
     const close = () => { if (pills.includes(it)) { unpill(it.id); went('close'); } };
     return { close, gone, forget: () => { close(); forgetting = true; if (it.record) store().forget([it.record.id]); } };
@@ -488,7 +497,7 @@
     if (!x) return;
     const act = t.dataset.nb, S = store();
     if (act === 'undo') takeBack(x.pill && x.pill.kind === 'undo' ? { pill: x.pill } : { record: x.record });
-    else if (act === 'x') { unpill(x.id); if (x.pill && x.pill.went) x.pill.went('dismiss'); }
+    else if (act === 'x') { unpill(x.id); if (x.pill && x.pill.went) x.pill.went('dismiss'); if (x.pill && x.pill.kind === 'fail') dismissed(x.pill); }
     else if (act === 'copy') { const p = x.pill; navigator.clipboard && navigator.clipboard.writeText([(U.keyLead(p.key, p.text) ? p.key + ': ' : '') + p.text, p.also].filter(Boolean).join('\n')).catch(() => {}); t.textContent = 'Copied'; }
     else if (act === 'retry') {
       const p = x.pill;

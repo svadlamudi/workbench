@@ -193,6 +193,24 @@
       [[{ kind: 'fail', key: 'PROJ-8', text: 'Not cleaned: a terminal is at work in its workspace', mark: 'fail', secs: null, buttons: ['Try again', 'Copy', 'Dismiss'], kbd: '' }],
         ['PROJ-8: Not cleaned: a terminal is at work in its workspace', 'PROJ-3: Cannot open x: path must be absolute'], ['Not cleaned: a terminal is at work in its workspace'], [true, 'true', true], ['/api/tickets/clean'], ['Cleaned up PROJ-8'], false]);
     await until(() => !words(L).length, 4000);
+    // w133h: ✕ on a note that can neither run again nor go anywhere is reading it: it is seen and holds
+    // the bell's number up no more. A failure with a Try again or a go stays new when dismissed
+    // (pinned in the bell's Failed), and a pill its page closes leaves its note new. (A Try again pressed
+    // is acting on it: the retry above marks its record seen as it always has)
+    const rec = text => L.CB.notify._store().all().find(r => r.text === text);
+    N.fail({ key: 'PROJ-4', text: 'Could not move the card', go: { label: 'Show on Board', view: 'board' } });
+    N.fail({ key: 'PROJ-5', text: 'Could not save the note', retry: { method: 'POST', url: '/api/notes/save', body: { key: 'PROJ-5' } } });
+    const closed = N.fail({ text: 'Could not copy the path' });
+    await until(() => words(L).length === 3);
+    click(L, 'Could not move the card', 'Dismiss');
+    click(L, 'Could not save the note', 'Dismiss');
+    closed.close();
+    // ✕ in the same task as the fail, before make's answer comes back to the pill: seen once it does
+    N.fail({ text: 'Could not paste the link' });
+    const unmade = click(L, 'Could not paste the link', 'Dismiss');
+    await until(() => !words(L).length && rec('Could not paste the link') && rec('Could not paste the link').seen, 3000);
+    check('fail: ✕ on a note with no Try again and nowhere to go marks it seen, its record made yet or not; dismissed with a go or a Try again, or closed by its page, a note stays new',
+      [unmade, ...['Cannot open x: path must be absolute', 'Could not paste the link', 'Could not move the card', 'Could not save the note', 'Could not copy the path'].map(t => rec(t) && rec(t).seen)], [true, true, true, false, false, false]);
     REQS.length = 0;
     N.fail({ key: 'PROJ-8', text: 'Not reopened', retry: { method: 'POST', url: '/api/tickets/reopen', body: { key: 'PROJ-8', fail: 'the board is locked' } } });
     await until(() => words(L).includes('Not reopened'));

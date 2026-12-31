@@ -61,7 +61,10 @@
   const tipped = key => ({ ...four(2, key), uncommitted: ['api/a.go'], pushed: true,
     offers: [{ strategy: 'rebase', push: 'force' }, { strategy: 'squash', push: 'force' }, { strategy: 'merge', push: 'push' }, { strategy: 'skip' }] });
   STATUS[B94] = { kept: { repos: [tipped('ACME-94'), real('web', 0, 'ACME-94')], title: 'Tip the card' }, fetch: { repos: [tipped('ACME-94'), { ...real('web', 0, 'ACME-94'), fetchError: 'timed out' }], title: 'Tip the card' } };
-  const BOARD = [['ACME-90', B90, 'Read it cold'], ['ACME-91', B91, 'Fetch first'], ['ACME-92', B92, 'Say it all'], ['ACME-93', B93, 'Fit the card'], ['ACME-94', B94, 'Tip the card']].map(([key, path, title]) => ({ key, title, status: 'implementing', space: { path, exists: true },
+  // w133a: a cold read whose api is behind (its pick live) beside a web up to date (Skip picked, off)
+  const B95 = '/home/me/ws/ACME-95';
+  STATUS[B95] = { kept: { repos: [real('api', 2, 'ACME-95'), real('web', 0, 'ACME-95')], title: 'Dim the pick' }, fetch: { repos: [real('api', 2, 'ACME-95'), real('web', 0, 'ACME-95')], title: 'Dim the pick' } };
+  const BOARD = [['ACME-90', B90, 'Read it cold'], ['ACME-91', B91, 'Fetch first'], ['ACME-92', B92, 'Say it all'], ['ACME-93', B93, 'Fit the card'], ['ACME-94', B94, 'Tip the card'], ['ACME-95', B95, 'Dim the pick']].map(([key, path, title]) => ({ key, title, status: 'implementing', space: { path, exists: true },
     repos: ['web', 'api'].map(name => ({ name, branch: `me/${key}`, worktreeExists: true, inSpace: true })) }));
   const gates = {}, asked = [];
   const inner = window.fetch;
@@ -401,6 +404,31 @@
           [true, 'it', `${facts.textContent}\n\napi/a.go`, true, 'it', words(line), 'it', true]);
         check('w132i: a failed fetch\'s words and the note cut short show their whole words in the app\'s popover, the note\'s before what it types',
           [cutWarn, wa.took, wa.pop, cutNote, no.took, !!no.pop && no.pop.startsWith(note.textContent + '\n\n')], [true, 'it', warn.textContent, true, 'it', true]);
+        await shut();
+      });
+
+      await part(async () => {
+        // w133a: a picked option that is off reads off, as its unpicked off siblings do (no fill, no
+        // ring, the disabled text, no pointer): Skip on a card still reading and on a repo up to date. A
+        // live pick keeps its look: LIVE is the base's computed look of api's picked Rebase.
+        const LIVE = ['rgb(255, 255, 255)', 'color(srgb 1 1 1 / 0.08)', 'color(srgb 1 1 1 / 0.17) 0px 0px 0px 1px inset', '1', 'auto'];
+        const look = l => { const c = getComputedStyle(l); return [c.color, c.backgroundColor, c.boxShadow, c.opacity, c.pointerEvents]; };
+        const card = n => qa('.pm-dialog .pm-row').find(x => words(x.querySelector('.pm-name')) === n);
+        const pill = (row, v) => row.querySelector(`.pm-seg input[value="${v}"]`).closest('label');
+        await CB.dash.refresh();
+        asked.length = 0;
+        CB.pullMain.open(B95);
+        await until(() => asked.length === 2 && names().length === 2, 3000, 'ACME-95 asks for both, on its reading cards');
+        const reading = ['api', 'web'].map(n => { const l = pill(card(n), 'skip'); return [l.querySelector('input').checked, look(l)]; });
+        release(B95, 'kept');
+        release(B95, 'fetch');
+        await until(() => !held() && !!pullIn() && !pullIn().disabled, 5000, 'ACME-95: the fetched rows');
+        const api = card('api'), web = card('web'), off = look(pill(web, 'rebase'));
+        const picked = r => r.querySelector('.pm-seg input:checked').value;
+        check('w133a: a card still reading has Skip picked and off; it reads as an unpicked off option does', reading, [[true, off], [true, off]]);
+        check('w133a: a repo up to date has Skip picked and off; it reads as its unpicked off options do',
+          [picked(web), pill(web, 'skip').querySelector('input').disabled, look(pill(web, 'skip')), look(pill(web, 'merge'))], ['skip', true, off, off]);
+        check('w133a: a live pick keeps its look (the base\'s), unlike an off one', [picked(api), look(pill(api, 'rebase')), String(look(pill(api, 'rebase'))) !== String(off)], ['rebase', LIVE, true]);
         await shut();
       });
 

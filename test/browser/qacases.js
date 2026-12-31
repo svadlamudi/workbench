@@ -537,6 +537,7 @@
         check('and in the bottom slot', await at('bottom'), [true, 26, true, 'ellipsis', true]);
         CB.dock.move('artifacts', 'right');
       }
+      check('w133c: every titled element shown at the end shows its tooltip in the app popover', await tipSweep(document), []);
       check('no uncaught errors', ERRORS, []);
     } catch (e) {
       OUT.error = String(e && e.stack || e);

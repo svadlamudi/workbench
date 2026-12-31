@@ -708,12 +708,48 @@
     check('Show on Board goes to the review board', [CB.dash.boardMode(), window.DASH_SHOWN], ['review', 1]);
 
     // ---- teams unknown is no banner: a quiet line with the filters, whose Set up… opens Settings
+    q('.rb-opt[data-rb="card"][data-v="parent"]').click(); // w133a: picked while Jira is read
     Object.assign(LIST, { jira: false, myTeam: null, prs: LIST.prs.map(p => ({ ...p, team: { id: '', name: '' }, teamBy: '' })) });
     await sleep(200); // the refresh from elsewhere lands first
     const reads = READS, asked = [];
     CB.settings = { open: section => asked.push(section) };
     q('[data-rb="refresh"]').click();
     await until(() => READS > reads && !q('.rb-teamsnote').classList.contains('hidden'));
+    {
+      // w133a: without Jira, Card Parent stays picked and goes off: it reads as Rows Epic off does (no
+      // fill, no ring, its text, dimmed); a live pick (CI All) keeps its look, LIVE as the base computes
+      // it. Read with the app's look.css on (its one selected state), as the app loads it after this page's
+      const LIVE = ['rgb(255, 255, 255)', 'color(srgb 1 1 1 / 0.06)', 'color(srgb 1 1 1 / 0.17) 0px 0px 0px 1px inset', '1'];
+      const sheet = document.createElement('link');
+      sheet.rel = 'stylesheet';
+      sheet.href = '../../web/look.css';
+      await new Promise((ok, bad) => { sheet.onload = ok; sheet.onerror = bad; document.head.append(sheet); });
+      const look = b => { const c = getComputedStyle(b); return [c.color, c.backgroundColor, c.boxShadow, c.opacity]; };
+      const opt = (rb, v) => q(`.rb-opt[data-rb="${rb}"][data-v="${v}"]`), parent = opt('card', 'parent'), epicOff = opt('rows', 'epic'), all = opt('ci', 'all');
+      check('w133a: without Jira, Card Parent picked and off reads as Rows Epic off; CI All picked and live keeps its look',
+        [parent.getAttribute('aria-pressed'), parent.disabled, epicOff.disabled, look(parent), all.getAttribute('aria-pressed'), all.disabled, look(all)],
+        ['true', true, true, look(epicOff), 'true', false, LIVE]);
+      sheet.remove();
+      const fb = q('.rb-fbtn'), parentLabel = [fb.textContent, fb.title.split('\n\n').slice(1).join('\n\n'), !!q('.rb-row')];
+      opt('card', 'ticket').click();
+      // w133n: Rows Epic picked while Jira is read, then Jira unread: off, the board in its lanes alone
+      Object.assign(LIST, { jira: true });
+      let r0 = READS;
+      q('[data-rb="refresh"]').click();
+      await until(() => READS > r0 && !opt('rows', 'epic').disabled);
+      opt('rows', 'epic').click();
+      await until(() => !!q('.rb-row'));
+      const withJira = [fb.textContent, qa('.rb-row').length > 0];
+      Object.assign(LIST, { jira: false });
+      r0 = READS;
+      q('[data-rb="refresh"]').click();
+      await until(() => READS > r0 && opt('rows', 'epic').disabled);
+      const epicLabel = [fb.textContent, fb.title.split('\n\n').slice(1).join('\n\n'), !!q('.rb-row')];
+      check('w133n: without Jira, the Filters button says only what is in effect: Card Parent and Rows Epic off say so in its tooltip, and the board lays out as their defaults do',
+        [parentLabel, withJira, epicLabel],
+        [['Filters', 'Card: Parent is off until Jira is read', false], ['Filters: rows by epic', true], ['Filters', 'Rows: Epic is off until Jira is read', false]]);
+      opt('rows', 'none').click();
+    }
     check('teams unknown shows with the filters, not as a banner', [words(q('.rb-teamsnote')), qa('.rb-note').filter(n => /Teams/.test(n.textContent)).length, !!q('.rb-fpop .rb-teamsnote')], ['Teams unknown·Set up…', 0, true]);
     q('.rb-teamsnote [data-rb="setup"]').click();
     check('Set up… opens Settings at Connections', asked, ['connections']);

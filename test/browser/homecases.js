@@ -313,6 +313,7 @@
       check('2560: the reader is never empty: Space does not fold the selected row there', !!home('.hm-reader .hm-detail'), true);
       check('2560: one day shipped anything, so the trend is a short line with a dot and its count, dated at both ends; the fleet shows the parked workspaces',
         [homes('.hm-dot-day').length, text('.hm-dot-day b'), homes('.hm-axis-x b').length, /30 days/.test(text('.hm-trend .hm-headsub')), home('.hm-chart').getBoundingClientRect().height < 110, !!home('.hm-spark'), /not shown/.test(text('.hm-fleet .hm-headsub'))], [1, '2', 3, true, true, false, false]);
+      check('w133c: the trend\'s day dots and the fleet legend show their tooltips in the app popover', [await tipEach('.hm-dot-day'), await tipEach('.hm-legend [title]')], [[true, []], [true, []]]);
       const stoppedRow = model().groups.map(g => g.rows[0]).find(r => homeutil.nextRows(model().groups, r.id).rows.length && home(`.hm-row[data-key="${CSS.escape(r.id)}"]`));
       if (stoppedRow) {
         CB.home.select(stoppedRow.id);
@@ -759,6 +760,17 @@
       if (statsFirst) check('Stats\' first load waits as every pane does: the skeleton after 300ms, no "Reading the history…"', [!!$1('.sx-page .sx-wait .pa-sks'), /Reading the history/.test($1('.sx-page').textContent)], [true, false]);
       await until(() => !!$1('.sx-page .sx-empty'), 6000);
       check('Stats with nothing shipped: one line and its hint, no tiles, the period switch off (w127d)', [text2('.sx-page .sx-empty b'), text2('.sx-page .sx-empty span'), $$('.sx-page .sx-tile').length, $$('.sx-page .sx-seg button:not(:disabled)').length], ['Nothing shipped yet.', 'Tiles fill in as tickets ship.', 0, 0]);
+      {
+        // w133a: the period picked and off reads as the others off do (no fill, no ring, their text); the
+        // same button let live keeps the picked look, LIVE as the base computes it
+        const LIVE = ['rgb(255, 255, 255)', 'color(srgb 1 1 1 / 0.06)', 'color(srgb 1 1 1 / 0.17) 0px 0px 0px 1px inset', '1'];
+        const look = b => { const c = getComputedStyle(b); return [c.color, c.backgroundColor, c.boxShadow, c.opacity]; };
+        const on = $1('.sx-page .sx-seg button.on'), other = $$('.sx-page .sx-seg button:not(.on)')[0], offs = [on.disabled, look(on), look(other)];
+        on.disabled = false;
+        const live = look(on);
+        on.disabled = true;
+        check('w133a: Stats with nothing shipped: the period picked is off and reads as the periods off do; let live, it keeps the picked look', [...offs, live], [true, offs[2], offs[2], LIVE]);
+      }
       window.fetch = statsFetch;
       await showHome();
 
@@ -939,6 +951,18 @@
         await until(() => reads > 0, 3000, false);
         check('C5: a merge run\'s PR merged has the inbox read again on the Board, Home not shown', [CB.shell.tabs.current(), reads > 0], ['board', true]);
         window.fetch = was;
+        await showHome();
+      }
+
+      { // w133c: every tooltip Home draws shows in the app's popover (tips.js), none in the browser's alone
+        await showHome();
+        check('w133c: every titled element on Home shows its tooltip in the app popover', await tipSweep(document), []);
+        for (const tab of ['board', 'envs', 'stats']) {
+          CB.shell.tabs.show(tab);
+          await until(() => CB.shell.tabs.current() === tab);
+          await sleep(600);
+          check(`w133c: every titled element on ${tab} shows its tooltip in the app popover`, await tipSweep(document), []);
+        }
         await showHome();
       }
 

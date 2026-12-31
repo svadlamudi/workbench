@@ -507,6 +507,40 @@
       await until(() => !strip.hasAttribute('title'));
       check('a script\'s live title goes to data-tip, never the native title', [strip.hasAttribute('title'), strip.dataset.tip, strip.title], [false, 'Walkthrough: 3 saved', 'Walkthrough: 3 saved']);
       check('no strip button keeps a native title', document.querySelectorAll('#rstrip .vs-btn[title], #toolstrip .vs-btn[title]').length, 0);
+      {
+        // w133n: a strip button's tooltip names its key once, as this machine writes it (wbutil.keyLabel):
+        // Find's said its key twice, "(⌃⇧F) · Ctrl+Shift+F", its title naming a key its pane already has
+        const MACK = /Mac|iPhone|iPad/.test(navigator.platform || ''), FIND = wbutil.keyLabel('Mod+Shift+F', MACK);
+        const KEYS = /[⌃⌥⇧⌘]+[^\s·()]+|(?:(?:Ctrl|Alt|Shift|Meta)\+)+[^\s·()]+|\bF\d+\b/g;
+        const tipText = async b => {
+          CB.shell.pop.hide();
+          b.dispatchEvent(new MouseEvent('mouseover', { bubbles: true, relatedTarget: document.body }));
+          await until(() => !$1('#pop').classList.contains('hidden'), 3000, false);
+          const t = $1('#pop').classList.contains('hidden') ? null : $1('#pop').textContent;
+          b.dispatchEvent(new MouseEvent('mouseout', { bubbles: true, relatedTarget: document.body }));
+          return t;
+        };
+        // each tooltip as it reads with no pane summing itself up in a line (CB.pane.summaryOf), its name and key alone
+        const summaryOf = CB.pane.summaryOf;
+        CB.pane.summaryOf = () => '';
+        const twice = [];
+        for (const b of [...document.querySelectorAll('#rstrip .vs-btn, #toolstrip .vs-btn')].filter(x => x.getClientRects().length)) {
+          const t = await tipText(b);
+          if (t && (t.match(KEYS) || []).length > 1) twice.push(t);
+        }
+        const find = $1('#toolstrip [data-lpane="find"]');
+        const findTip = await tipText(find);
+        find.setAttribute('title', 'Find: usages, history, blame (Ctrl+Shift+F)'); // a script's title naming its key
+        await until(() => !find.hasAttribute('title'));
+        const scripted = await tipText(find);
+        find.setAttribute('title', 'Find: usages, history, blame');
+        await until(() => !find.hasAttribute('title'));
+        CB.pane.summaryOf = summaryOf;
+        check('w133n: every strip button\'s tooltip names its key once; Find\'s is its pane\'s, as this machine writes it',
+          [twice, findTip, (scripted.match(KEYS) || []).length], [[], `Find: usages, history, blame · ${FIND}`, 1]);
+        const foot = $1('.wn-foot [data-strip*="find"]');
+        check('w133n: the Tree foot\'s Find names the key Find in Files takes (Mod+Shift+F)', foot && (foot.getAttribute('title') || foot.dataset.tip || foot.title), `Find: usages, history, blame (${FIND})`);
+      }
       CB.panes.show('project');
       const visible = s => !!$1(s) && $1(s).getClientRects().length > 0 && getComputedStyle($1(s)).display !== 'none';
       await until(() => visible('#viewProject'));

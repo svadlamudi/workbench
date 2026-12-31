@@ -19,6 +19,7 @@ import (
 	"strconv"
 	"strings"
 	"sync"
+	"sync/atomic"
 	"time"
 
 	"github.com/svadlamudi/workbench/internal/board"
@@ -55,6 +56,9 @@ func registerTerminals(s *serverpkg.Server, mux *http.ServeMux) {
 	swept := make(chan struct{})
 	go func() {
 		defer close(swept)
+		if stall := startupStall.Load(); stall != nil {
+			(*stall)(s)
+		}
 		if tm.Ready() != nil {
 			return
 		}
@@ -79,6 +83,10 @@ func registerTerminals(s *serverpkg.Server, mux *http.ServeMux) {
 	})
 	sessionTaggers.Store(s, tm.setClaudeSession)
 }
+
+// startupStall holds the startup of registerTerminals before its first Ready, as a loaded machine
+// has: nil but in a test (StallStartup).
+var startupStall atomic.Pointer[func(s *serverpkg.Server)]
 
 // startupSweeps holds, for each server whose terminal routes are registered, the channel closed once
 // the startup's first Ready and sweep of old permission picks have ended: they read the config.
