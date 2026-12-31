@@ -185,10 +185,10 @@ function projectColor(name) {
 // gitBadge is a repo row's git state: its branch in brackets (none where the root row names the
 // branch its repos share, show false; tip its tooltip, else the branch) and a dot for uncommitted
 // changes. The branch is an identifier: it shows whole, or cut where a token ends ("me/…"), or, with
-// no token end that fits, not at all, brackets and all (wordclip: wclip-id, wclip-gone); its tooltip
-// names it whole.
+// no token end that fits, not at all, brackets and all (wordclip: wclip-id, wclip-gone), its "]"
+// right after what it shows (wclip-snug); its tooltip names it whole.
 const DIRTY_DOT = '<span class="tdirty" role="img" aria-label="Uncommitted changes" title="Uncommitted changes"></span>';
-const branchTag = branch => `<span class="tbn wclip wclip-id wclip-gone">${esc(branch)}</span>`;
+const branchTag = branch => `<span class="tbn wclip wclip-id wclip-gone wclip-snug">${esc(branch)}</span>`;
 const gitBadge = (branch, dirty, { show = true, tip = '' } = {}) => (branch
   ? `${show ? `<span class="tbranch" title="${esc(tip || branch)}">${branchTag(branch)}</span>` : ''}${dirty ? DIRTY_DOT : ''}` : '');
 // hoistTip is the root row's branch tooltip: how many of the repos are on it.
@@ -1295,6 +1295,7 @@ function setFind(on) {
   $('#bottom').classList.toggle('hidden', !on);
   if (slotOf('find') !== 'left') { if (!quiet) followFind(on); return; }
   if (!on) return;
+  if (drawer.on && !quiet && !framing) queueMicrotask(() => openDrawer());
   dropLeftDock();
   $('#sidebar').classList.remove('hidden');
   $('#splitSide').classList.remove('hidden');
@@ -1440,15 +1441,17 @@ const rightTabs = () => apputil.placeTabs(right.place, { ticket: rightTicket() !
 const rightTools = () => (right.place === 'board' ? rightTabs() : apputil.placeTabs('editor', { ticket: !!rightTicket() }));
 const setRightWidth = w => $('#rpanel').style.setProperty('--rp-w', w + 'px');
 const rightWanted = () => want.right || apputil.rightDefault(innerWidth);
-// sideRoom is the width the two side slots and the editor share: the window less the workspace bar
-// and the strips.
-const sideRoom = () => innerWidth - $('#wsnav').offsetWidth - $('#toolstrip').offsetWidth - $('#rstrip').offsetWidth;
+// gridRoom is the width the two side slots and the editor share with both strips in their columns:
+// the window less the workspace bar and the strips. sideRoom is the same with the left strip stacked
+// over the right one, as it is while the sidebar is a drawer (fitDrawer).
+const gridRoom = () => innerWidth - $('#wsnav').offsetWidth - $('#toolstrip').offsetWidth - $('#rstrip').offsetWidth;
+const sideRoom = () => gridRoom() + (drawer.on ? $('#toolstrip').offsetWidth : 0);
 // mainRows is the height the editor and the bottom slot share.
-const mainRows = () => $('#toolstrip').offsetHeight || $('#center').offsetHeight + ($('#bpanel').classList.contains('hidden') ? 0 : $('#bpanel').offsetHeight);
+const mainRows = () => $(drawer.on ? '#rstrip' : '#toolstrip').offsetHeight || $('#center').offsetHeight + ($('#bpanel').classList.contains('hidden') ? 0 : $('#bpanel').offsetHeight);
 const botClamp = h => { const rows = mainRows(); return rows > 0 ? apputil.fitBottom(h, rows) : Math.round(Math.max(BOT_MIN, h)); };
 // leftWanted is the width the left slot asks for: the one it was given, whatever pane it shows (Find
 // cuts its lines around the match rather than widening the slot).
-const leftWanted = () => (leftTab() ? want.left : 0);
+const leftWanted = () => (leftTab() && !drawer.on ? want.left : 0);
 // kept is the side slot dragged or opened last: while the window is tight it keeps its width and
 // the other one gives. It is the place's own (keepPlace, enterPlace): a workspace comes back with
 // the side it kept, so its fold comes back as it was left (w125a).
@@ -1470,20 +1473,22 @@ const fitted = (keep = kept) => apputil.fitWidths({ room: sideRoom(), left: left
 // user's, so a reload finds it as they left it and fits it again. The left slot asked for (leftAsked:
 // its strip button, a pane opened in it) where its minimum has no room beside the Tree folds the Tree
 // whatever was kept: the newest ask wins, and the slot is not pushed past the window.
-const tree = { open: null, auto: false, kept: false, keptAt: 0, w: 0, busy: false };
+const tree = { open: null, auto: false, kept: false, keptAt: 0, w: 0, rail: 0, busy: false };
 function fitTree(leftAsked = false) {
   const nav = $('#wsnav'), api = CB.wsTree;
   if (tree.busy || !api || typeof api.toggle !== 'function' || nav.classList.contains('hidden') || nav.classList.contains('one')) return;
   if (!placed || right.place !== 'editor' || SLOT_IDS.some(slotMax) || nav.getAnimations().length) return;
   const open = !nav.classList.contains('folded'), ask = { left: leftWanted(), right: right.shown ? rightWanted() : 0 };
-  const tight = open && apputil.squeezed({ room: sideRoom(), ...ask });
+  const tight = open && (drawer.on || apputil.squeezed({ room: sideRoom(), ...ask }));
   if (tree.open === null) tree.open = open; // as the page found it: no choice made yet
   if (open !== tree.open) Object.assign(tree, { open, auto: false, kept: tight, keptAt: innerWidth }); // the user folded or unfolded it
   else if (open && (!tight || innerWidth < tree.keptAt)) tree.kept = false;
-  const crowded = leftAsked && open && leftWanted() > 0 && sideRoom() < apputil.SIDE_MIN;
+  // the left slot asked for with no room for its minimum beside the Tree: in the grid, or as the drawer
+  // over the editor, which leaves the window's last DRAWER_GAP to show what it lies over (app.css)
+  const crowded = leftAsked && open && (drawer.on ? drawer.open && sideRoom() - DRAWER_GAP < apputil.SIDE_MIN : leftWanted() > 0 && sideRoom() < apputil.SIDE_MIN);
   if (crowded) tree.kept = false;
   const fold = (tight && !tree.kept) || crowded;
-  const unfold = !open && tree.auto && !apputil.squeezed({ room: sideRoom() + nav.offsetWidth - tree.w, ...ask });
+  const unfold = !open && tree.auto && !apputil.leftDrawer(gridRoom() + nav.offsetWidth - tree.w) && !apputil.squeezed({ room: sideRoom() + nav.offsetWidth - tree.w, ...ask });
   if (!fold && !unfold) return;
   if (fold) tree.w = nav.offsetWidth;
   Object.assign(tree, { open: unfold, auto: fold });
@@ -1550,6 +1555,113 @@ function leaving(host, on) {
 function sideOf(slot) { return $(slot === 'left' ? '#sidebar' : '#rpanel'); }
 function splitOf(slot) { return $(slot === 'left' ? '#splitSide' : '#splitRight'); }
 
+// The sidebar as a drawer (w134f): in a window too narrow for it beside a usable editor
+// (apputil.leftDrawer) it leaves the grid, and the left strip stacks over the right one (app.css
+// #app.left-drawer), so the editor and the bottom slot have the window's width. The left slot keeps its
+// state (the user's choice for wide windows): the drawer only shows it, over the editor, from an ask
+// for a left pane (its strip button, panes.show, a view's key, the palette) until Esc, a press or the
+// keyboard outside it, its strip button again, or an ask for another slot. It takes the keyboard as it
+// opens and gives it back to what opened it as it closes. A wide window again puts the sidebar back in
+// the grid as the user left it: what the drawer showed is the drawer's alone (w134g). The left slot as
+// the wide window has it (closedLeft, and the view under Find: closedView) is what a place keeps while
+// the drawer is open, and comes back as it closes, by any way but a switch to another place (which
+// brings its own).
+const drawer = { on: false, open: false, opener: null, closedLeft: '', closedView: '', key: '', esc: null }, DRAWER_GAP = 40;
+// asWide records the left slot as it is now as the wide window's
+const asWide = () => { drawer.closedLeft = leftTab(); drawer.closedView = viewNow() || ''; };
+function fitDrawer() {
+  const app = $('#app');
+  if (app.classList.contains('tabview-on')) return; // the strips are not drawn: nothing to measure
+  const on = !app.classList.contains('nav-one') && apputil.leftDrawer(gridRoom() + navGives());
+  if (on !== drawer.on) {
+    closeDrawer({ refocus: false, unmax: false });
+    drawer.on = on;
+    asWide();
+    app.classList.toggle('left-drawer', on);
+    drawerStrip();
+  } else if (on && drawer.key !== right.key) {
+    closeDrawer({ refocus: false });
+    drawer.closedLeft = leftTab();
+  }
+  drawer.key = right.key;
+  if (on) app.style.setProperty('--lstrip-h', $('#toolstrip').offsetHeight + 'px');
+  else app.style.removeProperty('--lstrip-h');
+  // the left slot maximized where the sidebar is a drawer is the drawer, open over the editor and the
+  // right slot (app.css): never maximized out of sight
+  if (on && slotMax('left') && !drawer.open) showDrawer();
+}
+// navGives is the width the workspace Tree gives as it folds to its rail where the window is tight
+// (fitTree, which leaves it be while a slot is maximized): an unfolded Tree the user has not kept open,
+// once its rail's width has been seen
+function navGives() {
+  const nav = $('#wsnav');
+  if (nav.classList.contains('hidden') || nav.classList.contains('one') || !nav.offsetWidth) return 0;
+  if (nav.classList.contains('folded')) { tree.rail = nav.offsetWidth; return 0; }
+  return tree.rail && !tree.kept ? Math.max(0, nav.offsetWidth - tree.rail) : 0;
+}
+// pressedIn says whether a strip button's pane is drawn: a left one while the drawer is open
+const pressedIn = (slot, id) => nowIn(slot) === id && !(slot === 'left' && drawer.on && !drawer.open);
+function drawerStrip() {
+  for (const b of document.querySelectorAll('#toolstrip .vs-btn')) {
+    const id = stripPane(b);
+    if (!id || slotOf(id) !== 'left') continue;
+    const on = pressedIn('left', id);
+    b.classList.toggle('active', on);
+    b.setAttribute('aria-pressed', String(on));
+  }
+}
+// drawerOut says whether a press or the keyboard landed outside the drawer: not in it, a menu or a
+// dialog over it, or a left strip button (which opens and closes it itself)
+const drawerOut = t => {
+  if (!(t instanceof Element) || t.closest('#sidebar, #menu, #pop, .modal, #modalBack, [role="dialog"]')) return false;
+  const b = t.closest('#toolstrip .vs-btn'), id = b && stripPane(b);
+  return !(id && slotOf(id) === 'left');
+};
+function showDrawer(opener) {
+  if (drawer.open) return;
+  const side = $('#sidebar'), at = document.activeElement;
+  drawer.open = true;
+  drawer.esc = null;
+  drawer.opener = opener || (at && at !== document.body && !side.contains(at) ? at : null);
+  $('#app').classList.add('drawer-open');
+  drawerStrip();
+}
+function openDrawer(opener) {
+  if (!drawer.on || !leftTab()) return;
+  showDrawer(opener);
+  fitTree(true);
+  const side = $('#sidebar');
+  if (side.contains(document.activeElement)) return;
+  const tree = $('#tree');
+  (leftTab() === 'project' && tree.offsetParent !== null ? tree : side).focus({ preventScroll: true });
+}
+function closeDrawer({ refocus = true, unmax = true } = {}) {
+  if (!drawer.open) return;
+  const side = $('#sidebar'), at = document.activeElement, had = side.contains(at) || at === document.body;
+  drawer.open = false;
+  $('#app').classList.remove('drawer-open');
+  if (unmax && leftMax) { leftMax = false; renderSlots(); }
+  // (another place brings its own: the one the drawer opened in kept it, keepPlace)
+  if (drawer.key === right.key) leftAsWide();
+  asWide();
+  drawerStrip();
+  const back = drawer.opener;
+  drawer.opener = null;
+  if (!refocus || !had) return;
+  if (back && back.isConnected && back.offsetParent !== null) back.focus({ preventScroll: true }); else focusMain();
+}
+
+// leftAsWide puts the left slot back as the wide window has it (asWide): hidden, or its view, Find
+// over its view, or a pane docked there, quietly (no drawer opened by it, no keyboard taken)
+function leftAsWide() {
+  const tab = drawer.closedLeft, view = drawer.closedView;
+  if (leftTab() === tab && (viewNow() || '') === view) return;
+  if (!tab) { const last = lastLeft; hideSlot('left'); lastLeft = last; return; }
+  if (CB.views && view && slotOf(view) === 'left' && viewNow() !== view) quietly(() => CB.views.show(view));
+  applyNative({ left: { tab, shown: true, w: want.left, max: false }, right: { tab: right.tab, shown: right.shown }, bottom: { tab: bot.tab, shown: bot.shown } });
+  renderSlots();
+}
+
 // layoutSizes gives the slots their sizes: the widths asked, fitted so that the editor keeps its
 // minimum and nothing is pushed past the window (keep: the slot that gives last), and the bottom
 // slot's height, which leaves the editor its rows. A side slot hidden keeps the width it showed, so
@@ -1559,6 +1671,7 @@ function splitOf(slot) { return $(slot === 'left' ? '#splitSide' : '#splitRight'
 // (foldEase) and is folded once it has.
 function layoutSizes(keep = '') {
   if (keep) kept = keep;
+  fitDrawer();
   fitTree(keep === 'left');
   const maxB = bot.shown && bot.max, asked = { left: Math.max(apputil.SIDE_MIN, want.left), right: rightWanted() };
   // Behind a maximized slot the others keep the widths asked: they are fitted as it is restored; in a
@@ -1568,6 +1681,8 @@ function layoutSizes(keep = '') {
   const askedIn = (leftTab() ? asked.left : 0) + (right.shown ? asked.right : 0);
   const narrow = room < apputil.SIDE_MIN + apputil.RIGHT_MIN && askedIn > room;
   const w = maxed && !narrow ? asked : maxed ? fitted(maxed === 'bottom' ? kept : maxed) : fitted();
+  // beside the drawer a right pane that would leave the editor under its narrow width takes the room
+  if (drawer.on && w.right && room - w.right < apputil.NARROW_CENTER) w.right = Math.max(0, Math.floor(room));
   const agentTight = !maxed && !w.fold && w.left > 0 && !w.right && nowIn('bottom') === 'agent' && room - w.left < AGENT_ROOM;
   sideHeld = agentTight && kept === 'left';
   if (agentTight && !sideHeld) { w.left = 0; w.fold = 'left'; }
@@ -1680,7 +1795,7 @@ const foldKept = () => {
 // keepPlace records the slots as their place has them now, and keeps the places in localStorage.
 function keepPlace() {
   if (framing || !placed) return;
-  const lt = leftTab();
+  const lt = drawer.open ? drawer.closedLeft : leftTab();
   if (lt) lastLeft = lt;
   places[right.key] = {
     left: { tab: lt || lastLeft, shown: !!lt, w: want.left, max: leftMax && !!lt },
@@ -1832,8 +1947,11 @@ let stripsDrawn = false;
 function renderSlots() {
   const tools = rightTools(), ticket = rightTicket(), app = $('#app');
   if (leftDock.shown && slotOf(leftDock.tab) !== 'left') leftDock.shown = false;
-  const lt = leftTab();
+  let lt = leftTab();
   if (!lt) leftMax = false;
+  // the slot hidden from the drawer closes it, the slot coming back as the wide window has it; hidden
+  // with the drawer shut, it is the wide window's
+  if (drawer.on && !lt && drawer.open) { closeDrawer(); lt = leftTab(); } else if (drawer.on && !lt) drawer.closedLeft = '';
   const maxR = right.shown && right.max, maxB = bot.shown && bot.max, maxL = !!lt && leftMax && right.place === 'editor';
   $('#sidebar').classList.toggle('hidden', !lt);
   $('#sidebar').classList.toggle('left-docked', leftDock.shown);
@@ -1861,7 +1979,7 @@ function renderSlots() {
     const off = b.classList.contains('hidden');
     if (b.dataset.rtool) stripTool(b, id, tools.includes(id), ticket);
     if (stripsDrawn && off && !b.classList.contains('hidden') && window.CB.motion) window.CB.motion.enter(b);
-    const slot = slotOf(id), on = nowIn(slot) === id;
+    const slot = slotOf(id), on = pressedIn(slot, id);
     b.classList.toggle('active', on);
     b.setAttribute('aria-pressed', String(on)); // a toggle: its pane shows or not (Z8-15)
     b.classList.toggle('covered', on && !!maxed && maxed !== slot);
@@ -2053,6 +2171,7 @@ function followFind(on) {
 // left, its pane changed by panes.show or its strip button, kept #rpanel display: none). The Agent
 // asked for at the bottom takes it from the left slot kept beside it, with no right pane shown.
 function takeRoom(slot) {
+  if (drawer.on) { if (slot === 'left') openDrawer(); else closeDrawer({ refocus: false }); return; }
   if (slot === 'bottom' && kept === 'left' && !right.shown && nowIn('bottom') === 'agent') {
     kept = '';
     layoutSizes();
@@ -2072,6 +2191,7 @@ function showSlot(asked, tab, via = 'api') {
     if (right.max || bot.max) { unmaxOthers('left'); renderSlots(); }
     if (kind === 'find') {
       if (!findShown()) showBottom('find');
+      if (drawer.on) openDrawer();
       const q = via === 'api' ? null : $('.cb-find-q');
       if (q) { q.focus(); q.select(); }
       return;
@@ -2319,6 +2439,12 @@ function stripClick(e) {
   const id = stripPane(b);
   if (b.id === 'lsWorkspaces') { e.stopPropagation(); if (CB.overview && CB.overview.show) CB.overview.show(); return; }
   if (!id) return;
+  // beside the drawer the left strip's button of the pane the left slot shows opens or closes the
+  // drawer, the slot as it is; another of its panes opens in it (takeRoom)
+  if (drawer.on && slotOf(id) === 'left') {
+    if (nowIn('left') === id) { e.stopPropagation(); if (drawer.open) closeDrawer(); else openDrawer(b); return; }
+    showDrawer(b); // drawn before the view asked for takes the keyboard (changes.js focuses it as it shows)
+  }
   // a pane folded in a narrow window (layoutSizes) comes back in view, the other side folding
   if (slotOf(id) !== 'bottom' && $('#app').classList.contains(`fold-${slotOf(id)}`) && nowIn(slotOf(id)) === id) { e.stopPropagation(); layoutSizes(slotOf(id)); return; }
   const plain = !!b.dataset.view && slotOf(id) === 'left' && !findShown() && !leftDock.shown && !SLOT_IDS.some(slotMax);
@@ -2462,6 +2588,33 @@ function initRight() {
   const sideViews = new ResizeObserver(entries => { for (const { target } of entries) { const w = target.clientWidth; if (w !== sideHeadW.get(target)) { sideHeadW.set(target, w); fitSideHead(target); } } });
   for (const view of document.querySelectorAll('#sidebar > .sview')) sideViews.observe(view);
   addEventListener('keydown', escRestores);
+  // Esc in the drawer closes it, once what has the keyboard had its own (a list, a menu, a maximized
+  // slot: escRestores)
+  const drawerEsc = e => drawer.open && e.key === 'Escape' && !e.isComposing && !e.defaultPrevented && !e.ctrlKey && !e.metaKey && !e.altKey && !e.shiftKey
+    && !document.querySelector('.modal, #menu:not(.hidden), #modalBack:not(.hidden)');
+  const fieldOf = t => (t instanceof Element && t.matches('input, textarea') && t.closest('#sidebar') ? t : null);
+  addEventListener('keydown', e => {
+    if (!drawerEsc(e) || fieldOf(e.target)) return;
+    const t = e.target;
+    if (t instanceof Element && t !== document.body && !t.closest('#sidebar, #toolstrip')) return;
+    e.preventDefault();
+    closeDrawer();
+  });
+  // from a field too (w134g: Find's, which its strip button gives the keyboard), before the field's own
+  // Esc, which leaves the drawer open where it has no editor to go back to: a field with an Esc of its
+  // own now (words to clear, its list open) has it first, and the next Esc, the field as it was, closes
+  // the drawer
+  addEventListener('keydown', e => {
+    const field = drawerEsc(e) && fieldOf(e.target);
+    if (!field) return;
+    const own = field.value || field.getAttribute('aria-expanded') === 'true' ? `${field.value}|${field.getAttribute('aria-expanded')}` : '';
+    if (own && !(drawer.esc && drawer.esc.el === field && drawer.esc.own === own)) { drawer.esc = { el: field, own }; return; }
+    e.preventDefault();
+    e.stopPropagation();
+    closeDrawer();
+  }, true);
+  document.addEventListener('pointerdown', e => { if (drawer.open && drawerOut(e.target)) closeDrawer({ refocus: false }); }, true);
+  document.addEventListener('focusin', e => { if (drawer.open && drawerOut(e.target)) closeDrawer({ refocus: false }); });
   const observe = el => new MutationObserver(() => syncDash(false)).observe(el, { attributes: true, attributeFilter: ['class'] });
   observe($('#dash'));
   observe($('#tabview'));

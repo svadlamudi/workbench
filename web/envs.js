@@ -22,7 +22,7 @@
   // ---- the Environments tab
 
   // err is the last read's error (an Error), null for none; seq drops a read a newer one superseded
-  const st = { host: null, all: null, err: null, loading: false, sel: '', timer: 0, rows: [], seq: 0, shown: null };
+  const st = { host: null, all: null, err: null, loading: false, sel: '', timer: 0, rows: [], seq: 0, shown: null, folds: null, foldAt: 0, wsHead: 0 };
 
   async function load() {
     const mine = ++st.seq;
@@ -90,6 +90,7 @@
   function natural(table) {
     const copy = table.cloneNode(true);
     copy.classList.add('envs-measure');
+    copy.classList.remove('envs-fold');
     copy.querySelectorAll('.mo-ghost').forEach(g => g.remove());
     st.host.appendChild(copy);
     const out = Object.fromEntries([...copy.tHead.rows[0].cells].slice(1).map((th, i) => [COLS[i + 1], Math.min(Math.ceil(th.getBoundingClientRect().width), CAP[COLS[i + 1]] || Infinity)]));
@@ -107,6 +108,41 @@
     widths = w;
     store.set('envs.cols', w);
     eased(table, () => setWidths(table));
+  }
+
+  // fold lays the page out for its width, as the table's box changes size (watchFolds): a table with
+  // no box (its tab hidden) is left folded or not. A page narrower than UNDER has no room for the
+  // sheet beside the table (envs.css .envs-under): it opens under it. The table folds its rows
+  // (.envs-fold) when its shown columns, each at its width, and the workspace's longest key with its
+  // head do not fit its box: a narrow window, or the sheet beside it, reads each row in lines, nothing
+  // cut and nothing to scroll sideways. A column's width is its measured one (widths), as a head may
+  // be easing to it; before any, the head's own. The workspace's head is measured while it shows (a
+  // folded table has none) and kept (st.wsHead).
+  const UNDER = 760;
+  function fold(table) {
+    const wrap = table.parentElement, page = table.closest('.envs-page'), heads = [...table.tHead.rows[0].cells];
+    page.classList.toggle('envs-under', page.clientWidth < UNDER);
+    if (!wrap.clientWidth) return;
+    const label = document.createRange();
+    label.selectNodeContents(heads[0]);
+    st.wsHead = Math.max(st.wsHead, Math.ceil(label.getBoundingClientRect().width));
+    const keys = Math.max(st.wsHead, ...[...table.querySelectorAll('.envs-ws')].map(b => b.scrollWidth));
+    const need = heads.slice(1).reduce((n, th, i) => {
+      const cs = getComputedStyle(th);
+      return cs.display === 'none' ? n : n + ((widths && widths[COLS[i + 1]]) || parseFloat(cs.width) || 0);
+    }, keys + PAD);
+    table.classList.toggle('envs-fold', need > wrap.clientWidth);
+  }
+
+  // watchFolds runs fold as the table's box changes size (the page's width, the sheet beside it), in
+  // the next frame: folding changes the box's height, which in the observer's own callback would be a
+  // loop
+  function watchFolds(table) {
+    st.folds = new ResizeObserver(() => {
+      cancelAnimationFrame(st.foldAt);
+      st.foldAt = requestAnimationFrame(() => fold(table));
+    });
+    st.folds.observe(table.parentElement);
   }
 
   function fitShown(table) {
@@ -133,7 +169,9 @@
   }
 
   const statusCell = r => `<span class="envs-status" data-tone="${h(r.tone)}"><span class="envs-dot"></span>${h(r.status)}</span>`;
-  const urlCell = r => (r.url ? `<a class="envs-url hit" href="${h(r.url)}" target="_blank" rel="noopener noreferrer" title="Open ${h(r.url)}">${h(r.urlText)}${icon('external')}</a>` : '<span class="envs-dim">–</span>');
+  const urlCell = r => (r.url ? `<a class="envs-url hit" href="${h(r.url)}" target="_blank" rel="noopener noreferrer" title="Open ${h(r.url)}">${urlWords(r.urlText)}${icon('external')}</a>` : '<span class="envs-dim">–</span>');
+  // urlWords is a URL's words, a folded row's line breaking only after a dot, slash or hyphen
+  const urlWords = text => h(text).replace(/([./-])(?=.)/g, '$1<wbr>');
   const wsCell = r => `<button class="envs-ws hit" data-open="${h(r.workspace)}"${r.gone ? ' disabled title="Its workspace is gone"' : ` title="Open ${h(r.wsName)}${r.title ? ': ' + h(r.title) : ''}"`}>${h(r.wsName)}</button>` +
     (r.title ? `<span class="envs-wstitle" title="${h(r.title)}">${h(r.title)}</span>` : '');
 
@@ -164,11 +202,11 @@
 
   function drawerHTML(r) {
     if (!r || !CB.env || !CB.env.cardHTML) return '';
-    return `<div class="envs-dhead"><span class="envs-dtitle">${h(r.wsName)} · ${h(r.envTitle)}</span>` +
+    return `<div class="envs-dhead"><span class="envs-dtitle">${h(r.wsName)} · ${h(r.envTitle)}</span><span class="envs-dacts">` +
       // Open workspace stands; a ticket whose space is gone has it off, saying so (w127d)
       (r.workspace ? `<button class="btn-ghost" data-act="open-ws" title="Open ${h(r.wsName)} with its Sandbox pane">${icon('external')}Open workspace</button>`
         : `<button class="btn-ghost" data-act="open-ws" disabled title="Its workspace is gone">${icon('external')}Workspace gone</button>`) +
-      `<button class="btn-ghost envs-close" data-act="close" title="Close the drawer">${icon('x', 16)}</button></div>` +
+      `<button class="btn-ghost envs-close" data-act="close" title="Close the drawer">${icon('x', 16)}</button></span></div>` +
       `<div class="envs-dbody">${CB.env.cardHTML(r.card, 0, r.workspace)}</div>`;
   }
 
@@ -358,6 +396,7 @@
       (name ? `<section class="envs-queue"><div class="envs-qhead"><span class="envs-sec">${h(name)} queue</span><span class="envs-dim">the shared dev env, one ticket at a time</span></div><div class="envs-qhost"></div></section>` : '') +
       '<aside class="envs-drawer hidden" aria-label="Environment"></aside></div>';
     setWidths(host.querySelector('.envs-table'));
+    watchFolds(host.querySelector('.envs-table'));
     host.onclick = onClick;
     host.onkeydown = onKey;
     document.addEventListener('keydown', onEsc, true);
@@ -374,6 +413,7 @@
   function unmount() {
     clearInterval(st.timer);
     if (st.shown) { st.shown.disconnect(); st.shown = null; }
+    if (st.folds) { st.folds.disconnect(); st.folds = null; cancelAnimationFrame(st.foldAt); }
     document.removeEventListener('keydown', onEsc, true);
     const r = st.rows.find(x => x.id === st.sel);
     if (r && CB.env && CB.env.forget) CB.env.forget(r.workspace);
@@ -382,7 +422,7 @@
   }
 
   CB.shell.tabs.register({
-    id: 'envs', label: 'Environments', order: 40, icon: 'server', key: 'Q',
+    id: 'envs', label: 'Environments', short: 'Envs', order: 40, icon: 'server', key: 'Q',
     badge: () => U.badge(data(), envName()),
     mount, unmount,
   });

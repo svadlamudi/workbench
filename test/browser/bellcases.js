@@ -118,6 +118,68 @@
     document.getElementById('out').textContent = JSON.stringify(OUT);
   });
 
+  // ---- T-18 (w134a): the list never scrolls sideways. Every kind of row, with long sentences and
+  // long unbroken words (a URL, a branch), a review add whose cards have no key (their chips named by
+  // a PR's title, or its URL): nothing is drawn past the list's edges, the list is no wider than its
+  // room, a chip's name is one line cut where a word ends (whole in its tooltip), and a chip in focus
+  // or a scroll asked for moves the list nothing sideways. Should anything still be wider (a row
+  // made too wide here on purpose), it is clipped at its section's edge, the list still not scrolled
+  const SENT = 'Could not start the review because the pull request was closed and reopened while its space was being made, so start it again from the board once it settles';
+  const URL_ = 'https://git.example.com/acme/payments-service-with-a-long-name/pull/12345/files#diff-0123456789abcdef0123456789abcdef0123456789abcdef';
+  const BRANCH = 'feature/PROJ-1234-make-the-csv-export-page-handle-every-locale-and-timezone-correctly-and-quickly';
+  const PR_TITLE = 'Make the export page handle every locale and time zone the finance team works in, and say which ones it cannot handle yet in its own words';
+  async function neverSideways(tag, { A12, A14 }) {
+    ACT.reset();
+    const board = { label: 'Show on Board', view: 'board' };
+    const parts = [PR_TITLE, 'git.example.com/acme/payments-service-with-a-long-name/pull/12345/files/src/export/locale_and_time_zone_table.go#L120-L188', '9f3c2a7e5b1d4c8a0e6f2b9d7c3a5e1f8b4d6c2a0e9f7b5d3c1a8e6f4b2d0c9a7e5', 'ACME-12', 'ACME-14', 'ACME-15'].map(key => ({ key, text: '', state: 'started' }));
+    failed('w-f', A14, { text: SENT, also: URL_, go: board });
+    ready('w-r', A12, { text: SENT, also: BRANCH });
+    job('w-j', A12, { text: URL_, job: { name: 'walkthrough', step: BRANCH, n: 2, of: 6 }, also: SENT });
+    started('w-a', A12, { text: 'Started 5 reviews', job: { name: 'review.add', parts } });
+    ACT.add({ id: 'w-n', state: 'done', key: '', place: null, text: URL_, also: SENT, ended: Date.now() - 2 * MIN });
+    for (let i = 0; i < 3; i++) ready('w-s' + i, i % 2 ? A12 : A14, { ended: Date.now() - (i + 5) * MIN, seen: true, text: i ? SENT : BRANCH, also: i === 2 ? URL_ : SENT });
+    await openBy('click');
+    mouse($1('#bellPop .bl-more'));
+    await until(() => !$1('#bellPop #blSeen').hasAttribute('inert'), 3000, 'Already seen opens');
+    for (const a of pop().getAnimations({ subtree: true })) a.finish();
+    await until(() => wordclip.settled(pop()), 3000, 'the rows fitted');
+    await settle();
+    const b = $1('#bellPop .bl-body'), chips = $all('#bellPop .bl-chip'), long = chips.find(c => c.title.startsWith(PR_TITLE));
+    check(`T-18${tag}: every kind of row is there, the review add's chips with them`,
+      [secs(), ['w-f', 'w-r', 'w-j', 'w-n', 'w-s0', 'w-s1', 'w-s2'].every(id => !!row(id)), chips.length], [['Failed', 'Ready for you', 'Running', 'Ran without you', 'Already seen'], true, 6]);
+    check(`T-18${tag}: nothing is drawn past the list's edges, the list is no wider than its room, no cut inside a word`,
+      [past(), b.scrollWidth <= b.clientWidth, WORDCUT.mid(pop())], [[], true, []]);
+    const ck = long && long.querySelector('.bl-ck'), lane = box($1('#bellPop .bl-chips'));
+    const url = chips.find(c => c.title.startsWith('git.example.com')), uk = url && url.querySelector('.bl-ck');
+    const last = c => { const ke = c.querySelector('.bl-ck'), te = c.querySelector('small'); if (!ke || !te) return false; const k = box(ke), t = box(te); return Math.abs(t.bottom - k.bottom) <= 3 && t.top > k.top + 8; };
+    check(`T-18${tag}: a chip named by a long title (and one by a URL) wraps to two lines, then is cut (where a word or a token ends), inside its row, its time on its last line, its name whole in its tooltip`,
+      [!!ck && lines(ck), !!uk && lines(uk)[1] <= 2, !!long && box(long).right <= lane.right + 0.5, !!ck && box(ck).bottom <= box(long).bottom + 0.5 && box(ck).top >= box(long).top - 0.5, !!long && last(long), !!long && long.title.split('\n')[0] === PR_TITLE], [[true, 2], true, true, true, true, true]);
+    // where each line of a chip's name starts: at the name's left, as a row's words do (a button's own
+    // text-align is centre)
+    const starts = el => { const r = document.createRange(), out = []; let top = null; for (const n of [...el.childNodes].filter(x => x.nodeType === 3)) for (let i = 0; i < n.data.length; i++) { r.setStart(n, i); r.setEnd(n, i + 1); const b = r.getBoundingClientRect(); if (b.bottom > box(el).bottom + 1) continue; if (top === null || b.top > top + 4) { top = b.top; out.push(Math.round(b.left - box(el).left)); } } return out; };
+    check(`T-18${tag}: each line of a two-line chip name starts at its left`, [ck ? starts(ck) : null, uk ? starts(uk) : null], [[0, 0], [0, 0]]);
+    const urlCut = ((uk && WORDCUT.shown(uk)) || '').replace(/\u2026$/, ''), URLNAME = url.title.split('\n')[0].split(' ')[0];
+    check(`T-18${tag}: the URL's chip is cut where a token of it ends (after . / - + _ : @, or before one)`,
+      [urlCut.length > 0 && urlCut.length < URLNAME.length, /[./\-+_:@]$/.test(urlCut) || /^[./\-+_:@]/.test(URLNAME.slice(urlCut.length))], [true, true]);
+    check(`T-18${tag}: a key's chip is one line, 22px, and the chips wrap`,
+      [[...new Set(chips.filter(c => /^ACME-\d+ /.test(c.title + ' ')).map(c => Math.round(box(c).height)))], new Set(chips.map(c => Math.round(box(c).top))).size > 1], [[22], true]);
+    const hash = chips.find(c => c.title.startsWith('9f3c2a7e'));
+    check(`T-18${tag}: a chip named by one token too long for its row (a hash) is no wider than its row`, !!hash && box(hash).right <= lane.right + 0.5, true);
+    chips[chips.length - 1].focus();
+    b.scrollLeft = 400;
+    await settle();
+    check(`T-18${tag}: a chip in focus, or a scroll asked for, moves the list nothing sideways`, b.scrollLeft, 0);
+    const wide = document.createElement('div');
+    wide.style.cssText = 'width:2000px;height:4px';
+    $1('#bellPop .bl-sec[data-sec="ready"] [role="list"]').append(wide);
+    b.scrollLeft = 400;
+    const over = [b.scrollWidth <= b.clientWidth, b.scrollLeft];
+    wide.remove();
+    check(`T-18${tag}: should a row still be wider, it is clipped at its section's edge, the list not scrolled sideways`, over, [true, 0]);
+    mouse($1('#bellPop .bl-more'));
+    await shut();
+  }
+
   // narrow runs the cases of a 412 or 380 window: the sheet
   async function narrow({ A12, A14, NT, AWAY }) {
     await part(async () => {
@@ -147,6 +209,7 @@
       for (const r of CB.activity.all().filter(x => x.state === 'held')) CB.activity.undo(r.id);
       await shut();
     });
+    await part(() => neverSideways(` (${NARROW}px)`, { A12, A14 }));
   }
 
   // wide runs the cases of a full window
@@ -623,6 +686,8 @@
         check('T-17: the record changing gives Retry back, with its own words', said('q-no'), ['Retry the 1 left', false, '', 'the line it was on changed']);
         await shut();
       });
+
+      await part(() => neverSideways('', { A12, A14 }));
 
       // ---- T-17 (w133m), the other way: a Retry the server takes is as it was: the job runs, in
       // Running, one retry asked, no words of a refusal anywhere, its count off the bell (this holds on

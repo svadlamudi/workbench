@@ -412,6 +412,13 @@ const apputil = (() => {
     return w;
   }
 
+  // leftDrawer says whether a window is too narrow for the sidebar beside a usable editor: room (the
+  // width the side slots and the editor share between both strips) less the sidebar's minimum leaves
+  // the editor under NARROW_CENTER px. There the sidebar leaves the grid and opens over the editor as a
+  // drawer, and the left strip stacks over the right one, so the editor has the window's width (app.js).
+  const NARROW_CENTER = 240;
+  const leftDrawer = room => room - SIDE_MIN < NARROW_CENTER;
+
   // squeezed says whether fitting takes more than a fifth of the width asked of the side slots: the
   // point where the workspace Tree folds to its rail before the panes give more (app.js fitTree).
   const SQUEEZE = 0.8;
@@ -484,7 +491,7 @@ const apputil = (() => {
   }
 
   return { sharedBranch, changeTitle, changeMark, appKey, linkRanges, eolLabel, indentLabel, enclosing, crumbLabel, MD_MODE_IDS, MD_SPLIT_MIN, mdModeList, mdModeKey, mdModeOf, mdStep, mdAsideMode, mdScrolls, mdAlign, mdTrim, mdBlocksOf,
-    scrollLine, scrollMap, mermaidCopy, codeHTML, markHTML, ownLink, reloadLink, RP_PLACES, TICKET_TAB, LEFT_TABS, BOTTOM_TABS, PLACES_V, SLOTS, slotOf, placeTabs, FRAME, SIDE_VIEWS, BOTTOM_KEPT, cleanFrame, cleanPlaces, defaultPlace, placeState, placeEntry, fitWidths, squeezed, fitBottom, rightDefault, SIDE_MIN, RIGHT_MIN, EDITOR_MIN, walkTitle, structureBest, indexedOnly };
+    scrollLine, scrollMap, mermaidCopy, codeHTML, markHTML, ownLink, reloadLink, RP_PLACES, TICKET_TAB, LEFT_TABS, BOTTOM_TABS, PLACES_V, SLOTS, slotOf, placeTabs, FRAME, SIDE_VIEWS, BOTTOM_KEPT, cleanFrame, cleanPlaces, defaultPlace, placeState, placeEntry, fitWidths, squeezed, leftDrawer, NARROW_CENTER, fitBottom, rightDefault, SIDE_MIN, RIGHT_MIN, EDITOR_MIN, walkTitle, structureBest, indexedOnly };
 })();
 
 if (typeof module !== 'undefined') module.exports = apputil;

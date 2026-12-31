@@ -6,7 +6,9 @@
 // of its head, the view's own row and the slot's buttons over it, lies inside the slot and under
 // nothing (the one at its centre is itself; the slot's buttons are see-through at rest, never absent).
 // The empty editor's list (the palette's keys): at any width of its pane, each of its words lies whole
-// inside the pane, or the list is not shown; never a word cut by the pane's edge. It writes
+// inside the pane, or the list is not shown; never a word cut by the pane's edge.
+// The side slots' folds (w124a, w125a) in a 570px window, and the drawer the sidebar is in the 412px and
+// 380px frames (w134f) asked for and shut the same ways. It writes
 // {cases: [{label, ok, got, want}], error} into #out.
 (() => {
   const OUT = { cases: [] };
@@ -52,7 +54,7 @@
       const W = window.NARROW || innerWidth;
       await until(() => READY && CB.ws.dashData() && S.pid === 'acme-12', 20000, 'the app ready on ACME-12');
       await settle();
-      await part(async () => {
+      if (!NARROWGUARD.AS) await part(async () => {
         if (window.NARROW) { CB.panes.show('project', 'api'); await settle(); }
         await until(() => !$1('#app').classList.contains('fold-left') && $1('#sidebar').checkVisibility(), 5000, 'the left slot shown');
         check(`at ${W}: the left slot at its least width`, Math.round(boxOf($1('#sidebar')).width), 160);
@@ -84,7 +86,7 @@
           await settle();
         }
       });
-      await part(async () => {
+      if (!NARROWGUARD.AS) await part(async () => {
         const empty = [...document.querySelectorAll('.eg-empty')].find(e => e.checkVisibility());
         if (!empty) { check(`at ${W}: the empty editor's list shown`, false, true); return; }
         check(`at ${W}: the empty editor's list as the window leaves it: no word cut by the pane's edge`, cutWords(empty), []);
@@ -106,7 +108,7 @@
       // w124a: a side slot folded in a window too narrow for both (the left kept), its pane changed by
       // panes.show or by its strip button: the asked pane shows, the slot unfolded (the left folding),
       // where it stayed folded, #rpanel display: none while the slot said it showed the pane
-      if (window.NARROW) await part(async () => {
+      const w124a = W => part(async () => {
         const rp = $1('#rpanel'), app = $1('#app');
         const state = () => ({ active: CB.panes.active('right'), visible: CB.panes.visible('right'), drawn: rp.checkVisibility(), foldRight: app.classList.contains('fold-right'), foldLeft: app.classList.contains('fold-left'),
           body: (() => { const b = rp.querySelector(`:scope > [data-rp-pane="${CB.panes.active('right')}"]`); return !!b && b.checkVisibility(); })() });
@@ -145,7 +147,7 @@
       // Alt+0) takes the room, where it stayed folded; Find closing over it is no ask and leaves it
       // folded. (b) each workspace's fold comes back as it was left: ACME-12 left with the sidebar kept
       // (the right folded) came back with the right kept, the sidebar folded
-      if (window.NARROW) await part(async () => {
+      const w125a = W => part(async () => {
         const app = $1('#app'), side = $1('#sidebar'), rp = $1('#rpanel');
         const tools = () => [...document.querySelectorAll('#rstrip [data-rtool]')].filter(b => !b.classList.contains('hidden') && !b.disabled).map(b => b.dataset.rtool);
         const a = tools()[0];
@@ -194,6 +196,65 @@
         check(`at ${W}: back on ACME-14: its fold as it was left, ${b14} drawn and the sidebar folded`, fold(), left14);
         await go(OV.P.a12, 'acme-12');
         check(`at ${W}: on ACME-12 once more: Changes drawn and ${a} folded`, fold(), left12);
+      });
+      // w134f: under 552px the sidebar is a drawer over the editor and the right slot, never folded: the
+      // folds above live where the sidebar has room beside the editor but the two side slots' minimums
+      // have none side by side, run in a 570px frame of the page's own (NARROWGUARD.inFrame).
+      // In the 412 and 380 frames the same asks open and shut the drawer, nothing folded.
+      if (NARROWGUARD.AS) {
+        await w124a(NARROWGUARD.AS);
+        await w125a(NARROWGUARD.AS);
+      } else if (!window.NARROW) OUT.cases.push(...await NARROWGUARD.inFrame(570));
+      else await part(async () => {
+        const app = $1('#app'), side = $1('#sidebar'), rp = $1('#rpanel');
+        const tools = () => [...document.querySelectorAll('#rstrip [data-rtool]')].filter(b => !b.classList.contains('hidden') && !b.disabled).map(b => b.dataset.rtool);
+        const [a, b] = tools();
+        const esc = () => (document.activeElement || document.body).dispatchEvent(new KeyboardEvent('keydown', { key: 'Escape', bubbles: true, cancelable: true }));
+        const key = (code, mods = {}) => document.body.dispatchEvent(new KeyboardEvent('keydown', { code, key: code.replace(/^Digit/, ''), bubbles: true, cancelable: true, ...mods }));
+        const state = () => ({ view: CB.views.current(), drawer: app.classList.contains('drawer-open'), leftDrawn: side.checkVisibility(), right: CB.panes.active('right'), rightDrawn: rp.checkVisibility(),
+          folded: ['left', 'right'].filter(s => app.classList.contains('fold-' + s)), focusIn: side.contains(document.activeElement) });
+        const shut = async () => { if (app.classList.contains('drawer-open')) { esc(); await settle(); } };
+        // the right slot's pane changed with the drawer open over it: the asked pane shows, the drawer shut
+        CB.panes.show(a, 'api'); await settle();
+        CB.panes.show('project', 'api'); await settle();
+        check(`at ${W}: the right slot on ${a}, the drawer open over it on Project (the precondition)`, state(), { view: 'project', drawer: true, leftDrawn: true, right: a, rightDrawn: true, folded: [], focusIn: true });
+        CB.panes.show(b, 'api'); await settle();
+        check(`at ${W}: the drawer open, panes.show('${b}'): ${b} shows, the drawer shut`, state(), { view: 'project', drawer: false, leftDrawn: false, right: b, rightDrawn: true, folded: [], focusIn: false });
+        CB.panes.show(a, 'api'); await settle();
+        CB.panes.show('project', 'api'); await settle();
+        $1(`#rstrip [data-rtool="${b}"]`).click(); await settle();
+        check(`at ${W}: the drawer open, ${b}'s strip button pressed: ${b} shows, the drawer shut`, state(), { view: 'project', drawer: false, leftDrawn: false, right: b, rightDrawn: true, folded: [], focusIn: false });
+        // the left slot's view changed with the drawer shut: the drawer opens on it, the right pane under it
+        CB.panes.show(a, 'api'); await settle();
+        check(`at ${W}: the drawer shut on Project, ${a} shown (the precondition)`, state(), { view: 'project', drawer: false, leftDrawn: false, right: a, rightDrawn: true, folded: [], focusIn: false });
+        CB.panes.show('changes', 'api'); await settle();
+        check(`at ${W}: the drawer shut, panes.show('changes'): the drawer opens on Changes over ${a}`, state(), { view: 'changes', drawer: true, leftDrawn: true, right: a, rightDrawn: true, folded: [], focusIn: true });
+        CB.panes.show('project', 'api'); await settle();
+        await shut();
+        $1('#toolstrip .vs-btn[data-view="changes"]').click(); await settle();
+        check(`at ${W}: the drawer shut, the Changes strip button pressed: the drawer opens on Changes`, state(), { view: 'changes', drawer: true, leftDrawn: true, right: a, rightDrawn: true, folded: [], focusIn: true });
+        await shut();
+        // asking again for the view the shut drawer holds (the palette's Show Changes, Alt+0) opens it
+        CB.views.show('changes', { focus: true }); await settle();
+        check(`at ${W}: the drawer shut on Changes, CB.views.show('changes') again (the palette's Show Changes): the drawer opens on it`, state(), { view: 'changes', drawer: true, leftDrawn: true, right: a, rightDrawn: true, folded: [], focusIn: true });
+        await shut();
+        key('Digit0', { altKey: true }); await settle();
+        check(`at ${W}: the drawer shut on Changes, Alt+0: the drawer opens on it`, state(), { view: 'changes', drawer: true, leftDrawn: true, right: a, rightDrawn: true, folded: [], focusIn: true });
+        // Find over Changes in the drawer, closed: Changes under it, the drawer still open
+        CB.panes.show('find', 'api'); await settle();
+        check(`at ${W}: Find over Changes in the drawer (the precondition)`, [CB.panes.active('left'), app.classList.contains('drawer-open')], ['find', true]);
+        $1('#bClose').click(); await settle();
+        check(`at ${W}: Find closed in the drawer: Changes under it, the drawer open, ${a} under it`, state(), { view: 'changes', drawer: true, leftDrawn: true, right: a, rightDrawn: true, folded: [], focusIn: true });
+        await shut();
+        // each workspace comes back with its right pane drawn and the drawer shut: nothing folded, nothing kept
+        const go = async (path, pid) => { CB.ws.open(path); await until(() => S.pid === pid, 10000, `${pid} shows`); await settle(); };
+        CB.panes.show('changes', 'api'); await settle();
+        await go(OV.P.a14, 'acme-14');
+        check(`at ${W}: ACME-14 from ACME-12 with the drawer open: its pane drawn, the drawer shut`, [state().drawer, state().leftDrawn, state().rightDrawn, state().right, state().folded], [false, false, true, 'ticket', []]);
+        await go(OV.P.a12, 'acme-12');
+        // (the drawer's Changes is the drawer's alone: ACME-12 kept its left slot as the wide window has it, w134g)
+        check(`at ${W}: back on ACME-12: ${a} drawn, the drawer shut, the slot on Project as the wide window has it, not the drawer's Changes`, state(), { view: 'project', drawer: false, leftDrawn: false, right: a, rightDrawn: true, folded: [], focusIn: false });
+        check(`at ${W}: nothing past the window`, ['#sidebar', '#rpanel', '#center', '#rstrip', '#toolstrip'].filter(s => $1(s).checkVisibility() && $1(s).getBoundingClientRect().right > innerWidth + 0.5), []);
       });
       check('no uncaught errors', window.ERRORS || [], []);
     } catch (e) { OUT.error = String(e && e.stack || e); }

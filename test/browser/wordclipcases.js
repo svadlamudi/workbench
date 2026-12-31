@@ -454,6 +454,64 @@
       box.remove();
     }
 
+    // ---- w135a: a snug row (wclip-snug, a branch's tag: "[me/…]") is held to its cut, what follows it
+    // right after its "…": alone in a wrapper whose brackets follow it, padded, its box border-box or
+    // content-box, in a flex row whose last item takes the rest. At each width it shows its words
+    // whole, cut where a token ends or not at all (gone at 60); drawn, its box as wide as what it shows; widened
+    // back, at each width what it showed narrowed; each resize fitting it once, none of it a
+    // ResizeObserver loop error. A sibling before it growing and shrinking (no DOM change, so no refit
+    // but the observer's) moves it alone: fitted each time, shrunk back it shows what it showed, no
+    // loop error
+    {
+      const ID = 'me/ACME-12-retry-the-export-uploads', loops = [];
+      const onErr = e => { if (/ResizeObserver loop/.test(e.message || '')) loops.push(e.message); };
+      window.addEventListener('error', onErr);
+      const box = document.createElement('div');
+      const row = sizing => `<label style="display: flex; font: 12px monospace; margin: 2px 0"><b style="flex: none">name</b><span class="snugtag"><span class="wclip wclip-id wclip-gone wclip-snug" style="box-sizing: ${sizing}; min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; padding: 0 5px; border: 1px solid #ccc">${ID}</span></span><span style="flex: 1 1 0; min-width: 0">x</span></label>`;
+      box.innerHTML = '<style>.snugtag { display: inline-flex; min-width: 0; overflow: hidden; flex: 0 100000 auto; margin-left: 4px } .snugtag::before { content: "["; flex: none } .snugtag::after { content: "]"; flex: none }</style>'
+        + row('border-box') + row('content-box');
+      document.body.append(box);
+      wordclip.watch(box);
+      const els = [...box.querySelectorAll('.wclip-snug')], WIDTHS = [600, 420, 300, 240, 200, 160, 120, 60, 120, 160, 200, 240, 300, 420, 600];
+      const drawn = el => (el.dataset.wclip === 'gone' ? '' : WORDCUT.shown(el) || el.textContent);
+      const textW = (el, text) => { const sp = document.createElement('span'); sp.style.cssText = `position:absolute;visibility:hidden;white-space:pre;font:${getComputedStyle(el).font}`; sp.textContent = text; document.body.append(sp); const w = sp.getBoundingClientRect().width; sp.remove(); return w; };
+      const token = t => t === ID || t === '' || (t.endsWith('…') && ID.startsWith(t.slice(0, -1)) && /[./\-+_:@]$/.test(t.slice(0, -1)));
+      const seen = [], wrong = [], fits = [];
+      for (const w of WIDTHS) {
+        wordclip.cost.log = [];
+        box.style.width = `${w}px`;
+        await sleep(40);
+        const t0 = performance.now();
+        while (!wordclip.settled(box) && performance.now() - t0 < 3000) await sleep(10);
+        await sleep(40);
+        fits.push(wordclip.cost.log.reduce((n, l) => n + l.fitted, 0));
+        wordclip.cost.log = null;
+        const shown = els.map(drawn);
+        seen.push(shown);
+        els.forEach((el, i) => {
+          if (!token(shown[i])) wrong.push(`${w} ${i}: "${shown[i]}"`);
+          if (shown[i] && inner(el).width - textW(el, shown[i]) > 1) wrong.push(`${w} ${i}: a ${(inner(el).width - textW(el, shown[i])).toFixed(1)}px gap after "${shown[i]}"`);
+        });
+      }
+      window.removeEventListener('error', onErr);
+      const flat = seen.flat();
+      check('w135a: a snug row at each width whole, cut where a token ends or gone, its box as wide as what it shows (border-box and content-box, padded)', wrong.slice(0, 6), []);
+      check('w135a: widened back it shows at each width what it showed narrowed: whole at 600, cut at a token on the way, gone at 60',
+        [seen.slice(7).reverse(), flat[0] === ID && flat[flat.length - 1] === ID, flat.some(t => t && t !== ID), seen[7]], [seen.slice(0, 8), true, true, ['', '']]);
+      check('w135a: each resize fits each snug row once, none of it a ResizeObserver loop error', [fits.filter(n => n > els.length), [...loops]], [[], []]);
+      loops.length = 0;
+      window.addEventListener('error', onErr);
+      box.style.width = '300px';
+      const quiet = async () => { await sleep(40); const t0 = performance.now(); while (!wordclip.settled(box) && performance.now() - t0 < 3000) await sleep(10); await sleep(40); };
+      await quiet();
+      const name = box.querySelector('label > b'), start = drawn(els[0]), moved = [];
+      for (const pad of [60, 140, 60, 0]) { name.style.paddingLeft = `${pad}px`; await quiet(); moved.push(drawn(els[0])); }
+      window.removeEventListener('error', onErr);
+      check('w135a: a sibling growing and shrinking refits a snug row each time, shrunk back it shows what it showed, no loop error',
+        [moved[1] !== moved[0] && moved[0] !== start, moved[2] === moved[0], moved[3] === start, [...loops]], [true, true, true, []]);
+      box.remove();
+    }
+
     // ---- W117b: the cost of 300 observed rows (200 one-line, 100 two-line, every one cut), a frame being 16.7ms
     const bench = document.getElementById('bench');
     const benchHTML = tag => Array.from({ length: 300 }, (_, i) => (i % 3 === 2

@@ -153,7 +153,14 @@ if (typeof document !== 'undefined') (() => {
     if (!pt || !BIG(el.getBoundingClientRect())) return el;
     return { get isConnected() { return el.isConnected; }, getBoundingClientRect: () => new DOMRect(pt.x - 8, pt.y - 10, 16, 20) };
   }
-  function put(el) { const a = anchorOf(el); pop().show(a, U.tipHTML(cur.tip), { side: U.side(a.getBoundingClientRect(), innerHeight) }); }
+  // put shows el's tip, unless an open hover card already shows its words: one thing, not two (W134e:
+  // a Board card's clipped title under its card at 412); the tip a moment ago, another element's or
+  // el's before the page wrote a new one, goes, and the title stays away, so the browser shows none
+  function put(el) {
+    if (CB.hoverCards && CB.hoverCards.says && CB.hoverCards.says(cur.tip)) { pop().hide(); cur.shown = false; return; }
+    const a = anchorOf(el);
+    pop().show(a, U.tipHTML(cur.tip), { side: U.side(a.getBoundingClientRect(), innerHeight) });
+  }
   function show(el) {
     timer = 0;
     const p = pop();

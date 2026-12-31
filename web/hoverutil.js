@@ -14,16 +14,26 @@ const hoverutil = (() => {
   const clamp = (v, lo, hi) => Math.max(lo, Math.min(hi, v));
 
   // place is the card's top-left corner: beside the anchor on side ('right', 'left', 'bottom' or
-  // 'top'), level with it, on the other side when it does not fit there, and inside the viewport.
+  // 'top'), level with it, on the other side when it does not fit there, and inside the viewport. A
+  // card clamped in from its side stays there while it keeps clear of its anchor; one that would
+  // cover it goes below or above it (left or right of a card asked below or above), as in a narrow
+  // window (W134c). side is where it went; null when every way covers the anchor, the corner then the
+  // asked side's, clamped over it (a card the keyboard asked for shows there all the same).
+  const OTHER = { right: 'left', left: 'right', bottom: 'top', top: 'bottom' };
+  const CROSS = { right: ['bottom', 'top'], left: ['bottom', 'top'], bottom: ['right', 'left'], top: ['right', 'left'] };
   function place(anchor, size, view, side = 'right', gap = GAP) {
     const a = rect(anchor), w = +size.w || 0, h = +size.h || 0;
     const fits = { right: a.right + gap + w <= view.w - EDGE, left: a.left - gap - w >= EDGE, bottom: a.bottom + gap + h <= view.h - EDGE, top: a.top - gap - h >= EDGE };
-    const other = { right: 'left', left: 'right', bottom: 'top', top: 'bottom' };
-    const at = fits[side] || !fits[other[side]] ? side : other[side];
-    const x = at === 'right' ? a.right + gap : at === 'left' ? a.left - gap - w : a.left;
-    const y = at === 'bottom' ? a.bottom + gap : at === 'top' ? a.top - gap - h : a.top;
-    return { x: clamp(x, EDGE, Math.max(EDGE, view.w - w - EDGE)), y: clamp(y, EDGE, Math.max(EDGE, view.h - h - EDGE)), side: at };
+    const corner = on => {
+      const x = on === 'right' ? a.right + gap : on === 'left' ? a.left - gap - w : a.left;
+      const y = on === 'bottom' ? a.bottom + gap : on === 'top' ? a.top - gap - h : a.top;
+      return { x: clamp(x, EDGE, Math.max(EDGE, view.w - w - EDGE)), y: clamp(y, EDGE, Math.max(EDGE, view.h - h - EDGE)) };
+    };
+    const clear = on => { const c = corner(on); return c.x >= a.right || c.x + w <= a.left || c.y >= a.bottom || c.y + h <= a.top; };
+    const at = [side, OTHER[side]].find(s => fits[s]) || [side, OTHER[side], ...CROSS[side]].find(clear) || null;
+    return { ...corner(at || side), side: at };
   }
+
 
   const cross = (o, a, b) => (a.x - o.x) * (b.y - o.y) - (a.y - o.y) * (b.x - o.x);
   const corners = r => [{ x: r.left, y: r.top }, { x: r.right, y: r.top }, { x: r.right, y: r.bottom }, { x: r.left, y: r.bottom }];

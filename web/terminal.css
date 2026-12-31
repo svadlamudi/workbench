@@ -34,9 +34,12 @@
 .term-view .xterm .xterm-viewport { background-color: var(--term-bg); } /* xterm.css paints the padding black */
 .term-msg { position: absolute; top: 8px; right: 14px; z-index: 6; padding: 3px 10px; border-radius: 4px; background: var(--tooltip-bg); border: 1px solid var(--tooltip-border); color: var(--text); font-size: var(--fs-sm, 12px); pointer-events: none; animation: term-msg-in var(--motion-fast) var(--motion-ease) .4s both; }
 @keyframes term-msg-in { from { opacity: 0; } } /* quick connects never show it */
-.term-empty { position: absolute; inset: 0; display: flex; flex-direction: column; align-items: center; justify-content: center; gap: 12px; padding: 12px; color: var(--text-dim); text-align: center; }
+/* In a pane narrower than its buttons (a 380 window's is 68px) they wrap onto rows of their own,
+   each label on one line; one wider than the pane starts at its left and the pane scrolls to the rest. */
+.term-empty { position: absolute; inset: 0; display: flex; flex-direction: column; align-items: safe center; justify-content: safe center; gap: 12px; padding: 12px clamp(4px, 4%, 12px); overflow: auto; color: var(--text-dim); text-align: center; }
 .term-empty b { color: var(--text); font-weight: 500; }
 .term-empty-btns { display: flex; align-items: center; justify-content: center; flex-wrap: wrap; gap: 8px; }
+.term-empty-btns .tbtn { white-space: nowrap; }
 
 /* Ending several sessions (askEnd) */
 .term-end .form .tc-check { display: flex; align-items: flex-start; gap: 8px; color: var(--text); font-size: var(--fs-base, 13px); cursor: pointer; }

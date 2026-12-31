@@ -439,6 +439,13 @@ test('the Tree folds before the side slots lose more than a fifth of the width a
   assert.strictEqual(u.squeezed({ room: 500 }), false, 'no slot open: nothing to give');
 });
 
+test('w134f: the sidebar becomes a drawer where it would leave the editor under 240px', () => {
+  // room: the window less the rail (76) and both strips (38 each)
+  const room = w => w - 76 - 38 - 38;
+  assert.deepStrictEqual([1440, 552, 551, 412, 380, 360].map(w => u.leftDrawer(room(w))), [false, false, true, true, true, true]);
+  assert.strictEqual(u.NARROW_CENTER, 240);
+});
+
 test('the right slot opens wide enough to read a ticket, narrower on a small window', () => {
   assert.strictEqual(u.rightDefault(1440), 547);
   assert.strictEqual(u.rightDefault(1920), 600);

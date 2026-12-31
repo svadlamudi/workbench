@@ -1,10 +1,13 @@
 'use strict';
 // panenarrowcases.js: the side slots in a narrow window (o-home's W116 walk: at 412 a right pane
-// shown beside the Project sidebar was 0 wide, its strip button lit), run in panenarrow.html. In the
-// 412 and 380 frames the right pane opened takes the room and the sidebar folds: on a boot that finds
-// both shown, when CB.panes.show asks for a pane folded by the sidebar's strip button, and when a
-// workspace that left both shown comes back. The sidebar's view, asked for by CB.panes.show while
-// folded, takes the room back in turn. At the page's width both show side by side. It writes {cases: [{label, ok,
+// shown beside the Project sidebar was 0 wide, its strip button lit), run in panenarrow.html. In a
+// window with room for the sidebar beside the editor but not for both side slots (a 570px frame of
+// the page's own: NARROWGUARD.inFrame) the right pane opened takes the room and the sidebar folds:
+// on a boot that finds both shown, when CB.panes.show asks for a pane folded by the
+// sidebar's strip button, and when a workspace that left both shown comes back. The sidebar's view,
+// asked for by CB.panes.show while folded, takes the room back in turn. In the 412 and 380 frames the
+// sidebar is a drawer over the pane (w134f): the pane keeps the room. At the page's width both show
+// side by side. It writes {cases: [{label, ok,
 // got, want}], error} into #out.
 (() => {
   const OUT = { cases: [] };
@@ -27,24 +30,22 @@
       await until(() => CB.panes.active('right') === 'ticket', 5000, 'the Ticket pane restored');
       await settle();
       const W = window.NARROW;
-      if (!W) {
+      // fold: where the window has room for the sidebar beside the editor but not for both side slots'
+      // minimums (a 570px window), a right pane opened takes the room and the sidebar folds, and back
+      const fold = async F => {
         await part(async () => {
-          check('at the page\'s width the sidebar and the Ticket pane, both restored, show side by side', [seen(), inWindow()], [{ folded: [], sidebar: true, pane: true, lit: true }, true]);
-        });
-      } else {
-        await part(async () => {
-          check(`at ${W}: a boot that finds the sidebar and the Ticket pane shown gives the pane the room, the sidebar folded`, [seen(), inWindow()], [{ folded: ['left'], sidebar: false, pane: true, lit: true }, true]);
+          check(`at ${F}: a boot that finds the sidebar and the Ticket pane shown gives the pane the room, the sidebar folded`, [seen(), inWindow()], [{ folded: ['left'], sidebar: false, pane: true, lit: true }, true]);
         });
         await part(async () => {
           $1('#toolstrip .vs-btn[data-view="project"]').click();
           await settle();
-          check(`at ${W}: the sidebar's strip button brings it back, folding the pane`, seen(), { folded: ['right'], sidebar: true, pane: false, lit: true });
+          check(`at ${F}: the sidebar's strip button brings it back, folding the pane`, seen(), { folded: ['right'], sidebar: true, pane: false, lit: true });
           CB.panes.show('ticket', 'api');
           await settle();
-          check(`at ${W}: CB.panes.show on the pane folded there gives it the room again, the sidebar folded`, [seen(), inWindow()], [{ folded: ['left'], sidebar: false, pane: true, lit: true }, true]);
+          check(`at ${F}: CB.panes.show on the pane folded there gives it the room again, the sidebar folded`, [seen(), inWindow()], [{ folded: ['left'], sidebar: false, pane: true, lit: true }, true]);
           CB.panes.show('project', 'api');
           await settle();
-          check(`at ${W}: CB.panes.show on the sidebar's view while it is folded gives it the room in turn`, seen(), { folded: ['right'], sidebar: true, pane: false, lit: true });
+          check(`at ${F}: CB.panes.show on the sidebar's view while it is folded gives it the room in turn`, seen(), { folded: ['right'], sidebar: true, pane: false, lit: true });
         });
         await part(async () => {
           // the sidebar kept (as above), then away to ACME-14 and back: ACME-12 comes back as it left
@@ -56,7 +57,43 @@
           await CB.ws.open(OV.P.a12);
           await until(() => S.pid === 'acme-12' && CB.panes.active('right') === 'ticket', 5000, 'back on ACME-12');
           await settle();
-          check(`at ${W}: back on a workspace left with the sidebar drawn and its pane folded: folded as it was left`, [seen(), inWindow()], [{ folded: ['right'], sidebar: true, pane: false, lit: true }, true]);
+          check(`at ${F}: back on a workspace left with the sidebar drawn and its pane folded: folded as it was left`, [seen(), inWindow()], [{ folded: ['right'], sidebar: true, pane: false, lit: true }, true]);
+          check(`at ${F}: nothing cut off in the pane or the strips`, NARROWGUARD.cut($1('#app')), []);
+        });
+      };
+      if (NARROWGUARD.AS) await fold(NARROWGUARD.AS);
+      else if (!W) {
+        await part(async () => {
+          check('at the page\'s width the sidebar and the Ticket pane, both restored, show side by side', [seen(), inWindow()], [{ folded: [], sidebar: true, pane: true, lit: true }, true]);
+        });
+        OUT.cases.push(...await NARROWGUARD.inFrame(570));
+      } else {
+        // w134f: too narrow for the sidebar beside the editor, it is a drawer over the editor and the
+        // right pane, shut until asked for: the pane keeps the room under it
+        const drawer = () => ({ ...seen(), open: $1('#app').classList.contains('drawer-open') });
+        await part(async () => {
+          check(`at ${W}: a boot that finds the sidebar and the Ticket pane shown gives the pane the room, the sidebar's drawer shut`, [drawer(), inWindow()], [{ folded: [], sidebar: false, pane: true, lit: true, open: false }, true]);
+        });
+        await part(async () => {
+          $1('#toolstrip .vs-btn[data-view="project"]').click();
+          await settle();
+          check(`at ${W}: the sidebar's strip button opens its drawer over the pane, the pane kept under it`, [drawer(), inWindow()], [{ folded: [], sidebar: true, pane: true, lit: true, open: true }, true]);
+          CB.panes.show('ticket', 'api');
+          await settle();
+          check(`at ${W}: CB.panes.show on the pane shuts the drawer over it`, [drawer(), inWindow()], [{ folded: [], sidebar: false, pane: true, lit: true, open: false }, true]);
+          CB.panes.show('project', 'api');
+          await settle();
+          check(`at ${W}: CB.panes.show on the sidebar's view opens the drawer in turn`, drawer(), { folded: [], sidebar: true, pane: true, lit: true, open: true });
+        });
+        await part(async () => {
+          // away to ACME-14 and back: the drawer is a moment's, shut as a workspace comes back
+          await CB.ws.open(OV.P.a14);
+          await until(() => S.pid === 'acme-14', 5000, 'ACME-14 open');
+          await settle();
+          await CB.ws.open(OV.P.a12);
+          await until(() => S.pid === 'acme-12' && CB.panes.active('right') === 'ticket', 5000, 'back on ACME-12');
+          await settle();
+          check(`at ${W}: back on a workspace left with the drawer open: the pane drawn, the drawer shut`, [drawer(), inWindow()], [{ folded: [], sidebar: false, pane: true, lit: true, open: false }, true]);
           check(`at ${W}: nothing cut off in the pane or the strips`, NARROWGUARD.cut($1('#app')), []);
         });
       }

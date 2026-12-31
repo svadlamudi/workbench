@@ -12,7 +12,7 @@
 // overdue…", not "Remind / customers…"). A first word wider than its box (no end to cut at) is left
 // to CSS.
 // An identifier (class wclip-id with wclip: a host, a URL, a hash, a command, W118a) is cut where a
-// token ends too: after any of . / - + _ : @, a . or : given up for the "…" ("e7-web.example…"); a bare token with none is left to
+// token ends too, on its one line or a clamp's last line (w134a2): after any of . / - + _ : @, a . or : given up for the "…" ("e7-web.example…"); a bare token with none is left to
 // CSS. A path (class wclip-path with wclip, W118a) keeps its end, the part that names the thing, and
 // gives up its middle: "~/…/state/workbench-redesign", then "…/workbench-redesign"; its words are the
 // ones shown then, the whole path in its title. It is read with its whole path in it, and fitted
@@ -31,6 +31,12 @@
 // gone row's words must be in its row's tooltip; and it is never on a focusable element (a clipped
 // focus is unseen). It keeps its place in the row, not taken out of the flow as .sr-only is, so that
 // its width still follows the room and a fit gives it back once the room is there.
+// A one-line row with something right after it (class wclip-snug with wclip, w135a: a branch's "]")
+// is held to its cut, its box as wide as its words and "…" (data-wclip="cut", its width in
+// --wclip-w), not given a float on its right: what follows it follows its "…", with no gap between
+// ("[me/…]", not "[me/…   ]"). Held, its own width no longer follows the room, so its room is read
+// as a path row's is, from its parent and its siblings, or, alone in a wrapper (a tag's brackets),
+// from its wrapper's; it lets go of its cut each time it is fitted again.
 // Every fit is of many rows at once, in phases (read them all, narrow them all), so a resize or a
 // switch lays the page out a few times, not once a row; a row is fitted again only when its words,
 // its width or its font changed, and a one-line row's letters are read once for its words.
@@ -60,14 +66,20 @@
   // fraction (exactOf), as a room grown by part of a pixel within the same whole one may hold the whole
   // path again (w122e)
   // and as its siblings leave it: one shrinking gives it room back, its parent's width the same (w123b)
+  // A snug row (wclip-snug) is held to its cut too, so its room is read as a path row's: the room of
+  // its box, or of the wrapper it is alone in (a tag's brackets, w135a)
   const isPath = el => el.classList.contains('wclip-path');
-  const besideOf = el => [...el.parentElement.children].filter(c => c !== el);
+  const isSnug = el => el.classList.contains('wclip-snug') && !isPath(el);
+  const sized = el => (isPath(el) || isSnug(el)) && !!holderOf(el).parentElement;
+  const holderOf = el => (isSnug(el) && el.parentElement && el.parentElement.childElementCount === 1 && el.parentElement.parentElement ? el.parentElement : el);
+  const besideOf = el => { const h = holderOf(el); return [...h.parentElement.children].filter(c => c !== h); };
+  const roomBoxOf = el => holderOf(el).parentElement;
   // (its parent's content box, its siblings' margin boxes: a padding or a margin moves it too)
   const roomOf = el => {
-    if (!isPath(el) || !el.parentElement) return 0;
+    if (!sized(el)) return 0;
     const inner = x => { const f = frameOf(x, getComputedStyle(x)); return f.width - f.bl - f.br - f.padL - f.padR; };
     const outer = x => { const cs = getComputedStyle(x); return frameOf(x, cs).width + (parseFloat(cs.marginLeft) || 0) + (parseFloat(cs.marginRight) || 0); };
-    return [inner(el.parentElement), ...besideOf(el).map(outer)].map(w => Math.round(w * 1000) / 1000).join('|');
+    return [inner(roomBoxOf(el)), ...besideOf(el).map(outer)].map(w => Math.round(w * 1000) / 1000).join('|');
   };
   // SLACK keeps the box a hair wider than the word and its ellipsis, short of the narrowest space,
   // so rounding never pushes the ellipsis back into the word
@@ -126,7 +138,8 @@
   const FLOAT_CSS = '.wclip[data-wclip="cut"]::before, .wclip[data-wclip="clamp"]::before { content: ""; float: right; width: var(--wclip-room); }'
     + ' .wclip[data-wclip="cut"]::before { height: 1px; }'
     + ' .wclip[data-wclip="clamp"]::before { height: var(--wclip-h); shape-outside: inset(var(--wclip-top) 0 0 0); }'
-    + ' .wclip[data-wclip="gone"] { clip-path: inset(50%); user-select: none; }';
+    + ' .wclip[data-wclip="gone"] { clip-path: inset(50%); user-select: none; }'
+    + ' .wclip-snug[data-wclip="cut"] { max-width: var(--wclip-w); }';
   function sheet() {
     if (document.getElementById('wclipSheet')) return;
     const st = Object.assign(document.createElement('style'), { id: 'wclipSheet', textContent: FLOAT_CSS });
@@ -212,7 +225,7 @@
     if (!words.length || x(words.length) <= width + 0.01) return null;
     if (el.classList.contains('wclip-whole')) return { gone: true, width };
     const dots = dotsWidth(cs), k = last(0, m.ends.length - 1, k => x(m.ends[k]) + dots + SLACK <= width);
-    return k >= 0 ? { room: width - (x(m.ends[k]) + dots + SLACK), width, end: m.ends[k] } : { gone: true, width };
+    return k >= 0 ? { room: width - (x(m.ends[k]) + dots + SLACK), width, edge: fr.width - width, end: m.ends[k] } : { gone: true, width };
   }
 
   // shown is what a one-line row shows as fit cuts it: its words whole, those to its cut and "…", or
@@ -241,8 +254,10 @@
     const shown = last(1, n, i => { const b = box(i); return (fr.y(b.top) + fr.y(b.bottom)) / 2 < height; });
     if (shown < 1 || shown >= n) return null;
     const lineTop = top(shown), from = last(1, shown, i => top(i) < lineTop - 1) + 1;
-    const breaks = [];
-    for (let i = from; i <= shown; i++) if (breakAt(text, i) > 0) breaks.push(i);
+    // an identifier's (wclip-id) tokens end there too: one with no space to wrap at wraps anywhere
+    // (overflow-wrap), so its last line given up room ends where that token ends (w134a2)
+    const breaks = [], id = el.classList.contains('wclip-id');
+    for (let i = from; i <= shown; i++) if (breakAt(text, i) > 0 || (id && wordEnd(text, i, true) > 0)) breaks.push(i);
     // its punctuation stays with a word on its line, so the line ends at a word with none when one fits
     // (W119e); one whose words all end in it keeps it, a cut inside a word the worse
     const fit = list => { const k = last(0, list.length - 1, k => right(list[k]) + dots + SLACK <= width); return k >= 0 ? list[k] : 0; };
@@ -323,12 +338,16 @@
       else if (!cut && p.titled) { t.el.removeAttribute('title'); p.titled = false; }
       if (cut) t.el.dataset.wclip = 'path'; else if (t.el.dataset.wclip) delete t.el.dataset.wclip;
     }
+    // a snug row held to its cut lets go of it before it is read: held, it has no room to show more
+    const snug = todo.filter(t => isSnug(t.el) && !t.lines);
+    for (const { el } of snug) if (el.dataset.wclip === 'cut') unfit(el);
     for (const t of todo) if (t.width && !t.lines && !t.path) { const o = oneLine(t.el, t.cs, t.font); if (o && o.room > 0) t.one = o; t.gone = !!(o && o.gone); }
     const clamps = todo.filter(t => t.lines);
     for (const { el } of clamps) if (el.dataset.wclip) unfit(el);
     for (const t of clamps) { const k = clamped(t.el, t.cs); if (k && k.room > 0) t.k = k; }
     const share = f => `${f.room / f.width * 100}%`;
-    for (const { el, one, k, path, gone } of todo) {
+    for (const t of todo) {
+      const { el, one, k, path, gone } = t;
       if (path) continue;
       if (k) { el.style.setProperty('--wclip-room', share(k)); el.style.setProperty('--wclip-top', `${k.top}px`); el.style.setProperty('--wclip-h', `${k.h}px`); el.dataset.wclip = 'clamp'; continue; }
       if (!one) {
@@ -339,9 +358,12 @@
       }
       el.style.removeProperty('--wclip-top');
       el.style.removeProperty('--wclip-h');
-      el.style.setProperty('--wclip-room', share(one));
+      if (isSnug(el)) el.style.setProperty('--wclip-w', `${one.width - one.room + (t.cs.boxSizing === 'border-box' ? one.edge : 0)}px`);
+      else el.style.setProperty('--wclip-room', share(one));
       el.dataset.wclip = 'cut';
     }
+    // its room as the fit leaves it: held to its cut, its siblings take the rest (as a path row's)
+    for (const t of snug) LAST.set(t.el, { ...LAST.get(t.el), width: t.el.offsetWidth, exact: exactOf(t.el, t.cs), room: roomOf(t.el) });
     Object.assign(cost, { rows: els.length, fitted: todo.length, cut: todo.filter(t => t.el.dataset.wclip).length, ms: performance.now() - t0 });
     if (cost.log) cost.log.push({ rows: cost.rows, fitted: cost.fitted, cut: cost.cut, ms: cost.ms });
   }
@@ -352,11 +374,12 @@
 
   function fitAll(root) {
     const seen = SEEN.get(root), now = new Set(root.querySelectorAll('.wclip'));
-    // a path row's parent and its siblings are watched too: its room (roomOf); seen.room maps each to the
-    // path rows whose room it is, so a told one is looked up, not its parent's children walked (w123b2)
+    // a path or snug row's parent (a snug row's wrapper's) and its siblings are watched too: its room
+    // (roomOf); seen.room maps each to the rows whose room it is, so a told one is looked up, not its
+    // parent's children walked (w123b2)
     seen.room.clear();
-    for (const el of [...now].filter(x => isPath(x) && x.parentElement)) {
-      for (const x of [el.parentElement, ...besideOf(el)]) { now.add(x); seen.room.set(x, [...(seen.room.get(x) || []), el]); }
+    for (const el of [...now].filter(sized)) {
+      for (const x of [roomBoxOf(el), ...besideOf(el)]) { now.add(x); seen.room.set(x, [...(seen.room.get(x) || []), el]); }
     }
     for (const el of seen.set) if (!now.has(el)) { seen.ro.unobserve(el); seen.set.delete(el); }
     for (const el of now) if (!seen.set.has(el)) { seen.set.add(el); seen.ro.observe(el, { box: 'border-box' }); }
@@ -375,7 +398,7 @@
     seen.ro = new ResizeObserver(es => {
       // a row told, and the path rows whose room one told is
       const els = [...new Set(es.flatMap(({ target: t }) => [...(t.classList.contains('wclip') ? [t] : []), ...(seen.room.get(t) || [])]))];
-      const told = [...new Set(els.filter(el => isPath(el) && el.parentElement).flatMap(el => [el, el.parentElement, ...besideOf(el)]))].filter(el => seen.set.has(el));
+      const told = [...new Set(els.filter(sized).flatMap(el => [el, roomBoxOf(el), ...besideOf(el)]))].filter(el => seen.set.has(el));
       const was = new Map(told.map(el => [el, sizeOf(el)]));
       fitMany(els);
       const moved = told.filter(el => sizeOf(el) !== was.get(el));

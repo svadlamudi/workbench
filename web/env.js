@@ -151,7 +151,10 @@
     `<button class="ev-val${cls ? ' ' + cls : ''}" data-act="${act}" data-i="${i}"${j == null ? '' : ` data-j="${j}"`} title="${h(title)}"><span class="ev-v">${inner}</span><span class="ev-cp">${ICON.copy}${ICON.check}</span></button>`;
   const row = (label, body, title = label) => `<div class="ev-row"><span class="ev-label" title="${h(title)}">${h(label)}</span>${body}</div>`;
   const openIcon = (url, what) => `<a class="ev-icon" href="${h(url)}" target="_blank" rel="noopener noreferrer" title="Open ${h(what)}">${ICON.open}</a>`;
-  const affixed = r => (r.pre ? `<span class="ev-aff">${h(r.pre)}</span>` : '') + `<span class="ev-mid">${h(r.mid)}</span>` + (r.suf ? `<span class="ev-aff">${h(r.suf)}</span>` : '');
+  const affixed = (r, esc = h) => (r.pre ? `<span class="ev-aff">${esc(r.pre)}</span>` : '') + `<span class="ev-mid">${esc(r.mid)}</span>` + (r.suf ? `<span class="ev-aff">${esc(r.suf)}</span>` : '');
+  // tokens is a value (a URL, host, id or user) that wraps only at a token's end, after a . / - @ _ or :
+  // (a token wider than its box still wraps where it must)
+  const tokens = text => h(text).replace(/([./\-@_:])(?=.)/g, '$1<wbr>');
 
   function cardHTML(c, i, ws = here()) {
     const by = c.source === U.SOURCE_LEDGER ? 'From the ticket tool' : `Set${c.by ? ' by ' + c.by : ''}${c.updated ? ', ' + c.updated : ''}${c.alsoLedger ? ', in place of the ticket tool\'s values' : ''}`;
@@ -163,8 +166,8 @@
       `</div>` +
       (c.expires ? `<div class="ev-exp${c.expired ? ' past' : c.expiresSoon ? ' soon' : ''}">${h(c.expires)}</div>` : '');
 
-    const linkRows = (c.url ? [row('Main', val('copy-url', i, null, h(c.urlText), `Copy ${c.url}`, 'ev-url') + openIcon(c.url, c.url))] : [])
-      .concat(c.links.map((l, j) => row(l.label, val('copy-link', i, j, h(U.shortURL(l.url)), `Copy ${l.url}`, 'ev-url') + openIcon(l.url, l.url))));
+    const linkRows = (c.url ? [row('Main', val('copy-url', i, null, tokens(c.urlText), `Copy ${c.url}`, 'ev-url') + openIcon(c.url, c.url))] : [])
+      .concat(c.links.map((l, j) => row(l.label, val('copy-link', i, j, tokens(U.shortURL(l.url)), `Copy ${l.url}`, 'ev-url') + openIcon(l.url, l.url))));
     const links = linkRows.length ? section('Links', linkRows.join('')) : '';
 
     const parts = U.cardSections(c.fields, c.commands);
@@ -172,7 +175,7 @@
     const rowCmd = (m, r) => `<button class="ev-icon ev-rowcmd" data-act="type-cmd" data-i="${i}" data-j="${m.j}" aria-label="${h(m.label)} ${h(r.label)}" ` +
       `title="${h(m.label)} ${h(r.label)}: types ${h(m.cmd)} into a new terminal of this workspace (not run: press Enter there)">${ICON.term}</button>`;
     const fields = parts.fields.map(sec => section(sec.title,
-      sec.rows.map(r => row(r.label, val('copy-field', i, r.j, affixed(r), `Copy ${r.value}`) + (r.cmds || []).map(m => rowCmd(m, r)).join(''))).join(''),
+      sec.rows.map(r => row(r.label, val('copy-field', i, r.j, affixed(r, tokens), `Copy ${r.value}`) + (r.cmds || []).map(m => rowCmd(m, r)).join(''))).join(''),
       { count: sec.rows.length, extra: sec.rows.some(r => (r.cmds || []).length) ? `<span class="ev-hint">${h([...new Set(sec.rows.flatMap(r => (r.cmds || []).map(m => m.label)))].join(', '))} from each row</span>` : '' })).join('');
 
     const deps = c.deployed.length ? section('Deployed', c.deployed.map(d => row(d.app,
@@ -205,7 +208,7 @@
       body = v.logins.map((l, j) => {
         const on = revealed.has(`${ws}#${c.name}#${j}`), pw = on ? ((cr.data.logins[j] || {}).password || '') : U.MASK;
         return `<div class="ev-row ev-login"><span class="ev-label ev-role" title="${h(l.label)}">${h(l.label)}</span>` +
-          val('copy-user', i, j, h(l.user), 'Copy the user', 'ev-user') +
+          val('copy-user', i, j, tokens(l.user), 'Copy the user', 'ev-user') +
           val('copy-pass', i, j, h(pw), 'Copy the password', 'ev-pw' + (on ? ' on' : '')) +
           `<button class="ev-icon" data-act="reveal" data-i="${i}" data-j="${j}" title="${on ? 'Hide' : 'Show'} the password" aria-pressed="${on}">${on ? ICON.eyeOff : ICON.eye}</button>` +
           (l.url ? `<button class="ev-signin" data-act="sign-in" data-i="${i}" data-j="${j}" title="Copies the password first, then opens ${h(l.url)}">${ICON.open}${LOGIN_OPEN}</button>` : '') +

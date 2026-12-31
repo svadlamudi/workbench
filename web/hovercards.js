@@ -43,11 +43,15 @@
     if (on) a.setAttribute('aria-controls', cardEl().id); else a.removeAttribute('aria-controls');
   }
 
+  // position puts the card beside its anchor; false when the anchor is gone, or when the window has
+  // no room for the card anywhere off its anchor (W134c: it would cover what it was opened from, its
+  // tooltips and buttons), unless the keyboard asked for it (pinned)
   function position() {
     const a = anchor();
     if (!a) return false;
     mark(a, true);
     const at = H.place(rectOf(a), { w: cur.el.offsetWidth, h: cur.el.offsetHeight }, { w: innerWidth, h: innerHeight }, cur.side);
+    if (!at.side && !cur.pinned) return false;
     cur.el.style.left = at.x + 'px';
     cur.el.style.top = at.y + 'px';
     return true;
@@ -154,11 +158,23 @@
   document.addEventListener('scroll', sync, true);
   addEventListener('resize', sync);
 
+  const flat = t => String(t || '').replace(/\s+/g, ' ').trim();
+
   CB.hoverCards = {
     attach, open, sync, closeAll: dismiss,
     // cancel drops a card about to open
     cancel: () => { clearTimeout(timer); want = null; },
     // shown is the key of the card shown, '' when none; cls narrows it to a kind of card
     shown: (cls = '') => (cur && (!cls || cur.el.classList.contains(cls)) ? cur.key : ''),
+    // says: a card is open and its words hold text, as whole words (W134e): a tooltip that would only
+    // repeat it gives way to it (tips.js), one with words of its own still shows
+    says(text) {
+      const words = flat(text);
+      if (!cur || !words) return false;
+      // the card's words, its text nodes apart (its blocks' words do not run together, as in textContent)
+      const all = [], walk = document.createTreeWalker(cur.el, NodeFilter.SHOW_TEXT);
+      while (walk.nextNode()) all.push(walk.currentNode.nodeValue);
+      return new RegExp(`(^|[^\\p{L}\\p{N}])${words.replace(/[.*+?^${}()|[\]\\]/g, '\\$&')}($|[^\\p{L}\\p{N}])`, 'u').test(flat(all.join(' ')));
+    },
   };
 })();

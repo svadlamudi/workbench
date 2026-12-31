@@ -121,7 +121,11 @@
     try {
       const { SPACE } = ROUNDS;
       await until(() => READY && S.pid === 'acme-12' && !!CB.reviews.state(SPACE), 20000);
+      // w134f: in a narrow window the sidebar is a drawer over the editor, opened here at the slot's
+      // minimum (160px, as a user drags it): the narrow pane the foot is fitted to
+      if (window.NARROW) CB.rp.slots.setSizes({ ...CB.rp.slots.sizes(), left: 160 });
       CB.views.show('changes');
+      if (window.NARROW) await until(() => q('#app').classList.contains('drawer-open') && Math.round(q('#sidebar').getBoundingClientRect().width) === 160, 3000, 'the Changes drawer open at 160px');
 
       await to('none');
       await until(() => !!foot() && foot()[0] === APPROVE, 3000);

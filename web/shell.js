@@ -416,8 +416,9 @@
     // one tab stop, the selected tab's: the arrows move along the row (tabKey)
     const html = !home ? '' : shown.map(t => {
       const b = badgeOf(t);
+      const words = t.short ? `<span class="tab-full">${escHTML(t.label)}</span><span class="tab-short" aria-hidden="true">${escHTML(t.short)}</span>` : `<span>${escHTML(t.label)}</span>`;
       return `<button class="tab" role="tab" data-tab="${escHTML(t.id)}" aria-selected="${t.id === marked}" tabindex="${t.id === stop ? 0 : -1}"${b && b.tip ? ` title="${escHTML(b.tip)}"` : ''}>`
-        + `<span>${escHTML(t.label)}</span>${b ? `<span class="tab-badge"${b.you ? ' data-you' : ''}>${+b.n}</span>` : ''}</button>`;
+        + `${words}${b ? `<span class="tab-badge"${b.you ? ' data-you' : ''}>${+b.n}</span>` : ''}</button>`;
     }).join('');
     // a redraw (a badge's count, the order, a tab registered) keeps the keyboard where it was: the
     // same markup is not drawn again, and a tab that had the focus has it back with the tab stop
@@ -437,7 +438,37 @@
       const t = home && tabs.get(cur);
       if (t && t.tools) safe(() => t.tools(tools));
     }
+    fitTabs();
   }
+
+  // fitTabs gives the row of tabs the room it has (W134e: at 380 and 360 wide Stats was cut to "Sta"):
+  // tighter tabs first, then a tab's short label (Envs for Environments, its full name still its
+  // accessible name), and if the row still does not fit, it scrolls, the selected tab kept whole in
+  // view. Cut is any part of a pixel (wbutil.overflows, as CB.pane.tabsFit reads a pane's tabs), read
+  // from the row's start: a row left scrolled reads its end edge in, so a fit that widens its tabs, the
+  // browser clamping the scroll to the overflow, would read it as fitting.
+  function fitTabs() {
+    const host = document.getElementById('homeTabs');
+    if (!host || !host.firstElementChild) return;
+    host.scrollLeft = 0;
+    const over = () => wbutil.overflows(host);
+    host.classList.remove('tabs-tight', 'tabs-short');
+    if (over()) host.classList.add('tabs-tight');
+    if (over()) host.classList.add('tabs-short');
+    const sel = host.querySelector('[aria-selected="true"]');
+    if (!sel) return;
+    const h = host.getBoundingClientRect(), r = sel.getBoundingClientRect();
+    if (r.left < h.left) host.scrollLeft -= h.left - r.left;
+    else if (r.right > h.right) host.scrollLeft += r.right - h.right;
+  }
+  // the row fitted again before it is painted as its room changes (its ResizeObserver, after the
+  // frame's layout: the window, the view's tools beside it; the row takes the bar's room whatever its
+  // tabs, so a fit changes nothing of its box and the observer's delivery ends there) or the page's
+  // fonts load; a redraw (a count, a tab more) fits as it draws (renderTabs)
+  const tabsRO = typeof ResizeObserver !== 'undefined' ? new ResizeObserver(() => fitTabs()) : null;
+  function watchRow() { const row = document.getElementById('homeTabs'); if (row && tabsRO) tabsRO.observe(row); }
+  if (document.getElementById('homeTabs')) watchRow(); else addEventListener('DOMContentLoaded', watchRow);
+  if (document.fonts && document.fonts.addEventListener) document.fonts.addEventListener('loadingdone', () => fitTabs());
 
   // ---------------------------------------------------------------- the way back
   // Leaving a workspace for a top view (Home, Board, Environments, Stats, Settings…)
@@ -676,6 +707,8 @@
     backTarget: () => (currentTab() ? leftWorkspace || seeded() : ''),
     openedFrom: (from, to) => { openedFrom = from && to && from !== to ? { from, to } : null; renderTabs(); },
     backView: () => { const to = backTarget(); return to && to.kind === 'view' ? to.id : ''; },
+    // fit fits the row of tabs to its room now (fitTabs), as its observers do after a frame's layout
+    fit: () => fitTabs(),
     list: () => viewOrder([...tabs.values()].sort(byOrder)).map(t => ({ id: t.id, label: t.label, icon: t.icon || '', legacy: legacyOf(t), hidden: !!t.hidden })),
     forView: v => VIEW_TAB[v] || '',
     refresh: renderTabs,
@@ -729,7 +762,7 @@
   CB.shell.tabs.register({ id: 'home', label: 'Home', order: 10, icon: 'home', legacy: 'today', key: 'T' });
   CB.shell.tabs.register({ id: 'board', label: 'Board', order: 30, icon: 'columns', legacy: 'board', key: 'B' });
   CB.shell.tabs.register({
-    id: 'envs', label: 'Environments', order: 40, icon: 'server', legacy: 'queue', key: 'Q',
+    id: 'envs', label: 'Environments', short: 'Envs', order: 40, icon: 'server', legacy: 'queue', key: 'Q',
     mount(host) {
       const items = CB.inventory ? CB.inventory.all().filter(i => !i.hidden && i.kind !== 'project') : [];
       host.innerHTML = `<div class="tv-placeholder"><h2>Environments</h2>${items.map(i => `<div class="tv-row">${U.dotHTML(i.state)}<b>${escHTML(i.key || i.name)}</b><span class="tv-title">${escHTML(i.title)}</span><button class="btn" data-sbx="${escHTML(i.path)}">Sandbox</button></div>`).join('') || '<p>No workspaces.</p>'}</div>`;

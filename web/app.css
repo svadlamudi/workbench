@@ -230,6 +230,16 @@ kbd { font: var(--fs-sm, 12px) var(--ui-font); color: var(--text-dim); }
 /* ---------- the Home area's first row: Back to the workspace left, the view tabs, the view's tools ---------- */
 #homebar { grid-area: homebar; position: relative; z-index: 12; display: flex; align-items: center; gap: 14px; height: 36px; padding: 0 12px; min-width: 0; background: var(--bg); border-bottom: 1px solid var(--divider); }
 #homeTabs .tab { font-size: var(--fs-base, 13px); padding: 0 9px; }
+/* the row of tabs in the room it has (shell.js fitTabs, W134e): tighter, then short labels, then it
+   scrolls with no bar, the selected tab kept in view. It takes the bar's room whatever its tabs, so
+   its box is its room (fitTabs' ResizeObserver); its 2px inset keeps a focus ring inside it */
+#homeTabs { flex: 1 1 0; overflow-x: auto; overflow-y: hidden; scrollbar-width: none; margin: 0 -2px; padding: 0 2px; }
+#homeTabs::-webkit-scrollbar { display: none; }
+#homeTabs .tab { flex: none; }
+#homeTabs .tab-short { display: none; }
+#homeTabs.tabs-tight .tab { padding: 0 6px; gap: 4px; }
+#homeTabs.tabs-short .tab-full { position: absolute; width: 1px; height: 1px; margin: -1px; overflow: hidden; clip-path: inset(50%); white-space: nowrap; }
+#homeTabs.tabs-short .tab-short { display: inline; }
 #homeTools { display: flex; align-items: center; gap: 6px; min-width: 0; margin-left: auto; }
 #homeTools:empty { display: none; }
 .sb-key { color: var(--text-dimmer); font-size: var(--fs-2xs, 11px); letter-spacing: .02em; }
@@ -422,6 +432,16 @@ kbd { font: var(--fs-sm, 12px) var(--ui-font); color: var(--text-dim); }
    In a window too narrow for both side slots' minimums side by side, the one not kept is folded
    (#app.fold-left, .fold-right): hidden, as it was, until there is room or its strip button asks */
 #app.fold-left #sidebar, #app.fold-left #splitSide, #app.fold-right #rpanel, #app.fold-right #splitRight { display: none !important; }
+/* w134f: in a window too narrow for the sidebar beside a usable editor (app.js fitDrawer) the left
+   strip stacks over the right one (the right strip below it) and the sidebar leaves its column: shown,
+   it is a drawer laid over the editor's and the bottom slot's cells, from the workspace bar's edge,
+   leaving a strip of the editor to press outside it; maximized, it reaches the strips */
+#app.left-drawer > #main > #toolstrip { grid-column: rstrip-start / rstrip-end; grid-row: 4 / 6; align-self: start; z-index: 13; border-right: 0; border-left: 1px solid var(--divider); border-bottom: 1px solid var(--divider); }
+#app.left-drawer > #rstrip { margin-top: var(--lstrip-h, 0px); }
+#app.left-drawer > #main > #splitSide, #app.left-drawer:not(.drawer-open) > #main > #sidebar { display: none !important; }
+#app.left-drawer > #main > #sidebar { grid-column: lstrip-start / rstrip-start; grid-row: 4 / 6; z-index: 12; max-width: calc(100% - 40px); min-width: min(160px, calc(100% - 40px));
+  animation: none; border-right: 1px solid var(--border); box-shadow: 8px 0 24px color-mix(in srgb, var(--shadow) 45%, transparent); }
+#app.left-drawer.pane-max-left > #main > #sidebar { max-width: none; }
 /* the side slots leave the editor no room (a right pane opened in a 412px window): its column and the
    bottom slot in it are 0 wide, and what they hold, drawn past their edges, is not drawn at all */
 #app.no-editor:not(.tabview-on) :is(#center, #bpanel) { visibility: hidden; }

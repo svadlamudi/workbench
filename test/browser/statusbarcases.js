@@ -288,6 +288,14 @@
     // W122c: o-chrome's find: the branch drawn "…/…" past its 12px box, its least cut wider than its room.
     // G-34: beside Pull's 24px at the least, the 160px sidebar has no room for the branch's icon either:
     // it is named by the branch, not drawn (data-bn none; it was "icon" beside a 16px Pull)
+    // w134f: in a narrow window the sidebar is a drawer over the editor: opened at the slot's minimum
+    // (160px, as a user drags it), its Changes head fits beside Pull as the 160px sidebar did
+    CB.rp.slots.setSizes({ ...CB.rp.slots.sizes(), left: 160 });
+    CB.panes.show('changes', 'api');
+    await until(() => q('#app').classList.contains('drawer-open') && Math.round(q('#sidebar').getBoundingClientRect().width) === 160, 5000, 'the Changes drawer open at 160px');
+    // the head fits as its width is told (changes.js's observer): an observer made after it is told
+    // after it, in the same frame
+    await new Promise(resolve => { const ro = new ResizeObserver(() => { ro.disconnect(); setTimeout(resolve); }); ro.observe(q('#viewChanges .cvp-top')); });
     const bi = q('#viewChanges .cvp-bi');
     check('narrow, with no room for the branch\'s first word nor its icon beside Pull the head names the branch by its icon, not drawn, its base whole, nothing past its box, with Pull its count alone',
       [shown(q('#viewChanges .cvp-bn')), q('#viewChanges .cvp-top').dataset.bn, shown(bi), bi.getAttribute('role'), bi.getAttribute('aria-label'), q('#viewChanges .tp-key').title.startsWith('me/ACME-12, '),

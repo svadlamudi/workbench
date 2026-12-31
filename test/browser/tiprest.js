@@ -4,6 +4,8 @@
 // the element's middle, tiputil.DELAY and a little, then what shows. tipRest(el) answers
 //   'popover'      the app's popover shows el's title and el's title attribute is away, so no browser
 //                  tooltip doubles it
+//   'card'         a hover card open meanwhile shows el's title in its words, so no tooltip repeats it
+//                  (tips.js, W134e), and el's title attribute is away, so the browser's shows none either
 //   'native'       nothing took it: only the browser's own tooltip shows it
 //   'both'         a popover of its own shows, but its title stays for the browser too
 //   'wrong <who>'  a titled control around it took its own title: el's shows only in the browser's
@@ -11,7 +13,7 @@
 //   'covered <who>' something else is drawn over its middle
 //   'popdiff "…"'  it was taken but the popover shows something else
 // tipSweep(root) is [name, answer] of every titled element shown under root whose answer is not
-// 'popover', a name a tag and its first classes (a bare tag's parent too). They leave the tip as they
+// 'popover' or 'card', a name a tag and its first classes (a bare tag's parent too). They leave the tip as they
 // found it.
 (() => {
   const norm = s => String(s || '').replace(/\s+/g, ' ').trim();
@@ -56,8 +58,9 @@
     // data-tip), while the tip is still el's: a page that drew el anew, wrote its title attribute back
     // or moved the tip on meanwhile (its own redraw, not the pointer) leaves what the rest showed unread
     const still = el.hasAttribute('title'), now = el.title, held = CB.tips.current() === el && el.isConnected && !still;
+    const card = !pop && !!CB.hoverCards && !!CB.hoverCards.says && CB.hoverCards.says(now);
     leave(hit);
-    if (took === el) return !away ? 'its title stayed' : !held || pop === norm(now) ? 'popover' : `popdiff "${pop.slice(0, 60)}" for "${norm(now).slice(0, 60)}"${still ? ', its title back' : ''}`;
+    if (took === el) return !away ? 'its title stayed' : !held || pop === norm(now) ? 'popover' : card ? 'card' : `popdiff "${pop.slice(0, 60)}" for "${norm(now).slice(0, 60)}"${still ? ', its title back' : ''}`;
     if (took) return `wrong ${nameOf(took)}`;
     // a popover of its own (the strip's and pane heads', shell.js): its title moved away too
     if (pop && !still) return 'popover';
@@ -65,7 +68,7 @@
   };
 
   // tipEach(sel) rests on each titled element shown that matches sel: [some were, [name, answer] of
-  // each one whose answer is not 'popover'] (a case wants [true, []])
+  // each one whose answer is not 'popover' or 'card'] (a case wants [true, []])
   window.tipEach = async sel => {
     const bad = [];
     let n = 0;
@@ -78,7 +81,7 @@
       for (const [a, x, y] of was) if (a) { a.scrollLeft = x; a.scrollTop = y; } else scrollTo(x, y);
       if (got.startsWith('covered')) continue;
       n++;
-      if (got !== 'popover') bad.push([nameOf(e), got]);
+      if (got !== 'popover' && got !== 'card') bad.push([nameOf(e), got]);
     }
     return [n > 0, bad];
   };
@@ -97,7 +100,7 @@
       if (hit && e.contains(hit) && hit.closest('[title]') !== e) continue;
       if (!hit || hit === document.documentElement || hit === document.body) continue;
       const got = await tipRest(e);
-      if (got !== 'popover' && !got.startsWith('covered')) out.push([nameOf(e), got]);
+      if (got !== 'popover' && got !== 'card' && !got.startsWith('covered')) out.push([nameOf(e), got]);
     }
     return out;
   };

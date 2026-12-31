@@ -120,5 +120,6 @@ button.q-sess:focus-visible { outline: 1px solid var(--accent); outline-offset: 
 .q-release-dialog .form .q-place-n { width: 64px; padding: 3px 6px; font: var(--fs-base, 13px) var(--ui-font); }
 
 @container queue (max-width: 560px) { .q-hint, .q-grip, .q-title { display: none; } .q-row { gap: 8px; } }
-/* a parked row's three actions go under it on a narrow view, leaving its words the row's width */
-@container queue (max-width: 680px) { .q-parkedrow { flex-wrap: wrap; } .q-parkedrow .q-acts { flex-basis: 100%; justify-content: flex-end; } }
+/* a row's actions go under it on a narrow view (the holder's Park and Release…, a waiter's moves, Park
+   and Remove, a stale one's Remove, a parked one's three), leaving its words the row's width */
+@container queue (max-width: 680px) { .q-row { flex-wrap: wrap; } .q-row .q-acts { flex-basis: 100%; flex-wrap: wrap; justify-content: flex-end; } }

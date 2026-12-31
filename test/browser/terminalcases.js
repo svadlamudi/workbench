@@ -273,6 +273,51 @@
     CB.term.starting(WS, '');
   }
 
+  // ---- w134d: the empty state's buttons keep their labels on one line inside their borders in a
+  // pane as narrow as the workspace's at a 412, 380 and 360 window (100, 68 and 48px), wrapping onto
+  // rows of their own instead; one too wide for the pane starts at its left and the pane scrolls to
+  // the rest, never painting over what is beside it. A wide pane keeps them on one row.
+  async function narrowEmpty() {
+    const hostEl = document.getElementById('host'), pane = () => $('#bTerm .term-empty:not(.hidden)');
+    const was = { inv: CB.inventory, width: hostEl.style.width, height: hostEl.style.height };
+    const fits = (whole = false) => {
+      const p = pane(), pr = p.getBoundingClientRect(), bad = [];
+      if (p.firstElementChild.getBoundingClientRect().top < pr.top - 0.5) bad.push('its words start above the pane, out of reach');
+      for (const b of p.querySelectorAll('button')) {
+        const br = b.getBoundingClientRect(), cs = getComputedStyle(b), rg = document.createRange();
+        rg.selectNodeContents(b);
+        const rs = [...rg.getClientRects()].filter(q => q.width > 0), t = rg.getBoundingClientRect();
+        const content = b.clientHeight - parseFloat(cs.paddingTop) - parseFloat(cs.paddingBottom);
+        const name = b.textContent.trim();
+        if (new Set(rs.map(q => Math.round(q.top))).size > 1) bad.push(`${name}: its label runs to two lines`);
+        if (t.height > content + 0.5) bad.push(`${name}: its label is ${Math.round(t.height)}px tall in a ${content}px content box`);
+        if (t.left < br.left - 0.5 || t.right > br.right + 0.5 || t.top < br.top - 0.5 || t.bottom > br.bottom + 0.5) bad.push(`${name}: its label is outside its button`);
+        if (br.left < pr.left - 0.5) bad.push(`${name}: starts left of the pane, out of reach`);
+        if (br.top < pr.top - 0.5) bad.push(`${name}: starts above the pane, out of reach`);
+        if (whole && br.width <= p.clientWidth && br.right > pr.left + p.clientLeft + p.clientWidth + 0.5) bad.push(`${name} (${Math.round(br.width)}px): past the pane's right edge though it fits its ${p.clientWidth}px`);
+        if (br.right > pr.right + 0.5 && !(p.scrollWidth > p.clientWidth && /auto|scroll/.test(getComputedStyle(p).overflowX))) bad.push(`${name}: past the pane's right edge with no scroll to it`);
+        if (br.bottom > pr.bottom + 0.5 && !(p.scrollHeight > p.clientHeight && /auto|scroll/.test(getComputedStyle(p).overflowY))) bad.push(`${name}: below the pane with no scroll to it`);
+      }
+      return bad;
+    };
+    const rows = () => new Set([...pane().querySelector('.term-empty-btns').querySelectorAll('button')].map(b => Math.round(b.getBoundingClientRect().top))).size;
+    try {
+      for (const [state, set] of [['stopped', () => { CB.inventory = was.inv; }], ['fresh', () => { CB.inventory = { get: () => null }; }]]) {
+        set();
+        CB.emit('workspace', { path: WS });
+        await waitFor(() => !!pane() && !!pane().querySelector('.term-empty-btns button'));
+        for (const [w, win] of [['100px', 412], ['68px', 380], ['48px', 360]]) {
+          hostEl.style.width = w;
+          check(`w134d: ${state}, a ${w} pane (the ${win} window's): every label on one line inside its button, none out of reach${w === '100px' ? ', each that fits inside the pane' : ''}`, fits(w === '100px'), []);
+        }
+        Object.assign(hostEl.style, { width: '100px', height: '110px' });
+        check(`w134d: ${state}, a 100px pane 110px tall: the words and buttons start below its top, the pane scrolling to the rest`, fits(true), []);
+        hostEl.style.width = was.width; hostEl.style.height = was.height;
+        check(`w134d: ${state}, a wide pane: the buttons on one row, inside the pane`, [rows(), fits()], [1, []]);
+      }
+    } finally { hostEl.style.width = was.width; hostEl.style.height = was.height; CB.inventory = was.inv; CB.emit('workspace', { path: WS }); }
+  }
+
   // ---- Z7-16: New Claude shows its tab at once, starting; its dot never reads idle before it starts
   async function newClaude() {
     let release;
@@ -467,7 +512,7 @@
 
   const write = () => { document.getElementById('out').textContent = JSON.stringify({ ...OUT, passed: `${OUT.cases.filter(c => c.ok).length} of ${OUT.cases.length}` }, null, 1); };
   try {
-    for (const phase of [start, opens, plus, exits, moves, closes, stopped, newClaude, endsSeveral, kills, resumesNone, startFails]) {
+    for (const phase of [start, opens, plus, exits, moves, closes, stopped, narrowEmpty, newClaude, endsSeveral, kills, resumesNone, startFails]) {
       OUT.phase = phase.name;
       await phase();
       write();

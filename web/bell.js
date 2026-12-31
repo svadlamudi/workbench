@@ -252,12 +252,17 @@
 
   // foldHTML is the routine ends of one job name, one line: what they did, a chip a ticket (each to its
   // own place), the place they share if they do, and a ✕ that clears them all as one hold
+  // chipName is a chip's name: words (a PR's title) wrap where they do; a name with no space (a key, a
+  // URL) is an identifier, cut where a token ends (wclip-id), and wraps only there (<wbr> after each
+  // . / - + _ : @), so its clamp's last line ends on a token with room for its "…"
+  const ID_END = /([./\-+_:@])(?=[^./\-+_:@])/g;
+  const chipName = key => (/\s/.test(key) ? `<span class="bl-ck wclip">${esc(key)}</span>` : `<span class="bl-ck wclip wclip-id">${esc(key).replace(ID_END, '$1<wbr>')}</span>`);
   function foldHTML(f, t) {
     const n = f.rows.length, newest = f.rows[0], same = JSON.stringify(newest.go || null);
     const go = newest.go && newest.go.label && f.rows.every(r => JSON.stringify(r.go || null) === same) ? newest.go.label : '';
     const auto = f.rows.every(r => r.auto);
     const chips = f.chips.map(c => { const r = byId(c.id) || newest, title = titleOf(c.key);
-      return `<button type="button" class="bl-chip" data-a="chip" data-cid="${esc(c.id)}" title="${esc(`${c.key}${title ? ' ' + title : ''}` + (r.go && r.go.label ? `\n${r.go.label}` : ''))}">${esc(c.key)} <small>${esc(U.ago(U.at(r), t))}</small></button>`; }).join('');
+      return `<button type="button" class="bl-chip" data-a="chip" data-cid="${esc(c.id)}" title="${esc(`${c.key}${title ? ' ' + title : ''}` + (r.go && r.go.label ? `\n${r.go.label}` : ''))}">${chipName(c.key)} <small>${esc(U.ago(U.at(r), t))}</small></button>`; }).join('');
     const x = `<button type="button" class="bl-act bl-x" data-a="clearfold" aria-label="Clear these ${n}" title="${esc(holds() ? `Clear these ${n}: 5 seconds to undo (Delete)` : NO_UNDO_SOME)}"${holds() ? '' : ' disabled'}>✕</button>`;
     const say = `${f.words}: ${f.chips.map(c => c.key).join(', ')}${auto ? ', done by Workbench itself' : ''}`;
     return `<div class="bl-row bl-fold" role="listitem" tabindex="-1" data-id="${esc(f.id)}" data-ids="${esc(f.rows.map(r => r.id).join(' '))}" data-state="done" title="${esc(f.words)}" aria-label="${esc(say)}">`

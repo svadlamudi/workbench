@@ -1,0 +1,78 @@
+<!doctype html>
+<html lang="en"><head><meta charset="utf-8"><title>Workbench: the Environments tab's dev queue and the Stats tab in a narrow window, in a browser</title>
+<!-- The browser test of the Environments tab's table and sheet, its dev env queue, and the Stats tab at a narrow window's
+     width (run.mjs runs it in headless Chrome, and in 412px and 380px frames: narrow.js): web/index.html's
+     own head, markup and scripts as the app ships them, on envs.html's stand-in server with live's long
+     words in the environments (a long env name, a 40-character URL, three builds), its queue crowded
+     (the holder's session gone, a long reason, two waiters so the reorder hint shows, a stale one and a
+     parked one). envsnarrowcases.js writes its findings as JSON into #out. -->
+<base href="../../web/">
+<script src="../test/browser/roundsstub.js"></script>
+<script src="../test/browser/envstub.js"></script>
+<script src="../test/browser/envsstub.js"></script>
+<script>
+// live's long words in the environments (ENVSALL.long) and a sandbox login's user (partner.admin@…, no hyphen to wrap at), with them a workspace's name longer than the
+// table's Workspace head (customer-portal-web), and the staging env's URL longer still when WIDEURL;
+// the queue crowded: the holder's session gone and a long reason, two waiters (the reorder hint shows),
+// one whose wait stopped (stale) and one parked; and Stats' history (200 days) and its Now tiles, the
+// prompts' bars among them
+(() => {
+  const inner = window.fetch, now = Date.now(), iso = t => new Date(t).toISOString(), hour = 3600e3;
+  const dayOf = back => new Date(now - back * 86400000).toISOString().slice(0, 10);
+  const json = body => new Response(JSON.stringify(body), { status: 200, headers: { 'Content-Type': 'application/json' } });
+  const history = { day: dayOf(0), days: Array.from({ length: 200 }, (_, k) => ({ day: dayOf(k), shipped: k < 8 ? 1 : 0, merged: 2, reviews: k === 8 ? 3 : 0 })) };
+  const today = { dayStart: '04:00', stats: { days: Array.from({ length: 7 }, (_, k) => dayOf(6 - k)), shipped: { n: 7, prev: 1 }, cycleDays: { n: 0 }, prompts: [1, 4, 2, 8, 3, 6, 5] } };
+  ENVSALL.long = true;
+  ENVS.logins[0].user = 'partner.admin@acme12.example.test';
+  window.fetch = async (url, opts = {}) => {
+    if (String(url).endsWith('/api/today/history')) return json(history);
+    if (String(url).endsWith('/api/today')) return json(today);
+    const res = await inner(url, opts);
+    if (new URL(String(url), 'http://workbench.test').pathname === '/api/envs/all' && res.ok) {
+      const all = await res.json();
+      for (const w of all.workspaces) {
+        if (ENVSALL.long && w.workspace === '/home/me/src/web') w.workspace = '/home/me/src/customer-portal-web';
+        if (window.WIDEURL) for (const e of w.envs) if (e.name === 'staging') e.url = 'https://review-acme-12-export-retry-of-the-uploads.example.test';
+      }
+      return json(all);
+    }
+    if (new URL(String(url), 'http://workbench.test').pathname !== '/api/dashboard' || String(opts.method || 'GET').toUpperCase() !== 'GET' || !res.ok) return res;
+    const d = await res.json();
+    d.tickets = [...d.tickets,
+      { key: 'ACME-22', title: 'Reminders for the settings page', status: 'implementing', space: { path: '/home/me/ws/ACME-22', exists: false }, repos: [], devEnvQueue: 2 },
+      { key: 'ACME-23', title: 'Fix the rename', status: 'implementing', space: { path: '/home/me/ws/ACME-23', exists: false }, repos: [] }];
+    d.devEnv = { lock: { ticket: 'ACME-12', reason: 'QA the customer rename', since: iso(now - 28 * 60e3), expires: iso(now + hour), state: 'active', session: { state: 'gone', since: iso(now - 60e3) } },
+      queue: [
+        { ticket: 'ACME-20', reason: 'baseline', since: iso(now - hour / 2), seen: iso(now), parked: '', alive: true, polling: true, pos: 1 },
+        { ticket: 'ACME-22', reason: 'check the reminders', since: iso(now - hour / 3), seen: iso(now), parked: '', alive: true, polling: true, pos: 2 },
+        { ticket: 'ACME-23', reason: 'deploy', since: iso(now - hour), seen: iso(now - 3 * 60e3), parked: '', alive: false, polling: false, pos: 0 },
+        { ticket: 'ACME-21', reason: 'deploy', since: iso(now - hour), seen: iso(now), parked: iso(now - hour / 6), alive: true, polling: true, pos: null },
+      ], notices: [] };
+    return json(d);
+  };
+})();
+</script>
+<script src="../test/browser/notifyfake.js"></script>
+<script src="../test/browser/activityfake.js"></script>
+<script>
+// Z5-01: columns a build before saved while the page had no size (each its 24px padding) are healed on boot
+localStorage.setItem('cb.envs.cols', JSON.stringify({ name: 24, kind: 24, status: 24, exp: 24, url: 24, builds: 24 }));
+</script>
+<script>
+// INDEX is web/index.html as the app ships it, its web fonts left out: the page reaches no network.
+window.INDEX = (() => {
+  const x = new XMLHttpRequest();
+  x.open('GET', 'index.html', false);
+  x.send();
+  return x.responseText.replace(/<link[^>]*fonts\.(googleapis|gstatic)\.com[^>]*>\n?/g, '');
+})();
+const part = tag => INDEX.slice(INDEX.indexOf(`<${tag}>`) + tag.length + 2, INDEX.indexOf(`</${tag}>`));
+document.write(part('head'));
+</script>
+</head><body>
+<script>document.write(part('body'));</script>
+<pre id="out">pending</pre>
+<script src="../test/browser/upon.js"></script>
+<script src="../test/browser/narrow.js"></script>
+<script src="../test/browser/envsnarrowcases.js"></script>
+</body></html>

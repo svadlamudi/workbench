@@ -6,8 +6,8 @@
 // bar, when the header's row cannot hold it, takes a row of its own there and the header grows.
 // A workspace in Tree mode, the Tree unfolded: the Tree's head keeps inside the Tree, the workspace
 // header's controls (Back to Board first) lie under nothing and inside the window, as do the side
-// slots and the strips; asking for the left slot there folds the Tree and shows the slot at its
-// minimum. It writes {cases: [{label, ok, got, want}], error} into #out.
+// slots and the strips; asking for the left slot there folds the Tree and opens the slot's drawer at
+// its minimum. It writes {cases: [{label, ok, got, want}], error} into #out.
 (() => {
   const OUT = { cases: [] };
   const check = (label, got, want) => OUT.cases.push({ label, ok: JSON.stringify(got) === JSON.stringify(want), got, want });
@@ -161,6 +161,7 @@
         await CB.ws.open(OV.P.a12);
         await until(() => S.pid === 'acme-12' && !$1('#wsnav').classList.contains('hidden'), 5000, 'ACME-12 in Tree mode');
         await settle();
+        if (window.NARROW) check(`at ${W}: in Tree mode the Tree folded to its rail, the editor's room`, [CB.wsTree.folded(), $1('#app').classList.contains('left-drawer')], [true, true]);
         if (CB.wsTree.folded()) { CB.wsTree.toggle(); await settle(); }
         await settle();
         const nav = $1('#wsnav'), whead = $1('#wshead');
@@ -203,12 +204,17 @@
           await settle();
         }
         if (window.NARROW) {
-          // the left slot asked for where its minimum has no room beside the Tree: the Tree folds
+          // the left slot asked for where its minimum has no room beside the Tree: the Tree folds, the
+          // slot's drawer (w134f) open over the editor at its minimum at the least
           $1('#toolstrip .vs-btn[data-view="project"]').click();
           await settle();
           await settle();
-          check(`at ${W}: the left slot asked for beside the Tree folds the Tree, the slot at its minimum, nothing past the window`,
-            [CB.wsTree.folded(), $1('#app').classList.contains('fold-left'), Math.round(boxOf($1('#sidebar')).width) >= 160, pastRight(['#wshead', '#sidebar', '#center', '#rpanel', '#rstrip'])], [true, false, true, []]);
+          check(`at ${W}: the left slot asked for beside the Tree folds the Tree, the slot's drawer open at its minimum, nothing past the window`,
+            [CB.wsTree.folded(), $1('#app').classList.contains('drawer-open'), Math.round(boxOf($1('#sidebar')).width) >= 160, pastRight(['#wshead', '#sidebar', '#center', '#rpanel', '#rstrip'])], [true, true, true, []]);
+          (document.activeElement || document.body).dispatchEvent(new KeyboardEvent('keydown', { key: 'Escape', bubbles: true }));
+          await settle();
+          await settle();
+          check(`at ${W}: the drawer shut, the Tree stays folded (no room for it to come back)`, [$1('#app').classList.contains('drawer-open'), CB.wsTree.folded()], [false, true]);
         }
       });
       check('no uncaught errors', window.ERRORS || [], []);

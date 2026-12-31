@@ -69,5 +69,29 @@
     }
     return out;
   }
-  window.NARROWGUARD = { cut, toasts, TOAST };
+  // AS is the width a page framed by itself (inFrame) runs at, 0 in a window of its own. inFrame(w)
+  // opens the page again in a frame w px wide (?as=w: a window that wide, from its boot, where the
+  // page runs the cases AS names) and gives back its cases, each label marked with the frame's width,
+  // and a failed case for its error or a frame that wrote nothing (w134f: the side slots' folds live
+  // between 552 and 680px, where run.mjs frames no window)
+  const AS = Number(new URLSearchParams(location.search).get('as')) || 0;
+  async function inFrame(w, ms = 90000) {
+    const f = document.createElement('iframe');
+    f.style.cssText = `position: fixed; left: 0; top: 0; width: ${w}px; height: 900px; border: 0; z-index: 2147483647; background: #000`;
+    let got = null;
+    const on = e => {
+      if (e.source !== f.contentWindow || typeof (e.data || {}).narrowOut !== 'string') return;
+      try { const o = JSON.parse(e.data.narrowOut); if (o.passed) got = o; } catch { /* written in parts */ }
+    };
+    addEventListener('message', on);
+    f.src = location.href.split('?')[0] + '?as=' + w;
+    document.body.appendChild(f);
+    for (const t0 = performance.now(); !got && performance.now() - t0 < ms;) await new Promise(r => setTimeout(r, 50));
+    removeEventListener('message', on);
+    f.remove();
+    const mark = c => ({ ...c, label: `(${w} frame) ${c.label}` });
+    if (!got) return [mark({ label: 'the frame wrote its findings', ok: false, got: 'nothing', want: 'its cases' })];
+    return [...got.cases.map(mark), ...(got.error ? [mark({ label: 'no error', ok: false, got: got.error, want: '' })] : [])];
+  }
+  window.NARROWGUARD = { cut, toasts, TOAST, AS, inFrame };
 })();

@@ -66,8 +66,9 @@
 
 .envs-page > .envs-drawer { grid-column: 2; grid-row: 2 / -1; align-self: start; border: 1px solid var(--g-2e); border-radius: 8px; background: var(--g-1e); overflow: hidden; position: sticky; top: 14px; max-height: calc(100vh - 140px); display: flex; flex-direction: column; }
 /* it slides in from 8px to the right and fades, and leaves the same way (envs.js, CB.motion) */
-/* the time an env has left, of a week, before its words */
-.envs-left { display: inline-block; width: 36px; height: 4px; margin-right: 8px; border-radius: 2px; background: var(--g-2e); vertical-align: middle; overflow: hidden; }
+/* the time an env has left, of a week, before its words; its track a veil over the row, so it shows on
+   any row's fill (selected, hovered, focused) as on the page */
+.envs-left { display: inline-block; width: 36px; height: 4px; margin-right: 8px; border-radius: 2px; background: color-mix(in srgb, var(--overlay) 10%, transparent); vertical-align: middle; overflow: hidden; }
 .envs-left i { display: block; height: 100%; border-radius: 2px; background: var(--text-dim); transition: width var(--motion-size) var(--motion-ease); }
 .envs-left[data-tone="warn"] i { background: var(--wait); }
 .envs-left[data-tone="bad"] { background: color-mix(in srgb, var(--fail) 35%, var(--g-2e)); }
@@ -87,6 +88,8 @@ a.envs-build:hover .envs-age { color: var(--link); text-decoration: underline; }
 .envs-queue { border-top: 1px solid var(--g-26); padding-top: 12px; display: flex; flex-direction: column; gap: 8px; }
 .envs-qhead { display: flex; align-items: baseline; gap: 10px; }
 .envs-sec { font-size: var(--fs-2xs, 11px); letter-spacing: .08em; text-transform: uppercase; color: var(--text-dim); font-weight: 600; }
+/* the queue's host here is a queue container as the board's is, so its narrow rules (queue.css) hold */
+.envs-qhost { container: queue / inline-size; }
 .envs-qhost .q-page { max-width: none; }
 
 /* the Waiting for <env> page (FX03), the Sandbox pane's body for a ticket waiting in the queue */
@@ -120,13 +123,62 @@ a.envs-build:hover .envs-age { color: var(--link); text-decoration: underline; }
    workspace's title gives way. A wide page: the spare width goes to the builds too, so a row reads
    across without a gap */
 @container envs (min-width: 1900px) { .envs-page:not(.with-drawer) .envs-table th.envs-h-builds { width: 40%; } }
-/* in the sheet nothing is cut: a long user, host or role wraps, a login's password goes under its user */
+/* a folded table (envs.js fold: its columns do not fit its box) reads each row in lines: its workspace,
+   then its name, status, time left, URL and builds side by side, wrapping between them, nothing cut;
+   the heads go, each cell keeping its title */
+.envs-table.envs-fold thead { display: none; }
+.envs-table.envs-fold tr { display: flex; flex-wrap: wrap; align-items: center; gap: 3px 14px; padding: 7px 12px; border-bottom: 1px solid var(--g-26); }
+.envs-table.envs-fold tr:last-child { border-bottom: 0; }
+.envs-table.envs-fold td, .envs-table.envs-fold .envs-row td:first-child { padding: 0; border: 0; white-space: normal; overflow: visible; text-overflow: clip; background: none; box-shadow: none; }
+.envs-table.envs-fold .envs-c-ws { flex-basis: 100%; }
+.envs-table.envs-fold tr.envs-sk td { flex: 1 1 60px; height: 16px; }
+.envs-table.envs-fold .envs-row:hover { background: var(--g-23); }
+.envs-table.envs-fold .envs-row:focus-visible { background: var(--g-26); }
+/* the selected row fills as a whole, as look.css fills a wide one's cells (translucent, so not both) */
+.envs-table.envs-fold .envs-row[aria-selected="true"] { background: var(--sel-bg); }
+:root .envs-table.envs-fold .envs-row[aria-selected="true"] td { background: none !important; }
+/* a page with no room beside the table (envs.js fold: .envs-under) opens the sheet under it, the
+   page's width, above the queue */
+.envs-page.with-drawer.envs-under { grid-template-columns: minmax(0, 1fr); grid-template-rows: none; }
+.envs-page.with-drawer.envs-under > .envs-drawer { grid-column: 1; grid-row: auto; order: 1; position: static; max-height: none; }
+.envs-page.with-drawer.envs-under > :is(.envs-blank, .envs-queue) { order: 2; }
+/* a narrow page's head: its title and Refresh on a line, what it counts under them */
+@container envs (max-width: 520px) { .envs-head { flex-wrap: wrap; } .envs-head .envs-sum { order: 1; flex-basis: 100%; } }
+/* in the sheet nothing is cut: a long user, host or role wraps, a value at its tokens' ends (env.js
+   tokens) and inside a token only when it is wider than its box, a login's password goes under its user;
+   its sign-in under them when it has no room; its labels one width, so its values line up */
+.envs-drawer { container: envsd / inline-size; --ev-label: 92px; }
 .envs-drawer .ev-val { white-space: normal; overflow-wrap: anywhere; text-overflow: clip; }
 .envs-drawer .ev-label { padding-top: 3px; white-space: normal; overflow: visible; overflow-wrap: anywhere; }
 .envs-drawer .ev-row { align-items: flex-start; }
-.envs-drawer .ev-row.ev-login { grid-template-columns: calc(var(--ev-label) - 6px) auto auto minmax(0, 1fr); grid-template-areas: "l u u u" ". p e s"; padding-bottom: 4px; }
-.envs-drawer .ev-login > .ev-signin { justify-self: end; }
-.envs-drawer .envs-dtitle { white-space: normal; overflow: visible; overflow-wrap: anywhere; }
+.envs-drawer .ev-row.ev-login { display: flex; flex-wrap: wrap; padding-bottom: 4px; }
+.envs-drawer .ev-row.ev-login::before { content: ''; order: 2; flex-basis: 100%; }
+.envs-drawer .ev-login > .ev-user { order: 1; flex: 1 1 0; max-width: max-content; margin-left: -6px; }
+.envs-drawer .ev-login > :not(.ev-label, .ev-user) { order: 3; }
+.envs-drawer .ev-login > .ev-pw { margin-left: var(--ev-label); }
+.envs-drawer .ev-login > .ev-signin { margin-left: auto; }
+/* a narrow sheet: each value under its label, a little in from it, the row's width its own less its
+   icons, which stay beside it (a login's user, then its password and buttons, under its role); a build
+   stays beside its app, the app's width its name's */
+@container envsd (max-width: 340px) {
+  .envs-drawer .ev-row:has(> .ev-val):not(.ev-login) { flex-wrap: wrap; }
+  .envs-drawer .ev-row:not(.ev-login) > .ev-label:has(~ .ev-val) { flex-basis: 100%; }
+  .envs-drawer .ev-row:not(.ev-login) > .ev-val { flex: 1 1 0; max-width: max-content; margin-left: 0; }
+  .envs-drawer .ev-login > .ev-label { flex-basis: 100%; }
+  .envs-drawer .ev-login > :is(.ev-user, .ev-pw) { margin-left: 0; }
+  .envs-drawer .ev-row > .ev-label:has(~ .ev-dep) { width: auto; max-width: var(--ev-label); }
+}
+/* its head: the title whole on its line when the buttons leave it too little, the buttons then under it
+   together at the right; its card's title wraps */
+.envs-drawer .envs-dhead { flex-wrap: wrap; }
+.envs-drawer .envs-dtitle { flex: 1 1 auto; white-space: normal; overflow: visible; overflow-wrap: anywhere; }
+.envs-dacts { display: flex; align-items: center; gap: 6px; margin-left: auto; }
+.envs-drawer .ev-title { white-space: normal; overflow-wrap: break-word; }
+/* a build's commit takes the room beside its app, wrapping between its words, and its time goes under
+   them at the right when the row has no room left for it */
+.envs-drawer .ev-row:has(> .ev-dep) { flex-wrap: wrap; }
+.envs-drawer .ev-row > .ev-dep { flex: 1 1 0; min-width: auto; }
+.envs-drawer .ev-dep > .ev-commit { flex: 0 1 auto; }
 .envs-drawer .ev-by { white-space: normal; }
 /* nothing yet: what the page is for */
 .envs-blank { display: flex; flex-direction: column; align-items: center; gap: 8px; padding: 72px 16px; text-align: center; font-size: var(--fs-base, 13px); color: var(--g-bd); }

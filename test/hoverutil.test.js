@@ -21,6 +21,19 @@ test('place keeps the card inside the viewport and flips when its side has no ro
   assert.deepStrictEqual({ x: tight.x, y: tight.y }, { x: 4, y: 4 });
 });
 
+test('place puts the card below or above its anchor when neither side has room, and says when nothing fits (W134c)', () => {
+  // a Board card at 412, 360 and 380 wide: its 320px hover card fits neither right nor left of it
+  const CARDS = [
+    ['412: below the card', box(98, 165, 150, 160), 'right', { w: 412, h: 900 }, { x: 88, y: 333, side: 'bottom' }],
+    ['360: below, clamped inside the window', box(98, 165, 150, 160), 'right', { w: 360, h: 900 }, { x: 36, y: 333, side: 'bottom' }],
+    ['380: above the card near the window\'s foot', box(98, 700, 150, 160), 'right', { w: 380, h: 900 }, { x: 56, y: 572, side: 'top' }],
+    ['412: clamped in from its right but clear of the anchor, kept beside it', box(44, 300, 40, 40), 'right', { w: 412, h: 900 }, { x: 88, y: 300, side: 'right' }],
+    ['a card asked below, with no room below or above: beside it', box(40, 100, 100, 760), 'bottom', { w: 1280, h: 900 }, { x: 148, y: 100, side: 'right' }],
+    ['no room anywhere off the anchor: none, clamped on the side asked', box(0, 0, 412, 900), 'right', { w: 412, h: 900 }, { x: 88, y: 4, side: null }],
+  ];
+  for (const [label, anchor, side, view, want] of CARDS) assert.deepStrictEqual(h.place(anchor, { w: 320, h: 120 }, view, side), want, label);
+});
+
 test('inZone holds on the anchor, on the card and on the way between them', () => {
   const held = { anchor: { x: 36, y: 316 }, gap: { x: 56, y: 316 }, card: { x: 200, y: 500 }, diagonal: { x: 50, y: 400 }, cardEdge: { x: 404, y: 300 } };
   const lost = { below: { x: 20, y: 420 }, above: { x: 36, y: 250 }, left: { x: 5, y: 316 }, farRight: { x: 420, y: 316 }, underCard: { x: 200, y: 580 } };

@@ -1,0 +1,42 @@
+<!doctype html>
+<html lang="en"><head><meta charset="utf-8"><title>Workbench: the sidebar as a drawer in a narrow window, in a browser</title>
+<!-- The browser test of a workspace in a narrow window (w134f; run.mjs runs it in headless Chrome, and
+     in 412px and 380px frames; at the page's own width it frames itself again 1440px and 360px wide,
+     and widens and narrows the 360px frame): web/index.html's own head, markup and scripts as the app
+     ships them, on overviewstub.js's stand-in server (with busyfit's routes), ACME-12 stored with the
+     sidebar on Project at 340 and the Terminals shown under the editor. narrowdrawercases.js writes its
+     findings as JSON into #out. -->
+<base href="../../web/">
+<script src="../test/browser/overviewstub.js"></script>
+<script>window.SETUP_DONE = true;</script>
+<script>
+  // after overviewstub.js clears the storage: ACME-12 left with the sidebar on Project at 340 and the
+  // Terminals under the editor, as a wide window leaves it
+  localStorage.setItem('cb.rp.v', '2');
+  localStorage.setItem('cb.rp.places', JSON.stringify({ 'ws:/home/me/ws/ACME-12': { left: { tab: 'project', shown: true, w: 340, max: false }, right: { tab: 'ticket', shown: false, w: 0, max: false }, bottom: { tab: 'terminal', shown: true, h: 280, max: false }, at: Date.now() } }));
+</script>
+<script src="../test/browser/setupstub.js"></script>
+<script src="../test/browser/audflowsstub.js"></script>
+<script src="../test/browser/segradiosstub.js"></script>
+<script src="../test/browser/busyfitstub.js"></script>
+<script src="../test/browser/notifyfake.js"></script>
+<script src="../test/browser/activityfake.js"></script>
+<script>
+// INDEX is web/index.html as the app ships it, its web fonts left out: the page reaches no network.
+window.INDEX = (() => {
+  const x = new XMLHttpRequest();
+  x.open('GET', 'index.html', false);
+  x.send();
+  return x.responseText.replace(/<link[^>]*fonts\.(googleapis|gstatic)\.com[^>]*>\n?/g, '');
+})();
+const part = tag => INDEX.slice(INDEX.indexOf(`<${tag}>`) + tag.length + 2, INDEX.indexOf(`</${tag}>`));
+document.write(part('head'));
+</script>
+</head><body>
+<script>document.write(part('body'));</script>
+<pre id="out">pending</pre>
+<script src="../test/browser/upon.js"></script>
+<script src="../test/browser/narrow.js"></script>
+<script src="../test/browser/wordcut.js"></script>
+<script src="../test/browser/narrowdrawercases.js"></script>
+</body></html>

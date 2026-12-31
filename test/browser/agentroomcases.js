@@ -1,17 +1,20 @@
 'use strict';
 // agentroomcases.js: the Agent in the bottom slot, under the editor beside the left slot, in a narrow
-// window (w125c3), run in agentroom.html at the page's width and in 412px and 380px frames (narrow.js).
-// Where the left slot leaves the Agent under 368px (its composer's foot on one line), the Agent takes
-// the room and the left slot folds, as a right pane does: on a boot that finds both shown; the
+// window (w125c3), run in agentroom.html at the page's width, in a 570px frame of its own
+// (NARROWGUARD.inFrame) and in 412px and 380px frames (narrow.js).
+// At 570, where the left slot leaves the Agent under 368px (its composer's foot on one line), the Agent
+// takes the room and the left slot folds, as a right pane does: on a boot that finds both shown; the
 // sidebar's strip button brings it back (kept), CB.panes.show on the Agent takes the room again, and
-// a workspace comes back as it was left, folded or kept. The Agent's bar (#rpAgentBar: the chats' menu
+// a workspace comes back as it was left, folded or kept. At 412 and 380 the sidebar is a drawer over
+// the editor (w134f): the Agent has the window less the rail and one strip, the drawer opening over it
+// and shutting, the Agent's width kept. The Agent's bar (#rpAgentBar: the chats' menu
 // and New chat) stays in the slot's head beside its controls at the widths the slot gets there, and
 // goes where the two no longer fit. At the page's width both show side by side, the bar whole.
 // The Agent's session head (w126a: at 380 "Open terminal" was 11px past its switch, scrolled under a
 // hidden scrollbar), its session waiting and working (Stop): at 412 and 380, and swept across pane
 // widths 160–400 at the page's width, it keeps within its box and scrolls nothing, each control whole,
 // cut at a word or down to its icon, its whole name its accessible name and tooltip while cut.
-// Beside the kept sidebar (100px at 412, 68 at 380) the controls the head drops for room are each an
+// 100px wide at 412 and 68 at 380 (as beside a wide sidebar) the controls the head drops for room are each an
 // item of the slot head's ⋯, named whole, disabled as the control is, and doing what it does (w126b);
 // there, docked short, a press at the middle of the chat's composer, a question written, gives its
 // text the focus and sends nothing (w126c: at 68px it landed on Send); focused there, the composer
@@ -181,7 +184,7 @@
       await until(() => CB.panes.active('bottom') === 'agent' && $1('#rpAgentBar .ag-conv'), 5000, 'the Agent restored, its bar drawn');
       await settle();
       const W = window.NARROW;
-      if (!W) {
+      if (!W && !NARROWGUARD.AS) {
         await part(async () => {
           check('at the page\'s width the sidebar and the Agent, both restored, show side by side', [seen().folded, seen().sidebar, seen().agent >= 368], [[], true, true]);
           check('at the page\'s width the Agent\'s bar shows whole, its Chat label and the head\'s tabs beside it', bar(), { chats: true, new: true, label: true, title: true });
@@ -221,10 +224,41 @@
           await until(() => CB.panes.active('bottom') === 'agent' && $1('#bpHead #rpAgentBar'), 3000, 'the Agent back in the bottom slot');
           await settle();
         });
-      } else {
-        const R = room();
+        OUT.cases.push(...await NARROWGUARD.inFrame(570));
+      } else if (NARROWGUARD.AS) {
+        // the Agent's room (w125c3), where the sidebar has room beside the editor: a 570px frame
+        const F = NARROWGUARD.AS, R = room();
         await part(async () => {
-          check(`at ${W}: a boot that finds the sidebar and the Agent shown gives the Agent the room, the sidebar folded`, [seen(), inWindow()], [{ folded: ['left'], sidebar: false, agent: R }, true]);
+          check(`at ${F}: a boot that finds the sidebar and the Agent shown gives the Agent the room, the sidebar folded`, [seen(), inWindow()], [{ folded: ['left'], sidebar: false, agent: R }, true]);
+          $1('#toolstrip .vs-btn[data-view="project"]').click();
+          await settle();
+          check(`at ${F}: the sidebar's strip button brings it back, kept beside the Agent`, [seen(), inWindow()], [{ folded: [], sidebar: true, agent: R - $1('#sidebar').offsetWidth }, true]);
+          await away();
+          check(`at ${F}: back on a workspace left with the sidebar kept beside the Agent: kept as it was left`, [seen().folded, seen().sidebar, keptOf('ws:/home/me/ws/ACME-12')], [[], true, 'left']);
+        });
+        await part(async () => {
+          CB.panes.show('agent', 'api');
+          await settle();
+          check(`at ${F}: CB.panes.show on the Agent beside the kept sidebar gives it the room again, the sidebar folded`, [seen(), inWindow()], [{ folded: ['left'], sidebar: false, agent: R }, true]);
+          await away();
+          check(`at ${F}: back on a workspace left with the sidebar folded for the Agent: folded as it was left`, [seen(), keptOf('ws:/home/me/ws/ACME-12')], [{ folded: ['left'], sidebar: false, agent: R }, 'right']);
+        });
+        await part(async () => {
+          $1('#bpHide').click();
+          await settle();
+          check(`at ${F}: the Agent minimized gives the sidebar back`, [seen().folded, seen().sidebar, seen().agent], [[], true, 0]);
+          CB.panes.show('agent', 'api');
+          await settle();
+          check(`at ${F}: the Agent shown again takes the room, the sidebar folded`, seen(), { folded: ['left'], sidebar: false, agent: R });
+        });
+      } else {
+        // w134f: the sidebar a drawer over the editor, the Agent has the window less the rail and one
+        // strip; the drawer opens over it and shuts, the Agent's width kept
+        const R = innerWidth - ['#wsnav', '#rstrip'].reduce((n, s) => n + $1(s).offsetWidth, 0);
+        const open = () => $1('#app').classList.contains('drawer-open');
+        const esc = () => (document.activeElement || document.body).dispatchEvent(new KeyboardEvent('keydown', { key: 'Escape', bubbles: true, cancelable: true }));
+        await part(async () => {
+          check(`at ${W}: a boot that finds the sidebar and the Agent shown gives the Agent the room, the sidebar's drawer shut`, [seen(), open(), inWindow()], [{ folded: [], sidebar: false, agent: R }, false, true]);
           check(`at ${W}: the Agent's bar stays in the head beside its controls, its chats' menu and New chat whole, the Chat label and the head's title gone`, bar(), { chats: true, new: true, label: false, title: false });
           check(`at ${W}: nothing cut off in the bottom slot`, NARROWGUARD.cut($1('#bpanel')), []);
           check(`at ${W}: the chats' menu keeps the chat's whole title`, $1('#rpAgentBar .ag-conv').title.split('\n')[0], 'New chat');
@@ -240,18 +274,26 @@
           await working(true);
           check(`at ${W}: the session head (working, Stop) keeps within the Agent's ${R}px, nothing scrolled, each control whole or cut at a word down to its icon, named whole`, headFit(), []);
           check(`w133c at ${W}: the session head\'s tabs, Stop and title show their tooltips in the app popover`, await tipEach('.af-head .af-tab, .af-head .af-stop:not(.mo-ghost), .af-head .af-title'), [true, []]);
-          check(`at ${W}: the head gives its gaps, then its title's words, then "Open terminal" a word at a time`, cutsOf(), [['snug', 'no-state', 'no-word'], ['Feed', 'Chats', 'Open…', 'Stop']]);
+          check(`at ${W}: the head gives its gaps and its title's words, its controls whole`, cutsOf(), [['snug', 'no-state', 'no-word'], ['Feed', 'Chats', 'Open terminal', 'Stop']]);
           await working(false);
         });
         await part(async () => {
           $1('#toolstrip .vs-btn[data-view="project"]').click();
           await settle();
-          check(`at ${W}: the sidebar's strip button brings it back, kept beside the Agent`, [seen(), inWindow()], [{ folded: [], sidebar: true, agent: R - $1('#sidebar').offsetWidth }, true]);
+          check(`at ${W}: the sidebar's strip button opens its drawer over the Agent, the Agent's width kept`, [seen(), open(), inWindow()], [{ folded: [], sidebar: true, agent: R }, true, true]);
+          esc();
+          await settle();
+          check(`at ${W}: Esc shuts it, the Agent as it was`, [seen(), open()], [{ folded: [], sidebar: false, agent: R }, false]);
+          // the Agent narrow (100px at 412, 68 at 380, as beside a wide sidebar in a wider window: its
+          // width set on the slot): its bar goes, the head drops for room only what the ⋯ offers
+          const at = OV.P.a12, kept = W === 412 ? 100 : 68, bp = $1('#bpanel');
+          bp.style.width = kept + 'px';
+          bp.style.minWidth = '0';
+          await settle();
           check(`at ${W}: with the Agent under 200px its bar goes, the head's controls whole`, [bar().chats, bar().new, NARROWGUARD.cut($1('#bpanel'))], [false, false, []]);
-          const at = OV.P.a12, kept = R - $1('#sidebar').offsetWidth;
-          check(`at ${W}: beside the kept sidebar (${kept}px) the session head (waiting) drops for room only what its slot head's ⋯ offers, each item doing what the control does`,
+          check(`at ${W}: ${kept}px wide (as beside a wide sidebar) the session head (waiting) drops for room only what its slot head's ⋯ offers, each item doing what the control does`,
             await overflow(), W === 412 ? [`Open terminal: enabled as the control, terminal ${at}`] : [`Open terminal: enabled as the control, terminal ${at}`, 'Not running: disabled (The agent isn\'t working: nothing to stop) as the control, the menu kept']);
-          check(`at ${W}: beside the kept sidebar (${kept}px) the feed's prompts of yours wrap at words, a word broken only when wider than its line`, (await youFit()).bad, []);
+          check(`at ${W}: ${kept}px wide (as beside a wide sidebar) the feed's prompts of yours wrap at words, a word broken only when wider than its line`, (await youFit()).bad, []);
           if (W === 380) {
             // a control disabled as it drops (its tabs are, with no session): its item is disabled, with its reason
             const term = afHead().querySelector('.af-tab[data-af="terminal"]'), why = 'No agent session in this workspace';
@@ -268,7 +310,7 @@
             delete term.dataset.afTip;
           }
           await working(true);
-          check(`at ${W}: beside the kept sidebar (${kept}px) the session head (working) drops for room only what its slot head's ⋯ offers, each item doing what the control does`,
+          check(`at ${W}: ${kept}px wide (as beside a wide sidebar) the session head (working) drops for room only what its slot head's ⋯ offers, each item doing what the control does`,
             await overflow(), W === 412 ? [`Open terminal: enabled as the control, terminal ${at}`] : [`Open terminal: enabled as the control, terminal ${at}`, `Stop: enabled as the control, stop ${at}`]);
           await working(false);
           CB.agentFeed.setMode('chats');
@@ -281,7 +323,7 @@
             await until(() => $1('#rpAgent').classList.contains('ag-short') && !$1('#rpAgent .ag-box').matches(':focus-within'), 3000, 'the composer docked short, unfocused');
             for (const of of ['box', 'text']) for (const s of COMPOSER.pressMiddle($1('#rpAgent'), of)) pressed.push(`${JSON.stringify(draft)} ${of}: ${s}`);
           }
-          check(`at ${W}: docked short beside the kept sidebar (${kept}px), a press at the middle of the chat's composer or of its text, empty or a word written, gives the text the focus, never Send`, pressed, []);
+          check(`at ${W}: docked short ${kept}px wide (as beside a wide sidebar), a press at the middle of the chat's composer or of its text, empty or a word written, gives the text the focus, never Send`, pressed, []);
           check(`at ${W}: the word is still in the composer, nothing sent`, [ta.value, CALLS.slice(asked).filter(c => /^POST /.test(c))], ['Hi', []]);
           // w127l: focused there, the pickers' row (a line each at 100px) made the composer taller than
           // the pane under its session head, Send past the pane's foot (o-home's walk at 412: past the
@@ -296,7 +338,7 @@
             const win = { left: 0, top: 0, right: innerWidth, bottom: innerHeight }, sr = send.getBoundingClientRect();
             foot.push([focused, send.checkVisibility() && sr.width > 0, inside(sr, box), inside(box, pr), inside(sr, win)]);
           }
-          check(`at ${W}: docked short beside the kept sidebar (${kept}px), focused and not (three times), the composer lies in the pane and Send whole in it, inside the window`, foot, [true, false, true, false, true, false].map(f => [f, true, true, true, true]));
+          check(`at ${W}: docked short ${kept}px wide (as beside a wide sidebar), focused and not (three times), the composer lies in the pane and Send whole in it, inside the window`, foot, [true, false, true, false, true, false].map(f => [f, true, true, true, true]));
           // w127l: as o-home's walk had it on review-proj-21: a file open in the editor, its line over the
           // text (21px more), focused. The composer reached 920px of #app (overflow hidden) in its 900, Send to
           // 909, cut: the composer stays in the pane, Send whole inside the window, #app no taller
@@ -316,30 +358,34 @@
           await settle();
           {
             const p = $1('#rpAgent'), pr = p.getBoundingClientRect(), box = p.querySelector('.ag-box').getBoundingClientRect(), sr = p.querySelector('.ag-send').getBoundingClientRect(), app = $1('#app');
-            check(`at ${W}: beside the kept sidebar (${kept}px), the editor's file over the text, focused: the composer in the pane, Send whole inside the window, #app no taller than the window`,
-              [seen().sidebar, inside(box, pr), inside(sr, { left: 0, top: 0, right: innerWidth, bottom: innerHeight }), app.scrollHeight <= app.clientHeight], [true, true, true, true]);
+            check(`at ${W}: ${kept}px wide (as beside a wide sidebar), the editor's file over the text, focused: the composer in the pane, Send whole inside the window, #app no taller than the window`,
+              [wide($1('#bpanel')) === kept, inside(box, pr), inside(sr, { left: 0, top: 0, right: innerWidth, bottom: innerHeight }), app.scrollHeight <= app.clientHeight], [true, true, true, true]);
           }
           ta.blur();
           window.fetch = served;
           for (const [k, real] of hist) history[k] = real;
           CB.agentFeed.setMode('feed');
+          bp.style.width = bp.style.minWidth = '';
+          await settle();
+          $1('#toolstrip .vs-btn[data-view="project"]').click();
+          await settle();
           await away();
-          check(`at ${W}: back on a workspace left with the sidebar kept beside the Agent: kept as it was left`, [seen().folded, seen().sidebar, keptOf('ws:/home/me/ws/ACME-12')], [[], true, 'left']);
+          check(`at ${W}: back on a workspace left with the drawer open: the Agent as it was left, the drawer shut, no side kept`, [seen(), open(), keptOf('ws:/home/me/ws/ACME-12')], [{ folded: [], sidebar: false, agent: R }, false, '']);
         });
         await part(async () => {
+          $1('#toolstrip .vs-btn[data-view="project"]').click();
+          await settle();
           CB.panes.show('agent', 'api');
           await settle();
-          check(`at ${W}: CB.panes.show on the Agent beside the kept sidebar gives it the room again, the sidebar folded`, [seen(), inWindow()], [{ folded: ['left'], sidebar: false, agent: R }, true]);
-          await away();
-          check(`at ${W}: back on a workspace left with the sidebar folded for the Agent: folded as it was left`, [seen(), keptOf('ws:/home/me/ws/ACME-12')], [{ folded: ['left'], sidebar: false, agent: R }, 'right']);
+          check(`at ${W}: CB.panes.show on the Agent with the drawer open over it shuts the drawer`, [seen(), open(), inWindow()], [{ folded: [], sidebar: false, agent: R }, false, true]);
         });
         await part(async () => {
           $1('#bpHide').click();
           await settle();
-          check(`at ${W}: the Agent minimized gives the sidebar back`, [seen().folded, seen().sidebar, seen().agent], [[], true, 0]);
+          check(`at ${W}: the Agent minimized gives the editor its room, the drawer shut`, [seen(), open()], [{ folded: [], sidebar: false, agent: 0 }, false]);
           CB.panes.show('agent', 'api');
           await settle();
-          check(`at ${W}: the Agent shown again takes the room, the sidebar folded`, seen(), { folded: ['left'], sidebar: false, agent: R });
+          check(`at ${W}: the Agent shown again has the room`, seen(), { folded: [], sidebar: false, agent: R });
         });
         await part(async () => {
           // w126d: the session head drawn again on arriving from a workspace with no session, the

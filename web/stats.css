@@ -11,8 +11,11 @@
 .sx-seg button:focus-visible { outline: 1.5px solid var(--accent); outline-offset: -1.5px; }
 .sx-seg[hidden] { display: none; }
 .sx-seg button:disabled, .sx-seg button:disabled:hover { color: var(--g-5a); cursor: default; }
-/* three tiles a row across the whole page, so the two rows line up at any width */
+/* three tiles a row across the whole page, so the two rows line up at any width; two on a page too
+   narrow for a tile's longest label word (TICKETS IN PROGRESS) */
 .sx-tiles { display: grid; grid-template-columns: repeat(3, minmax(0, 1fr)); gap: 10px; }
+.sx-page { container: sx-page / inline-size; }
+@container sx-page (max-width: 359.98px) { .sx-tiles { grid-template-columns: repeat(2, minmax(0, 1fr)); } }
 /* a row's tiles are as tall as its tallest, so a row reads as one */
 .sx-tiles { align-items: stretch; }
 .sx-tile { background: var(--g-20); border: 1px solid var(--g-2c); border-radius: 8px; padding: 10px 12px; display: flex; flex-direction: column; gap: 2px; }
@@ -47,6 +50,9 @@ button.sx-bar { cursor: pointer; }
 .sx-bar:hover { background: color-mix(in srgb, var(--overlay) 5%, transparent); }
 .sx-bar:hover i, .sx-bar[aria-pressed="true"] i { background: var(--text-strong); }
 .sx-axis { display: flex; justify-content: space-between; gap: 8px; font-size: var(--fs-2xs, 11px); color: var(--text-dimmer); border-top: 1px solid var(--g-33); padding-top: 3px; }
+/* a narrow tile's axis names its two ends alone, so each stays on one line */
+.sx-tile { container: sx-tile / inline-size; }
+@container sx-tile (max-width: 200px) { .sx-axis span:nth-child(2):not(:last-child) { display: none; } }
 .sx-keys { display: flex; flex-wrap: wrap; gap: 6px; }
 .sx-key { height: var(--h-ctl, 24px); display: inline-flex; align-items: center; padding: 0 8px; border: 1px solid var(--g-35); border-radius: 4px; background: var(--g-26); color: var(--g-da); font: inherit; font-size: var(--fs-xs, 11.5px); }
 button.sx-key { cursor: pointer; }

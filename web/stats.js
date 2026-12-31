@@ -76,7 +76,8 @@
       const t = t0.id === 'progress' ? { ...t0, label: 'Tickets in progress', delta: byLane, tip: `${t0.tip}\nTickets on the board, by lane. Home's Fleet counts workspaces instead, parked and merged ones apart.` } : t0;
       const spark = t.spark ? `<div class="sx-cols" aria-hidden="true">${t.spark.map((v, i) => `<span class="sx-bar${i === t.spark.length - 1 ? ' now' : ''}" title="${h(`${list(t.days)[i] ? shortDay(t.days[i]) + ': ' : ''}${v}`)}"><i style="height:${Math.max(4, (v / Math.max(1, ...t.spark)) * 100).toFixed(1)}%"></i></span>`).join('')}</div>` : '';
       const go = NOW_GO[t.id];
-      const head = `<span class="sx-l">${h(t.label)}</span><span class="sx-v">${h(t.value)}</span>`;
+      // a label's slash may end a line in a narrow tile (Prompts/day)
+      const head = `<span class="sx-l">${h(t.label).replaceAll('/', '/<wbr>')}</span><span class="sx-v">${h(t.value)}</span>`;
       return `<div class="sx-tile" data-id="${h(t.id)}" title="${h(t.tip)}">${go ? `<button class="sx-open" data-go="${go[0]}" title="${h(go[1])}">${head}</button>` : `<div class="sx-open">${head}</div>`}<div class="sx-d">${h(t.delta || '')}</div>${spark}</div>`;
     }).join('');
   }

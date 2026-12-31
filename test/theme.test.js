@@ -106,7 +106,7 @@ test('every theme defines the same tokens, and the stylesheets use only defined 
   for (const n of names) assert.ok(!(n in SHARED), n + ' is themed and shared');
   // Set by the scripts (app.js as it lays out, dashboard.js on cards and sections, artifacts.js on a
   // capture's frame and the swipe's divider) or by the rules that use them
-  const runtime = new Set(['--rp-w', '--fit-from', '--rp-room', '--mdzoom', '--secs-w', '--lane-fit', '--dd-w', '--tint', '--af-iw', '--af-ih', '--af-cut']);
+  const runtime = new Set(['--rp-w', '--fit-from', '--lstrip-h', '--rp-room', '--mdzoom', '--secs-w', '--lane-fit', '--dd-w', '--tint', '--af-iw', '--af-ih', '--af-cut']);
   for (const f of [...STYLED, 'claude.js']) {
     const css = web(f);
     const local = new Set([...css.matchAll(/(--[\w-]+)\s*:/g)].map(m => m[1]));
